@@ -157,8 +157,15 @@ const feedRetried = await arxiv.fetchTopicFeedPage({ category: 'cs.CL', source: 
   if (parsed.hostname === 'export.arxiv.org') return new Response(atom(['2611.10202']), { status: 200 })
   return new Response(JSON.stringify({ meta: { count: 2 }, results: [{ id: 'https://openalex.org/W220', title: 'OpenAlex feed retry', publication_year: 2026 }] }), { status: 200 })
 } })
-assert.equal(feedRetryRequests[3].searchParams.get('page'), '1', 'failed Feed source position must remain unchanged')
-assert.equal(feedRetryRequests[2].searchParams.get('start'), '1', 'successful Feed source position must advance')
+// 429 现在会退避重试，同一个失败请求可能出现多次，所以按源过滤而不是按固定下标断言。
+const feedOpenAlexPages = feedRetryRequests
+  .filter((request) => request.hostname === 'api.openalex.org')
+  .map((request) => request.searchParams.get('page'))
+const feedArxivStarts = feedRetryRequests
+  .filter((request) => request.hostname === 'export.arxiv.org')
+  .map((request) => request.searchParams.get('start'))
+assert.ok(feedOpenAlexPages.length > 0 && feedOpenAlexPages.every((page) => page === '1'), 'failed Feed source position must remain unchanged')
+assert.equal(feedArxivStarts.at(-1), '1', 'successful Feed source position must advance')
 assert.equal(feedRetried.partialErrors.length, 0)
 
 const rotatingCalls = []
