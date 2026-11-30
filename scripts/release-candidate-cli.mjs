@@ -122,7 +122,28 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     return { keyId, privateKey, issuer: { repo: REPO, workflow: WORKFLOW, runId, runAttempt, sha: env.GITHUB_SHA, operationKey: request.operationKey } }
   }
   const context = (identity, phase) => ({ ...identity, phase, now: clock(), trustedKeys: keys() })
+  function resolveTag(found, version, expectedSha) {
+    const ref = `refs/tags/v${version}`, origin = found?.object, seen = new Set()
+    need(found?.ref === ref, 'exact tag ref missing/mismatched')
+    let target = origin
+    while (target?.type === 'tag') {
+      need(/^[a-f0-9]{40}$/.test(target.sha || '') && !seen.has(target.sha) && seen.size < 8, 'annotated tag cycle/unknown SHA/depth limit')
+      seen.add(target.sha)
+      // Fetch immutable tag objects by their OID, never by a caller-supplied URL/ref.
+      const annotated = gh(`repos/${REPO}/git/tags/${target.sha}`)
+      need(annotated?.sha === target.sha, 'annotated tag object missing/mismatched')
+      target = annotated.object
+    }
+    need(target?.type === 'commit' && /^[a-f0-9]{40}$/.test(target.sha || '') && !seen.has(target.sha), 'tag final commit identity missing/unknown')
+    // The pure gate accepts final commits; native resolution above proves the chain.
+    const resolved = validateTag({ ...found, object: target }, expectedSha ?? target.sha)
+    const current = optional(`repos/${REPO}/git/ref/tags/v${version}`)
+    need(current?.ref === ref && current.object?.type === origin.type && current.object?.sha === origin.sha, 'tag ref moved/missing during verification')
+    return resolved
+  }
   function tag(version, sha, create = false) {
+    parseVersion(version)
+    need(!create || /^[a-f0-9]{40}$/.test(sha || ''), 'tag creation requires exact commit SHA')
     const endpoint = `repos/${REPO}/git/ref/tags/v${version}`
     let found = optional(endpoint)
     if (!found && create) {
@@ -130,7 +151,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
       catch { /* response may have been lost: query actual immutable ref before any retry */ }
       found = optional(endpoint)
     }
-    return validateTag(found, sha)
+    return resolveTag(found, version, sha)
   }
   function registryStatus(version) {
     const result = run('npm', ['view', `dsh-paper-workbench@${version}`, '--json', '--registry', 'https://registry.npmjs.org'], { encoding: 'utf8', env: publicCommandEnv(env) })
@@ -274,7 +295,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     need(tags.latest === p.formalVersion, 'stable latest dist-tag mismatch')
     tag(p.formalVersion, p.prodSha)
     const release = optional(`repos/${REPO}/releases/tags/v${p.formalVersion}`)
-    need(release && !release.draft && !release.prerelease && release.target_commitish === p.prodSha, 'stable GitHub release missing/mismatched')
+    need(release?.tag_name === `v${p.formalVersion}` && release.draft === false && release.prerelease === false, 'stable GitHub release missing/mismatched')
     return verifyAssets(p, release)
   }
   function verifyMainSync(p, identity) {
@@ -322,8 +343,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
           const latest = json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--registry', 'https://registry.npmjs.org'], { env }).latest
           const last = registry(latest)
           need(!parseVersion(latest).prerelease && latest !== pack.formalVersion, 'formal version must be new')
-          const lastTag = optional(`repos/${REPO}/git/ref/tags/v${latest}`)
-          need(lastTag?.object?.type === 'commit', 'last stable tag provenance missing')
+          const lastTag = tag(latest)
           const qaEvidence = qaArtifact(qaRun, identity)
           state = createCandidate({ repo: REPO, formalVersion: version, canaryVersion, prodSha: ref, testedTree: identity.testedTree, qaEvidence, packageIntegrity: pack.packageIntegrity, businessDigest: pack.businessDigest, lastStable: { version: latest, integrity: last.dist.integrity, sha: lastTag.object.sha } }, { ...signer, ...context(identity, 'canary') })
           tag(canaryVersion, ref, true)
@@ -344,6 +364,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     const release = recovering || candidateRelease(candidate)
     let state = readCandidate(release, identity)
     let p = validateReleaseEnvelope(state, context(identity, 'probe'))
+    if (phase === 'stable' && p.stable) verifyRegistryAndRelease(p)
     if (phase === 'probe' || (phase === 'stable' && !p.stable && !p.stableIntent)) {
       production(ref)
       need(!['unhealthy', 'gap'].includes(p.health) && !(p.health === 'unknown' && state.events.length), 'failed/gap candidate requires new version/restarted clock')
@@ -357,9 +378,9 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     if (phase === 'stable' && !p.stable) {
       const checkStableTag = () => {
         const existing = optional(`repos/${REPO}/git/ref/tags/v${p.formalVersion}`)
-        if (existing) validateTag(existing, ref)
+        if (existing) resolveTag(existing, p.formalVersion, ref)
         const published = optional(`repos/${REPO}/releases/tags/v${p.formalVersion}`)
-        need(!published || (p.stableIntent && !published.prerelease && published.target_commitish === ref && published.body?.includes(p.id)), 'stable GitHub tag/release conflict before npm latest')
+        need(!published || (existing && p.stableIntent && published.tag_name === `v${p.formalVersion}` && typeof published.draft === 'boolean' && published.prerelease === false && published.body?.includes(p.id)), 'stable GitHub tag/release conflict before npm latest')
       }
       checkStableTag()
       const temp = mkdtempSync(path.join(os.tmpdir(), 'pb-stable-build-'))
@@ -409,7 +430,10 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
           try { gh(`repos/${REPO}/releases`, { method: 'POST', body: { tag_name: stableTag, target_commitish: ref, name: `dsh-paper-workbench ${stableTag}`, body: `Stable from immutable candidate ${p.id}.\n\nInstall: see scripts/install.ps1, scripts/install.sh, scripts/install-agent.mjs and skills/install-dsh-paper-workbench/SKILL.md.\n\nOnly package.json.version differs from the canary payload.`, draft: true, prerelease: false } }) } catch {}
           published = optional(`repos/${REPO}/releases/tags/${stableTag}`)
         }
-        need(published && !published.prerelease && published.target_commitish === ref && published.body?.includes(p.id), 'GitHub stable release identity conflict')
+        // GitHub ignores target_commitish when the tag already exists. The exact
+        // immutable Git ref/final commit is authoritative, including on recovery.
+        tag(p.formalVersion, ref)
+        need(published?.tag_name === stableTag && typeof published.draft === 'boolean' && published.prerelease === false && published.body?.includes(p.id), 'GitHub stable release identity conflict')
         const sums = path.join(temp, 'SHA256SUMS.txt')
         writeFileSync(sums, `${digest(readFileSync(pack.files.stable))}  ${path.basename(pack.files.stable)}\n`)
         for (const file of [pack.files.stable, sums]) {
@@ -463,8 +487,10 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     // Reject a locally fabricated/truncated signed history: compare with durable native origin.
     const actual = readCandidate(candidateRelease(p.canaryVersion), identity, phase)
     need(canonical(actual) === canonical(state), 'caller state is not current trusted durable candidate')
+    const projection = validateReleaseEnvelope(actual, context(identity, phase))
+    if (phase === 'stable' && projection.stable) verifyRegistryAndRelease(projection)
     if (phase === 'close') { verifyRegistryAndRelease(p); verifyMainSync(p, identity) }
-    return validateReleaseEnvelope(actual, context(identity, phase))
+    return projection
   }
   return { workflow, verifyState, production, currentChecks, readCandidate, packSnapshot, smoke, recoverDispatch }
 }
