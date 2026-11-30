@@ -1,0 +1,489 @@
+#!/usr/bin/env node
+// The workflow runs this trusted main-branch controller, checking out the requested
+// prod snapshot separately. Runtime may import the pure validator or invoke verify-state.
+import { spawnSync } from 'node:child_process'
+import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, readdirSync } from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { REPO, PROTOCOL, WORKFLOW, FRESH_SMOKE, canonical, digest, dispatchIdentity, envelopeDigest, packageIntegrity, parseVersion, signEnvelope, verifyEnvelope, createCandidate, appendEvidence, validateReleaseEnvelope, validateChecks, validatePromotion, validateTag, comparePayloads, publishPackage, publicCommandEnv } from './release-candidate.mjs'
+
+const need = (value, message) => { if (!value) throw new Error(message) }
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+export function commandRun(bin, args, options = {}) {
+  // Avoid cmd.exe/shell interpolation on Windows, including npm.cmd.
+  let cache
+  if (bin === 'npm') {
+    const npm = [path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'), path.resolve(path.dirname(process.execPath), '../lib/node_modules/npm/bin/npm-cli.js')].find(existsSync)
+    need(npm, 'npm CLI entrypoint not found')
+    args = [npm, ...args]; bin = process.execPath
+    cache = mkdtempSync(path.join(os.tmpdir(), 'pb-release-npm-cache-'))
+    options = { ...options, env: { ...(options.env || process.env), NPM_CONFIG_CACHE: cache } }
+  }
+  try { return spawnSync(bin, args, { encoding: 'utf8', timeout: 180000, maxBuffer: 16 * 1024 * 1024, ...options }) }
+  finally { if (cache) rmSync(cache, { recursive: true, force: true }) }
+}
+
+export function createReleaseClient({ run = commandRun, env = process.env, clock = Date.now } = {}) {
+  const keys = () => { let value; try { value = JSON.parse(env.RELEASE_TRUSTED_KEYS || '') } catch {}; need(value && Object.keys(value).length, 'RELEASE_TRUSTED_KEYS missing (independent pinned trust required)'); return value }
+  const successful = (bin, args, opts) => { const result = run(bin, args, opts); need(!result.error && result.status === 0, `${bin} ${args[0]} failed; inspect command evidence (credential values suppressed)`); return result.stdout }
+  const json = (bin, args, opts) => { try { return JSON.parse(successful(bin, args, opts)) } catch (error) { throw new Error(`invalid/failed ${bin} JSON response: ${error.message}`) } }
+  const gh = (endpoint, { method = 'GET', body } = {}) => {
+    need(env.GH_TOKEN || env.GITHUB_TOKEN, 'GH_TOKEN/GITHUB_TOKEN missing')
+    need(endpoint.startsWith(`repos/${REPO}/`), 'foreign repository denied')
+    return json('gh', ['api', endpoint, '--method', method, ...(body ? ['--input', '-'] : [])], { input: body ? JSON.stringify(body) : undefined, env })
+  }
+  const optional = endpoint => {
+    const result = run('gh', ['api', endpoint, '--include'], { env })
+    need(!result.error, 'GitHub query process failed')
+    if (result.status === 0) {
+      const text = String(result.stdout).replace(/\r\n/g, '\n'), split = text.indexOf('\n\n')
+      need(split >= 0, 'GitHub response headers missing')
+      return JSON.parse(text.slice(split + 2))
+    }
+    need(/^HTTP\/\S+ 404\b/m.test(String(result.stdout)), 'GitHub query failed (not explicit HTTP 404)')
+    return null
+  }
+  const pages = (endpoint, field) => {
+    const all = []
+    for (let page = 1; page <= 100; page++) {
+      const result = gh(`${endpoint}${endpoint.includes('?') ? '&' : '?'}per_page=100&page=${page}`), rows = field ? result[field] : result
+      need(Array.isArray(rows), 'GitHub list response missing')
+      all.push(...rows)
+      if (rows.length < 100) return all
+    }
+    throw new Error('GitHub pagination limit; refusing incomplete inventory')
+  }
+  const commit = sha => gh(`repos/${REPO}/git/commits/${sha}`)
+  function currentChecks(prodSha, tree) {
+    const runs = pages(`repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${prodSha}`, 'workflow_runs').filter(r => r.head_sha === prodSha && r.head_branch === 'prod' && r.event === 'push')
+    runs.sort((a, b) => b.id - a.id)
+    const run = runs[0]
+    need(run?.repository?.full_name === REPO && run.path === '.github/workflows/ci.yml' && run.status === 'completed' && run.conclusion === 'success', 'latest exact prod CI must succeed; pending/skipped/error do not pass')
+    const jobs = pages(`repos/${REPO}/actions/runs/${run.id}/jobs?filter=latest`, 'jobs').map(j => ({ name: j.name, status: j.status, conclusion: j.conclusion, headSha: j.head_sha || run.head_sha }))
+    const checks = { repo: REPO, sha: prodSha, tree, workflowPath: run.path, runId: run.id, status: run.status, conclusion: run.conclusion, jobs }
+    return validateChecks(checks, prodSha, tree)
+  }
+  function production(ref, { allowAdvanced = false } = {}) {
+    need(/^[a-f0-9]{40}$/.test(ref || ''), 'ref must be an explicit full 40-character prod SHA')
+    const prod = gh(`repos/${REPO}/git/ref/heads/prod`)
+    need(allowAdvanced || prod.object?.sha === ref, 'stale prod merge head / ref mismatch')
+    const tree = commit(ref).tree.sha
+    const promotionChain = []
+    let mergeSha = ref
+    for (const base of ['prod', 'test', 'dev']) {
+      const prs = pages(`repos/${REPO}/commits/${mergeSha}/pulls`).filter(p => p.base?.ref === base && p.merge_commit_sha === mergeSha && p.merged_at)
+      need(prs.length === 1, `${base} must originate from one merged promotion PR`)
+      const pr = gh(`repos/${REPO}/pulls/${prs[0].number}`)
+      pr.headTree = commit(pr.head.sha).tree.sha
+      validatePromotion(pr, { base, head: base === 'prod' ? 'test' : base === 'test' ? 'dev' : pr.head.ref, mergeSha, headSha: pr.head.sha, testedTree: tree })
+      promotionChain.push(pr.number); mergeSha = pr.head.sha
+    }
+    return { repo: REPO, prodSha: ref, testedTree: tree, checks: currentChecks(ref, tree), promotionPr: promotionChain[0], promotionChain }
+  }
+  function recoverDispatch({ request, workflowSha, notBefore }) {
+    try {
+      request = dispatchIdentity(request)
+      const since = Date.parse(notBefore)
+      need(/^[a-f0-9]{40}$/.test(workflowSha || '') && Number.isFinite(since) && since > 0 && since <= clock(), 'pinned workflow SHA / intent creation time required')
+      const runs = pages(`repos/${REPO}/actions/workflows/release.yml/runs?event=workflow_dispatch`, 'workflow_runs')
+      const matches = runs.filter(r => String(r.display_title || '').includes(request.operationKey))
+      need(matches.length === 1 && matches[0].display_title === request.marker, 'zero/duplicate/conflicting native marker; do not redispatch')
+      const native = gh(`repos/${REPO}/actions/runs/${matches[0].id}`)
+      need(native.repository?.full_name === REPO && native.path === WORKFLOW && native.event === 'workflow_dispatch' && native.head_branch === 'main' && native.head_sha === workflowSha && native.display_title === request.marker && Date.parse(native.created_at) >= Math.floor(since / 1000) * 1000, 'old/unknown native run origin/marker')
+      need(['queued', 'in_progress', 'waiting', 'pending', 'requested', 'completed'].includes(native.status), 'unknown native run status')
+      const jobs = pages(`repos/${REPO}/actions/runs/${native.id}/jobs?filter=latest`, 'jobs').filter(j => j.name === 'Validate explicit release request')
+      if (jobs.length === 0 || jobs[0].status !== 'completed') {
+        need(['queued', 'in_progress', 'waiting', 'pending', 'requested'].includes(native.status), 'native guard evidence absent')
+        return { status: 'PENDING', runId: native.id, marker: request.marker, authorized: false }
+      }
+      need(jobs.length === 1 && jobs[0].conclusion === 'success', 'native request guard did not succeed')
+      const temp = mkdtempSync(path.join(os.tmpdir(), 'pb-dispatch-recovery-'))
+      try {
+        successful('gh', ['run', 'download', String(native.id), '--repo', REPO, '--name', 'release-request', '--dir', temp], { env })
+        const observed = dispatchIdentity(JSON.parse(readFileSync(path.join(temp, 'release-request.json'))))
+        need(canonical(observed) === canonical(request), 'native phase/ref/candidate/QA/input conflict')
+      } finally { rmSync(temp, { recursive: true, force: true }) }
+      return { status: 'CONFIRMED', runId: native.id, marker: request.marker, nativeStatus: native.status, nativeConclusion: native.conclusion, request, workflowSha, authorized: false }
+    } catch (error) { throw new Error(`UNKNOWN dispatch recovery: ${error.message}`) }
+  }
+  function signing(kind) {
+    const keyId = env[kind === 'qa' ? 'RELEASE_QA_KEY_ID' : 'RELEASE_KEY_ID'], privateKey = env[kind === 'qa' ? 'RELEASE_QA_PRIVATE_KEY' : 'RELEASE_PRIVATE_KEY']
+    need(privateKey && keyId, `${kind} signing credential missing`)
+    need(env.GITHUB_ACTIONS === 'true' && env.GITHUB_REPOSITORY === REPO && env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_REF === 'refs/heads/main' && env.GITHUB_WORKFLOW_REF === `${REPO}/${WORKFLOW}@refs/heads/main`, 'signer only runs from trusted main workflow_dispatch')
+    const runId = Number(env.GITHUB_RUN_ID), runAttempt = Number(env.GITHUB_RUN_ATTEMPT)
+    const native = gh(`repos/${REPO}/actions/runs/${runId}`)
+    need(native.repository?.full_name === REPO && native.event === 'workflow_dispatch' && native.path === WORKFLOW && native.head_sha === env.GITHUB_SHA && native.head_branch === 'main' && native.run_attempt === runAttempt, 'signer native workflow origin mismatch')
+    need(env.RELEASE_OPERATION_KEY, 'dispatch operation marker missing')
+    const request = dispatchIdentity({ operationId: env.RELEASE_OPERATION_ID, operationKey: env.RELEASE_OPERATION_KEY, phase: env.RELEASE_PHASE, ref: env.RELEASE_REF, candidate: env.RELEASE_CANDIDATE || '', qaRun: env.RELEASE_QA_RUN || '', canaryNumber: env.RELEASE_CANARY_NUMBER || '' })
+    need(native.display_title === request.marker, 'native dispatch marker mismatch')
+    const recovered = recoverDispatch({ request, workflowSha: env.GITHUB_SHA, notBefore: native.created_at })
+    need(recovered.status === 'CONFIRMED' && recovered.runId === runId, 'native dispatch request not confirmed; no side effects')
+    return { keyId, privateKey, issuer: { repo: REPO, workflow: WORKFLOW, runId, runAttempt, sha: env.GITHUB_SHA, operationKey: request.operationKey } }
+  }
+  const context = (identity, phase) => ({ ...identity, phase, now: clock(), trustedKeys: keys() })
+  function tag(version, sha, create = false) {
+    const endpoint = `repos/${REPO}/git/ref/tags/v${version}`
+    let found = optional(endpoint)
+    if (!found && create) {
+      try { gh(`repos/${REPO}/git/refs`, { method: 'POST', body: { ref: `refs/tags/v${version}`, sha } }) }
+      catch { /* response may have been lost: query actual immutable ref before any retry */ }
+      found = optional(endpoint)
+    }
+    return validateTag(found, sha)
+  }
+  function registryStatus(version) {
+    const result = run('npm', ['view', `dsh-paper-workbench@${version}`, '--json', '--registry', 'https://registry.npmjs.org'], { encoding: 'utf8', env: publicCommandEnv(env) })
+    need(!result.error, 'registry query process failed')
+    if (result.status !== 0) {
+      let code; for (const text of [result.stdout, result.stderr]) { try { code ||= JSON.parse(text).error?.code } catch {} }
+      need(code === 'E404', 'registry query failed (not E404)')
+      return null
+    }
+    let meta; try { meta = JSON.parse(result.stdout) } catch {}
+    need(meta?.name === 'dsh-paper-workbench' && meta.version === version && typeof meta.dist?.integrity === 'string', 'registry identity missing')
+    return meta
+  }
+  const registry = version => { const meta = registryStatus(version); need(meta, 'registry version missing'); return meta }
+  function smoke(version, integrity) {
+    need(process.platform === 'win32', 'real Windows install smoke required')
+    const meta = registry(version)
+    need(meta.dist.integrity === integrity, 'registry integrity mismatch')
+    const temp = mkdtempSync(path.join(os.tmpdir(), 'pb-canary-smoke-'))
+    try {
+      const cleanEnv = publicCommandEnv(env)
+      const pack = json('npm', ['pack', `dsh-paper-workbench@${version}`, '--ignore-scripts', '--json', '--pack-destination', temp, '--registry', 'https://registry.npmjs.org'], { env: cleanEnv })
+      need(Array.isArray(pack) && pack.length === 1 && path.basename(pack[0].filename) === pack[0].filename, 'registry package download failed')
+      const file = path.join(temp, pack[0].filename)
+      need(packageIntegrity(readFileSync(file)) === integrity, 'downloaded registry integrity mismatch')
+      const prefix = path.join(temp, 'install')
+      successful('npm', ['install', '--prefix', prefix, '--ignore-scripts', '--no-audit', '--no-fund', '--offline', file], { env: cleanEnv })
+      const installed = path.join(prefix, 'node_modules/dsh-paper-workbench')
+      need(JSON.parse(readFileSync(path.join(installed, 'package.json'))).version === version, 'installed version mismatch')
+      const childEnv = { ...cleanEnv, DSH_PAPER_WORKBENCH_DATA: path.join(temp, 'data'), PADDLE_OCR_TOKEN: '', PB_DB_ENGINE: 'json', PYTHONUTF8: '1' }
+      // Exercise shipped entrypoint, isolated persistence round-trip and Python/PyMuPDF bridge.
+      const script = `import assert from 'node:assert/strict'; const base=${JSON.stringify(pathToFileURL(installed + path.sep).href)}; await import(base+'lib/index.js'); const s=await import(base+'lib/store.js'); await s.ensureDirs(); await s.writeUiState({releaseSmoke:true}); assert.equal((await s.readUiState()).releaseSmoke,true); const d=await import(base+'lib/doc.js'); assert.equal(typeof d.paragraphHash('body','smoke'),'string');`
+      successful(process.execPath, ['--input-type=module', '-e', script], { cwd: temp, env: childEnv })
+      const python = successful('python', [path.join(installed, 'assets/pdf_tool.py'), '--self-test'], { cwd: temp, env: childEnv })
+      let pdf; try { pdf = JSON.parse(python) } catch {}
+      need(pdf?.ok === true && Array.isArray(pdf.checks) && ['info:', 'text:', 'render:', 'outline:', 'page_lines:', 'zhpdf:'].every(prefix => pdf.checks.some(s => typeof s === 'string' && s.startsWith(prefix))), 'Python PDF self-test returned missing/failed evidence')
+      return { registryIntegrity: integrity, install: true, windowsSmoke: true, platform: 'win32', status: 'healthy' }
+    } finally { rmSync(temp, { recursive: true, force: true }) }
+  }
+  function sourceSnapshot(dir, ref) {
+    need(successful('git', ['rev-parse', 'HEAD'], { cwd: dir, env }).trim() === ref, 'exact checkout SHA mismatch')
+    need(successful('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: dir, env }).trim() === '', 'source checkout must be clean')
+    return successful('git', ['rev-parse', 'HEAD^{tree}'], { cwd: dir, env }).trim()
+  }
+  function packSnapshot(snapshot, identity, canaryVersion, temp) {
+    need(sourceSnapshot(snapshot, identity.prodSha) === identity.testedTree, 'QA tree / checkout tree mismatch')
+    const pkg = JSON.parse(readFileSync(path.join(snapshot, 'package.json')))
+    need(pkg.name === 'dsh-paper-workbench' && pkg.version === parseVersion(pkg.version).core, 'prod package must retain formal version')
+    need(canaryVersion.startsWith(pkg.version + '-canary.'), 'canary/formal version mismatch')
+    const stage = path.join(temp, 'stage'), stableDir = path.join(temp, 'stable'), canaryDir = path.join(temp, 'canary')
+    mkdirSync(stage); mkdirSync(stableDir); mkdirSync(canaryDir)
+    // Export tracked snapshot, never copy .git, user data or modify prod checkout.
+    const archive = path.join(temp, 'source.tar')
+    successful('git', ['archive', '--format=tar', '--output', archive, identity.prodSha], { cwd: snapshot, env })
+    successful('tar', ['-xf', archive, '-C', stage], { env })
+    const stable = json('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', stableDir], { cwd: stage, env: publicCommandEnv(env) })
+    writeFileSync(path.join(stage, 'package.json'), JSON.stringify({ ...pkg, version: canaryVersion }, null, 2) + '\n')
+    const canary = json('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', canaryDir], { cwd: stage, env: publicCommandEnv(env) })
+    need(stable?.length === 1 && canary?.length === 1, 'npm pack did not produce one artifact')
+    const files = { stable: path.join(stableDir, stable[0].filename), canary: path.join(canaryDir, canary[0].filename) }
+    const same = comparePayloads(readFileSync(files.stable), readFileSync(files.canary))
+    need(sourceSnapshot(snapshot, identity.prodSha) === identity.testedTree, 'business snapshot changed during packaging')
+    return { files, formalVersion: pkg.version, packageIntegrity: { stable: packageIntegrity(readFileSync(files.stable)), canary: packageIntegrity(readFileSync(files.canary)) }, ...same }
+  }
+  function readCandidate(release, identity, phase = 'probe') {
+    need(release.draft === true && release.prerelease === true && release.name?.startsWith('orca-rc:'), 'unknown candidate storage origin')
+    let state; try { state = JSON.parse(release.body) } catch {}
+    need(state?.events?.length === 0, 'candidate base must be immutable, evidence lives in append-only assets')
+    verifyEnvelope(state.candidate, keys(), 'candidate')
+    need(release.tag_name === `v${state.candidate.payload.canaryVersion}` && release.name === `orca-rc:${state.candidate.payload.id}`, 'candidate release identity mismatch')
+    tag(state.candidate.payload.canaryVersion, state.candidate.payload.prodSha)
+    const assets = pages(`repos/${REPO}/releases/${release.id}/assets`).filter(a => a.name.startsWith('e-'))
+    assets.sort((a, b) => a.name.localeCompare(b.name))
+    for (const asset of assets) {
+      need(/^e-\d{6}-[a-f0-9]{64}\.json$/.test(asset.name) && asset.size <= 1024 * 1024, 'unknown evidence asset')
+      const event = json('gh', ['api', `repos/${REPO}/releases/assets/${asset.id}`, '-H', 'Accept: application/octet-stream'], { env })
+      need(asset.name === `e-${String(event.payload?.sequence).padStart(6, '0')}-${envelopeDigest(event)}.json`, 'evidence asset content identity mismatch')
+      state = appendEvidence(state, event, context(identity, 'probe'))
+    }
+    validateReleaseEnvelope(state, context(identity, phase))
+    return state
+  }
+  function releases() { return pages(`repos/${REPO}/releases`) }
+  function candidateRelease(version) {
+    need(/^\d+\.\d+\.\d+-canary\.\d+$/.test(version || ''), 'explicit candidate canary version required')
+    const found = releases().filter(r => r.tag_name === `v${version}`)
+    need(found.length === 1, 'unknown/ambiguous candidate; no caller JSON accepted')
+    return found[0]
+  }
+  function persistEvent(release, state, kind, payload, identity, signer) {
+    const observedAt = clock()
+    const event = signEnvelope(kind, { ...payload, candidateId: state.candidate.payload.id, sequence: state.events.length + 1, previousEventDigest: envelopeDigest(state.events.at(-1) || state.candidate), observedAt }, signer)
+    const next = appendEvidence(state, event, context(identity, 'probe'))
+    const temp = mkdtempSync(path.join(os.tmpdir(), 'pb-release-evidence-'))
+    try {
+      const name = `e-${String(event.payload.sequence).padStart(6, '0')}-${envelopeDigest(event)}.json`, file = path.join(temp, name)
+      writeFileSync(file, canonical(event))
+      // No --clobber. After any uncertain write re-read and verify, never blindly retry.
+      run('gh', ['release', 'upload', release.tag_name, file, '--repo', REPO], { env })
+      const restored = readCandidate(release, identity)
+      need(canonical(restored) === canonical(next), 'evidence upload uncertain/conflict; reconcile before retry')
+      return restored
+    } finally { rmSync(temp, { recursive: true, force: true }) }
+  }
+  function qaArtifact(runId, identity) {
+    need(/^\d+$/.test(String(runId || '')), 'explicit QA run required')
+    const native = gh(`repos/${REPO}/actions/runs/${runId}`)
+    need(native.repository?.full_name === REPO && native.path === WORKFLOW && native.event === 'workflow_dispatch' && native.head_branch === 'main' && native.status === 'completed' && native.conclusion === 'success', 'QA native workflow origin/conclusion mismatch')
+    const temp = mkdtempSync(path.join(os.tmpdir(), 'pb-release-qa-'))
+    try {
+      successful('gh', ['run', 'download', String(runId), '--repo', REPO, '--name', 'release-qa', '--dir', temp], { env })
+      const evidence = JSON.parse(readFileSync(path.join(temp, 'qa.json')))
+      const qa = verifyEnvelope(evidence, keys(), 'qa')
+      need(evidence.issuer.runId === Number(runId) && evidence.issuer.sha === native.head_sha && evidence.issuer.runAttempt === native.run_attempt && qa.prodSha === identity.prodSha && qa.testedTree === identity.testedTree, 'QA artifact/native SHA identity mismatch')
+      return evidence
+    } finally { rmSync(temp, { recursive: true, force: true }) }
+  }
+  function checkNoOtherPending(identity, desired) {
+    for (const release of releases().filter(r => r.name?.startsWith('orca-rc:'))) {
+      const base = JSON.parse(release.body), p = verifyEnvelope(base.candidate, keys(), 'candidate')
+      const previousIdentity = { repo: REPO, prodSha: p.prodSha, testedTree: p.testedTree, checks: currentChecks(p.prodSha, p.testedTree) }
+      const state = readCandidate(release, previousIdentity)
+      const projection = validateReleaseEnvelope(state, context(previousIdentity, 'probe'))
+      if (!projection.closeReady && !['unhealthy', 'gap'].includes(projection.health) && !(projection.health === 'unknown' && state.events.length)) need(p.canaryVersion === desired && p.prodSha === identity.prodSha, 'another pending candidate; test/prod promotion must queue')
+    }
+  }
+  function verifyAssets(p, release) {
+    const assets = pages(`repos/${REPO}/releases/${release.id}/assets`)
+    const tarball = assets.find(a => a.name === `dsh-paper-workbench-${p.formalVersion}.tgz`), sums = assets.find(a => a.name === 'SHA256SUMS.txt')
+    need(tarball && sums, 'stable release artifacts missing')
+    const downloaded = run('gh', ['api', `repos/${REPO}/releases/assets/${tarball.id}`, '-H', 'Accept: application/octet-stream'], { env, encoding: null })
+    need(downloaded.status === 0 && packageIntegrity(Buffer.from(downloaded.stdout)) === p.packageIntegrity.stable, 'stable GitHub tarball integrity mismatch')
+    const checksum = successful('gh', ['api', `repos/${REPO}/releases/assets/${sums.id}`, '-H', 'Accept: application/octet-stream'], { env })
+    need(checksum.trim() === `${digest(Buffer.from(downloaded.stdout))}  ${tarball.name}`, 'stable GitHub checksum mismatch')
+    return release
+  }
+  function verifyRegistryAndRelease(p) {
+    const meta = registry(p.formalVersion)
+    need(meta.dist.integrity === p.packageIntegrity.stable, 'stable registry integrity mismatch')
+    const tags = json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--registry', 'https://registry.npmjs.org'], { env })
+    need(tags.latest === p.formalVersion, 'stable latest dist-tag mismatch')
+    tag(p.formalVersion, p.prodSha)
+    const release = optional(`repos/${REPO}/releases/tags/v${p.formalVersion}`)
+    need(release && !release.draft && !release.prerelease && release.target_commitish === p.prodSha, 'stable GitHub release missing/mismatched')
+    return verifyAssets(p, release)
+  }
+  function verifyMainSync(p, identity) {
+    const main = gh(`repos/${REPO}/git/ref/heads/main`), mainSha = main.object.sha
+    need(commit(mainSha).tree.sha === identity.testedTree, 'prod/main trees not synchronized')
+    const prs = pages(`repos/${REPO}/commits/${mainSha}/pulls`).filter(pr => pr.base?.ref === 'main' && pr.merge_commit_sha === mainSha && pr.merged_at)
+    need(prs.length === 1, 'main sync PR missing')
+    const pr = gh(`repos/${REPO}/pulls/${prs[0].number}`); pr.headTree = commit(pr.head.sha).tree.sha
+    validatePromotion(pr, { base: 'main', head: 'prod', mergeSha: mainSha, headSha: p.prodSha, testedTree: identity.testedTree })
+  }
+  function workflow({ phase, ref, candidate, qaRun, snapshot, canaryNumber, out }) {
+    need(['qa', 'canary', 'probe', 'stable', 'verify-close', 'rollback'].includes(phase), 'explicit valid phase required')
+    dispatchIdentity({ operationId: env.RELEASE_OPERATION_ID, operationKey: env.RELEASE_OPERATION_KEY || '', phase, ref, candidate: candidate || '', qaRun: qaRun || '', canaryNumber: canaryNumber || '' })
+    // Reconciliation may observe a historical prod after an already authorized
+    // stable write; fresh publication still requires current exact prod below.
+    const recovering = ['stable', 'rollback'].includes(phase) && candidate ? candidateRelease(candidate) : null
+    const identity = production(ref, { allowAdvanced: !!recovering })
+    const signer = signing(phase === 'qa' ? 'qa' : 'release')
+    if (phase !== 'qa') need(env.NPM_TOKEN, 'NPM_TOKEN missing; release is a red failure')
+    if (phase === 'qa') {
+      need(env.RELEASE_QA_TESTS_PASSED === 'true', 'native QA test completion missing')
+      const nativeJobs = pages(`repos/${REPO}/actions/runs/${signer.issuer.runId}/jobs?filter=latest`, 'jobs')
+      // Set only by a completed separate job, verified through GitHub, never a dispatch input.
+      need(nativeJobs.some(j => j.name === 'Independent baseline / candidate QA' && j.status === 'completed' && j.conclusion === 'success'), 'independent native QA job has not succeeded')
+      const evidence = signEnvelope('qa', { ...identity, verdict: 'PASS', commands: [{ command: 'npm test', exitCode: 0 }], observedAt: clock() }, signer)
+      verifyEnvelope(evidence, keys(), 'qa')
+      need(out, 'QA output path required'); writeFileSync(out, canonical(evidence))
+      return { protocol: PROTOCOL, qaEvidence: evidence }
+    }
+    if (phase === 'canary') {
+      need(/^(0|[1-9]\d*)$/.test(canaryNumber || ''), 'explicit canary number required')
+      const temp = mkdtempSync(path.join(os.tmpdir(), 'pb-release-build-'))
+      try {
+        const version = JSON.parse(readFileSync(path.join(snapshot, 'package.json'))).version
+        const canaryVersion = `${version}-canary.${canaryNumber}`
+        checkNoOtherPending(identity, canaryVersion)
+        const pack = packSnapshot(snapshot, identity, canaryVersion, temp)
+        let release = releases().find(r => r.tag_name === `v${canaryVersion}`), state
+        if (release) {
+          state = readCandidate(release, identity)
+          need(canonical(state.candidate.payload.packageIntegrity) === canonical(pack.packageIntegrity) && state.candidate.payload.businessDigest === pack.businessDigest, 'resumed business content/integrity drift')
+          const projected = validateReleaseEnvelope(state, context(identity, 'probe'))
+          need(!['unhealthy', 'gap'].includes(projected.health) && !projected.stable && !(projected.health === 'unknown' && state.events.length), 'failed candidate requires new canary version and clock')
+        } else {
+          const latest = json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--registry', 'https://registry.npmjs.org'], { env }).latest
+          const last = registry(latest)
+          need(!parseVersion(latest).prerelease && latest !== pack.formalVersion, 'formal version must be new')
+          const lastTag = optional(`repos/${REPO}/git/ref/tags/v${latest}`)
+          need(lastTag?.object?.type === 'commit', 'last stable tag provenance missing')
+          const qaEvidence = qaArtifact(qaRun, identity)
+          state = createCandidate({ repo: REPO, formalVersion: version, canaryVersion, prodSha: ref, testedTree: identity.testedTree, qaEvidence, packageIntegrity: pack.packageIntegrity, businessDigest: pack.businessDigest, lastStable: { version: latest, integrity: last.dist.integrity, sha: lastTag.object.sha } }, { ...signer, ...context(identity, 'canary') })
+          tag(canaryVersion, ref, true)
+          // Immutable signed intent is durable BEFORE npm. Lost POST response is reconciled.
+          try { gh(`repos/${REPO}/releases`, { method: 'POST', body: { tag_name: `v${canaryVersion}`, target_commitish: ref, name: `orca-rc:${state.candidate.payload.id}`, body: canonical(state), draft: true, prerelease: true } }) } catch {}
+          release = candidateRelease(canaryVersion)
+          const restored = readCandidate(release, identity)
+          need(canonical(restored) === canonical(state), 'candidate create uncertain/conflict')
+        }
+        publishPackage({ file: pack.files.canary, version: canaryVersion, tag: 'canary', token: env.NPM_TOKEN, run, env, beforePublish: () => { const current = production(ref); validateReleaseEnvelope(state, context(current, 'canary')) } })
+        let probe
+        try { probe = smoke(canaryVersion, pack.packageIntegrity.canary) }
+        catch { persistEvent(release, state, 'probe', { status: 'unhealthy', registryIntegrity: null, install: false, windowsSmoke: false, platform: process.platform }, identity, signer); throw new Error('canary registry/install/Windows smoke failed; latest untouched, new canary version required') }
+        state = persistEvent(release, state, 'probe', probe, identity, signer)
+        return { state, projection: validateReleaseEnvelope(state, context(identity, 'probe')) }
+      } finally { rmSync(temp, { recursive: true, force: true }) }
+    }
+    const release = recovering || candidateRelease(candidate)
+    let state = readCandidate(release, identity)
+    let p = validateReleaseEnvelope(state, context(identity, 'probe'))
+    if (phase === 'probe' || (phase === 'stable' && !p.stable && !p.stableIntent)) {
+      production(ref)
+      need(!['unhealthy', 'gap'].includes(p.health) && !(p.health === 'unknown' && state.events.length), 'failed/gap candidate requires new version/restarted clock')
+      let probe
+      try { probe = smoke(p.canaryVersion, p.packageIntegrity.canary) }
+      catch { persistEvent(release, state, 'probe', { status: 'unhealthy', registryIntegrity: null, install: false, windowsSmoke: false, platform: process.platform }, identity, signer); throw new Error('probe unhealthy; stable/latest forbidden') }
+      state = persistEvent(release, state, 'probe', probe, identity, signer)
+      p = validateReleaseEnvelope(state, context(identity, phase === 'stable' ? 'stable' : 'probe'))
+      if (phase === 'probe') return { state, projection: p }
+    }
+    if (phase === 'stable' && !p.stable) {
+      const checkStableTag = () => {
+        const existing = optional(`repos/${REPO}/git/ref/tags/v${p.formalVersion}`)
+        if (existing) validateTag(existing, ref)
+        const published = optional(`repos/${REPO}/releases/tags/v${p.formalVersion}`)
+        need(!published || (p.stableIntent && !published.prerelease && published.target_commitish === ref && published.body?.includes(p.id)), 'stable GitHub tag/release conflict before npm latest')
+      }
+      checkStableTag()
+      const temp = mkdtempSync(path.join(os.tmpdir(), 'pb-stable-build-'))
+      try {
+        need(!p.aborted, 'stable intent aborted; new candidate required')
+        const pack = packSnapshot(snapshot, identity, p.canaryVersion, temp)
+        need(canonical(pack.packageIntegrity) === canonical(p.packageIntegrity) && pack.businessDigest === p.businessDigest, 'business content drift before stable')
+        let present = registryStatus(p.formalVersion)
+        const distTags = () => json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--registry', 'https://registry.npmjs.org'], { env: publicCommandEnv(env) })
+        if (!p.stableIntent) {
+          need(!present && distTags().latest === p.lastStable.version, 'stable version/latest conflict before authorization')
+          const freshIdentity = production(ref)
+          validateReleaseEnvelope(state, context(freshIdentity, 'stable'))
+          state = persistEvent(release, state, 'stable-intent', { operationId: digest({ candidateId: p.id, phase: 'stable' }), registryBefore: { formalAbsent: true, latest: p.lastStable.version }, packageIntegrity: p.packageIntegrity.stable, prodSha: ref, testedTree: p.testedTree, checks: freshIdentity.checks }, freshIdentity, signer)
+          p = validateReleaseEnvelope(state, context(freshIdentity, 'stable'))
+        }
+        if (present) {
+          need(present.dist.integrity === p.packageIntegrity.stable && distTags().latest === p.formalVersion, 'stable recovery registry/latest integrity conflict; never republish/retag')
+        } else {
+          // Re-read immediately before npm latest. An expired intent without any
+          // registry side effect is durably aborted, never reused after an outage.
+          if (clock() - p.stableIntent.observedAt > FRESH_SMOKE) {
+            need(distTags().latest === p.lastStable.version && registryStatus(p.formalVersion) === null, 'expired intent has ambiguous registry effect')
+            persistEvent(release, state, 'stable-aborted', { formalAbsent: true, latest: p.lastStable.version, intentDigest: p.stableIntent.envelopeDigest }, identity, signer)
+            throw new Error('stable intent expired; no registry side effect, new canary version/clock required')
+          }
+          const beforePublish = production(ref)
+          validateReleaseEnvelope(state, context(beforePublish, 'stable'))
+          need(clock() - p.stableIntent.observedAt <= FRESH_SMOKE, 'final fresh evidence expired immediately before npm latest')
+          need(distTags().latest === p.lastStable.version, 'latest changed before stable publish')
+          need(clock() - p.stableIntent.observedAt <= FRESH_SMOKE, 'final fresh evidence expired before publish')
+          publishPackage({ file: pack.files.stable, version: p.formalVersion, tag: 'latest', token: env.NPM_TOKEN, run, env, beforePublish: () => {
+            const final = production(ref)
+            checkStableTag()
+            validateReleaseEnvelope(state, context(final, 'stable'))
+            need(distTags().latest === p.lastStable.version, 'latest changed during publish registry lookup')
+            need(clock() - p.stableIntent.observedAt <= FRESH_SMOKE, 'final fresh evidence expired at npm publish boundary')
+          } })
+          present = registry(p.formalVersion)
+          need(present.dist.integrity === p.packageIntegrity.stable, 'published stable registry integrity mismatch')
+        }
+        const probe = smoke(p.formalVersion, p.packageIntegrity.stable)
+        tag(p.formalVersion, ref, true)
+        const stableTag = `v${p.formalVersion}`
+        let published = optional(`repos/${REPO}/releases/tags/${stableTag}`)
+        if (!published) {
+          try { gh(`repos/${REPO}/releases`, { method: 'POST', body: { tag_name: stableTag, target_commitish: ref, name: `dsh-paper-workbench ${stableTag}`, body: `Stable from immutable candidate ${p.id}.\n\nInstall: see scripts/install.ps1, scripts/install.sh, scripts/install-agent.mjs and skills/install-dsh-paper-workbench/SKILL.md.\n\nOnly package.json.version differs from the canary payload.`, draft: true, prerelease: false } }) } catch {}
+          published = optional(`repos/${REPO}/releases/tags/${stableTag}`)
+        }
+        need(published && !published.prerelease && published.target_commitish === ref && published.body?.includes(p.id), 'GitHub stable release identity conflict')
+        const sums = path.join(temp, 'SHA256SUMS.txt')
+        writeFileSync(sums, `${digest(readFileSync(pack.files.stable))}  ${path.basename(pack.files.stable)}\n`)
+        for (const file of [pack.files.stable, sums]) {
+          const existing = pages(`repos/${REPO}/releases/${published.id}/assets`).find(a => a.name === path.basename(file))
+          if (existing) {
+            const downloaded = run('gh', ['api', `repos/${REPO}/releases/assets/${existing.id}`, '-H', 'Accept: application/octet-stream'], { env, encoding: null })
+            need(downloaded.status === 0 && Buffer.from(downloaded.stdout).equals(readFileSync(file)), 'existing stable asset integrity conflict')
+          } else successful('gh', ['release', 'upload', stableTag, file, '--repo', REPO], { env })
+        }
+        verifyAssets(p, published)
+        if (published.draft) {
+          try { gh(`repos/${REPO}/releases/${published.id}`, { method: 'PATCH', body: { draft: false, prerelease: false } }) } catch {}
+        }
+        verifyRegistryAndRelease(p)
+        state = persistEvent(release, state, 'stable', { ...probe, businessDigest: p.businessDigest, tagSha: ref, githubRelease: true, intentDigest: p.stableIntent.envelopeDigest }, identity, signer)
+      } finally { rmSync(temp, { recursive: true, force: true }) }
+    }
+    if (phase === 'verify-close') {
+      need(p.stable, 'stable evidence missing; close forbidden')
+      verifyRegistryAndRelease(p)
+      verifyMainSync(p, identity)
+      if (!p.closeReady) state = persistEvent(release, state, 'close', { registryIntegrity: p.packageIntegrity.stable, tagSha: ref, githubRelease: true, prodSha: ref, mainTree: identity.testedTree, mainPrMerged: true }, identity, signer)
+      return { state, projection: validateReleaseEnvelope(state, context(identity, 'close')) }
+    }
+    if (phase === 'rollback') {
+      if (p.rolledBack) return { state, projection: p, nextAction: 'Continue ordinary forward rollback PRs through dev -> test -> prod -> main.' }
+      need(registry(p.formalVersion).dist.integrity === p.packageIntegrity.stable, 'rollback only after verified stable registry publication')
+      need(registry(p.lastStable.version).dist.integrity === p.lastStable.integrity, 'rollback previous stable integrity mismatch')
+      tag(p.lastStable.version, p.lastStable.sha)
+      const tags = json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--registry', 'https://registry.npmjs.org'], { env })
+      need([p.formalVersion, p.lastStable.version].includes(tags.latest), 'rollback cannot overwrite a later release')
+      if (!p.rollbackIntent) {
+        state = persistEvent(release, state, 'rollback-intent', { operationId: digest({ candidateId: p.id, phase: 'rollback' }), registryIntegrity: p.packageIntegrity.stable, targetVersion: p.lastStable.version, latest: tags.latest }, identity, signer)
+        p = validateReleaseEnvelope(state, context(identity, 'probe'))
+      }
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'pb-rollback-'))
+      try {
+        const config = path.join(dir, 'npmrc'); writeFileSync(config, '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n', { mode: 0o600 })
+        successful('npm', ['dist-tag', 'add', `dsh-paper-workbench@${p.lastStable.version}`, 'latest', '--registry', 'https://registry.npmjs.org'], { env: { ...publicCommandEnv(env), NODE_AUTH_TOKEN: env.NPM_TOKEN, NPM_CONFIG_USERCONFIG: config } })
+      } finally { rmSync(dir, { recursive: true, force: true }) }
+      const after = json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--registry', 'https://registry.npmjs.org'], { env })
+      need(after.latest === p.lastStable.version, 'rollback dist-tag verification failed')
+      state = persistEvent(release, state, 'rollback', { latest: p.lastStable.version, registryIntegrity: p.lastStable.integrity, tagSha: p.lastStable.sha, intentDigest: p.rollbackIntent.envelopeDigest }, identity, signer)
+      return { state, projection: validateReleaseEnvelope(state, context(identity, 'probe')), rollbackVersion: p.lastStable.version, nextAction: 'Create a normal forward rollback feature PR through dev -> test -> prod -> main; never move a Git tag or overwrite an npm version.' }
+    }
+    return { state, projection: validateReleaseEnvelope(state, context(identity, 'probe')) }
+  }
+  function verifyState(state, phase) {
+    const p = verifyEnvelope(state?.candidate, keys(), 'candidate')
+    const identity = production(p.prodSha)
+    // Reject a locally fabricated/truncated signed history: compare with durable native origin.
+    const actual = readCandidate(candidateRelease(p.canaryVersion), identity, phase)
+    need(canonical(actual) === canonical(state), 'caller state is not current trusted durable candidate')
+    if (phase === 'close') { verifyRegistryAndRelease(p); verifyMainSync(p, identity) }
+    return validateReleaseEnvelope(actual, context(identity, phase))
+  }
+  return { workflow, verifyState, production, currentChecks, readCandidate, packSnapshot, smoke, recoverDispatch }
+}
+
+export function main(argv = process.argv.slice(2)) {
+  const command = argv.shift(), options = {}, names = new Set(['phase', 'ref', 'candidate', 'qa-run', 'snapshot', 'canary-number', 'out', 'state', 'operation-id', 'operation-key', 'request', 'workflow-sha', 'not-before'])
+  while (argv.length) { const key = argv.shift(); need(key?.startsWith('--') && names.has(key.slice(2)) && argv.length && !argv[0].startsWith('--') && !(key.slice(2) in options), 'unknown/duplicate/missing CLI argument'); options[key.slice(2)] = argv.shift() }
+  const client = createReleaseClient()
+  if (command === 'dispatch-marker') {
+    const request = dispatchIdentity({ operationId: options['operation-id'], ...(options['operation-key'] ? { operationKey: options['operation-key'] } : {}), phase: options.phase, ref: options.ref, candidate: options.candidate || '', qaRun: options['qa-run'] || '', canaryNumber: options['canary-number'] || '' })
+    if (options.out) writeFileSync(options.out, canonical(request), { flag: 'wx' })
+    return request
+  }
+  if (command === 'recover-dispatch') { need(options.request, 'request file required'); return client.recoverDispatch({ request: JSON.parse(readFileSync(options.request)), workflowSha: options['workflow-sha'], notBefore: options['not-before'] }) }
+  if (command === 'workflow') return client.workflow({ ...options, qaRun: options['qa-run'], canaryNumber: options['canary-number'], snapshot: path.resolve(options.snapshot || path.join(root, 'snapshot')) })
+  if (command === 'verify-state') { need(options.state && ['canary', 'probe', 'stable', 'close'].includes(options.phase), 'verify-state requires --state and --phase'); return client.verifyState(JSON.parse(readFileSync(options.state)), options.phase) }
+  throw new Error('Use workflow --phase qa|canary|probe|stable|verify-close|rollback --ref FULL_PROD_SHA, or verify-state --state FILE --phase canary|probe|stable|close')
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try { console.log(JSON.stringify(main(), null, 2)) }
+  catch (error) { console.error(`Release gate: ${error.message}`); process.exitCode = 1 }
+}
