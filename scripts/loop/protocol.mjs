@@ -102,6 +102,25 @@ export function validateCI(observation, expectedSha, expectedTree, required = RE
   need(observation.status === 'completed' && observation.conclusion === 'success' && observation.workflowPath === '.github/workflows/ci.yml', 'CI not successful')
   for (const name of required) need(observation.jobs?.some(j => j.name === name && j.status === 'completed' && j.conclusion === 'success' && j.headSha === expectedSha), `Required CI not success: ${name}`)
 }
+// Summary of a failed role question send, kept on its UNKNOWN intent. Optional, so older intents stay valid;
+// when present every field must have the format the runtime writes. IDs keep only the formats Orca emits.
+export const ORCA_ERROR_CODE = /^[a-z][a-z0-9_]{0,79}$/
+export const ORCA_REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export const SPAWN_ERROR_CODE = /^E[A-Z0-9_]{1,40}$/
+export function validateSendFailure(value) {
+  const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+  const text = (v, pattern) => typeof v === 'string' && pattern.test(v)
+  need(plain(value) && Object.keys(value).every(k => ['stage', 'exitCode', 'signal', 'timedOut', 'durationMs', 'spawnError', 'orcaError', 'invalidFields'].includes(k)), 'Invalid role send failure evidence')
+  need(['process', 'refused', 'exit', 'output', 'receipt'].includes(value.stage) && (value.exitCode === null || Number.isSafeInteger(value.exitCode)) && (value.signal === null || text(value.signal, /^SIG[A-Z0-9]{1,20}$/)) && typeof value.timedOut === 'boolean' && Number.isSafeInteger(value.durationMs) && value.durationMs >= 0, 'Invalid role send failure process result')
+  need(value.spawnError === undefined || text(value.spawnError, SPAWN_ERROR_CODE), 'Invalid role send spawn error code')
+  const e = value.orcaError
+  if (e !== undefined) {
+    need(plain(e) && Object.keys(e).every(k => ['code', 'message', 'orchestrationRequestId', 'effectsApplied'].includes(k)), 'Invalid Orca send error evidence')
+    need((e.code === undefined || text(e.code, ORCA_ERROR_CODE)) && (e.message === undefined || (typeof e.message === 'string' && [...e.message].length <= 300)) && (e.orchestrationRequestId === undefined || text(e.orchestrationRequestId, ORCA_REQUEST_ID)) && (e.effectsApplied === undefined || typeof e.effectsApplied === 'boolean'), 'Invalid Orca send error evidence')
+  }
+  need(value.invalidFields === undefined || (Array.isArray(value.invalidFields) && value.invalidFields.length > 0 && new Set(value.invalidFields).size === value.invalidFields.length && value.invalidFields.every(f => ['spawnError', 'code', 'orchestrationRequestId', 'effectsApplied'].includes(f))), 'Invalid role send failure flags')
+  return value
+}
 
 // Scope B owns the canonical release validator, including signatures and clock/health.
 // Missing module/export is deliberately an error, never a fallback PASS.

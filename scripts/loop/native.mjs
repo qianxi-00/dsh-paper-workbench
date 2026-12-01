@@ -2,9 +2,9 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { REPO, REPO_ID, CLAIM_ELIGIBILITY_QUERY, PROMOTION_PRS, need, sha, digest, fixesIssue, validateCI, validateReport, validateNativeBinding, releaseDispatchIdentity } from './protocol.mjs'
+import { REPO, REPO_ID, CLAIM_ELIGIBILITY_QUERY, PROMOTION_PRS, ORCA_ERROR_CODE, ORCA_REQUEST_ID, SPAWN_ERROR_CODE, need, sha, digest, fixesIssue, validateCI, validateReport, validateNativeBinding, releaseDispatchIdentity } from './protocol.mjs'
 import { operationGate } from './state.mjs'
-import { ORCA, runControlled, childEnvironment, validateProject } from './env.mjs'
+import { ORCA, runControlled, childEnvironment, validateProject, redact } from './env.mjs'
 
 export function nativeContext(config, reg, values, cwd = config.source) {
   const run = (command, args) => JSON.parse(runControlled({ cwd, registration: reg, values, command, args }))
@@ -167,20 +167,62 @@ export function buildRolePrompt(ctx, state, op, bot = state.config.roles[op.role
     JSON.stringify({ snapshot: r.snapshot, issue: r.issue ? ctx.gh(`issues/${r.issue}`) : null, target }),
   ].join('\n')
 }
-export function chatQuestion(ctx, state, op) {
+// Every step before the send is local or read-only, so execute runs them while the intent is still PREPARED and a
+// failure leaves nothing to reconcile. The caller must call remove() on every path.
+export function prepareRoleQuestion(ctx, state, op, env = process.env) {
+  const identity = roleSendIdentity(op, env), childEnv = { ...childEnvironment(ctx.values), ...identity }
   const role = op.role, bot = assertBot(ctx, state.config, role)
   verifyLeaderChat(ctx, state.config, op.fromSessionId, state, op.roundId)
   const prompt = buildRolePrompt(ctx, state, op, bot)
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-question-'))
-  const file = path.join(temp, 'question.txt')
+  const remove = () => fs.rmSync(temp, { recursive: true, force: true })
   try {
+    const file = path.join(temp, 'question.txt')
     fs.writeFileSync(file, prompt, { mode: 0o600 })
-    const result = spawnSync(ORCA, ['orchestration', 'send', '--to', `bot:${bot.name}`, '--chat', 'new', '--type', 'question', '--subject', `[${role}] ${op.roundId} ${op.marker}`, '--body-file', file, '--json'], { cwd: ctx.cwd, env: { ...childEnvironment(ctx.values), ...roleSendIdentity(op) }, shell: false, windowsHide: true, encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024 })
-    let sent
-    try { sent = JSON.parse(result.stdout) } catch { sent = null }
-    need(!result.error && result.status === 0 && sent?.ok === true && /^msg_[\w-]+$/.test(sent.result?.messageId || ''), 'Bot question send failed; reconcile native chats before retry')
-    return sent.result.messageId
-  } finally { fs.rmSync(temp, { recursive: true, force: true }) }
+    return { args: ['orchestration', 'send', '--to', `bot:${bot.name}`, '--chat', 'new', '--type', 'question', '--subject', `[${role}] ${op.roundId} ${op.marker}`, '--body-file', file, '--json'], env: childEnv, remove }
+  } catch (error) { remove(); throw error }
+}
+// The send is the only step with an external effect. A failure returns a summary for the UNKNOWN record, never raw output or environment.
+export function sendRoleQuestion(ctx, question) {
+  const started = Date.now()
+  let result
+  try { result = spawnSync(ORCA, question.args, { cwd: ctx.cwd, env: question.env, shell: false, windowsHide: true, encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024 }) }
+  catch (error) { result = { error } }
+  let sent
+  try { sent = JSON.parse(result.stdout) } catch { sent = null }
+  if (!result.error && result.status === 0 && sent?.ok === true && /^msg_[\w-]+$/.test(sent.result?.messageId || '')) return { messageId: sent.result.messageId }
+  return { failure: sendFailure(result, sent, Date.now() - started, { ...ctx.values, ORCA_BOT_TOOLS_TOKEN: question.env.ORCA_BOT_TOOLS_TOKEN }) }
+}
+// Runs of 24+ token characters that mix letters and digits, other than plain UUIDs, are treated as credentials.
+const TOKEN_RUN = /[A-Za-z0-9_+/=-]{24,}/g
+function scrub(text, secrets) {
+  return redact(text, secrets).replace(TOKEN_RUN, run => ORCA_REQUEST_ID.test(run) || !/[A-Za-z]/.test(run) || !/[0-9]/.test(run) ? run : '[REDACTED]')
+}
+function sendFailure(result, sent, durationMs, secrets) {
+  const refused = sent !== null && typeof sent === 'object' && sent.ok === false && sent.error !== null && typeof sent.error === 'object'
+  const failure = {
+    stage: result.error ? 'process' : refused ? 'refused' : result.status !== 0 ? 'exit' : sent?.ok !== true ? 'output' : 'receipt',
+    exitCode: Number.isSafeInteger(result.status) ? result.status : null,
+    signal: typeof result.signal === 'string' && /^SIG[A-Z0-9]{1,20}$/.test(result.signal) ? result.signal : null,
+    timedOut: result.error?.code === 'ETIMEDOUT',
+    durationMs: Math.max(0, durationMs),
+  }
+  // A present value with an unexpected format is dropped and named, never stored.
+  const invalid = [], field = (name, value, valid) => { if (value === undefined) return undefined; if (valid(value)) return value; invalid.push(name) }
+  const matches = pattern => v => typeof v === 'string' && pattern.test(v)
+  if (result.error) { const code = field('spawnError', result.error.code, matches(SPAWN_ERROR_CODE)); if (code) failure.spawnError = code }
+  if (refused) {
+    const error = sent.error, data = error.data !== null && typeof error.data === 'object' ? error.data : {}
+    const orcaError = {
+      code: field('code', error.code, v => matches(ORCA_ERROR_CODE)(v) && redact(v, secrets) === v),
+      message: typeof error.message === 'string' ? [...scrub(error.message, secrets)].slice(0, 300).join('') : undefined,
+      orchestrationRequestId: field('orchestrationRequestId', data.orchestrationRequestId, matches(ORCA_REQUEST_ID)),
+      effectsApplied: field('effectsApplied', data.effectsApplied, v => typeof v === 'boolean'),
+    }
+    failure.orcaError = Object.fromEntries(Object.entries(orcaError).filter(([, v]) => v !== undefined))
+  }
+  if (invalid.length) failure.invalidFields = invalid
+  return failure
 }
 // Orca identifies a bot chat caller only by the chat's own session environment; `--from orca_session_id:` is
 // refused for chats, and childEnvironment strips ORCA_*. Pass exactly the leader chat identity, never another one.

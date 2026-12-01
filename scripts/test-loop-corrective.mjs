@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import fs, { mkdtempSync, rmSync } from 'node:fs'
+import fs, { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import childProcess, { execFileSync } from 'node:child_process'
 import { syncBuiltinESMExports } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { initial, transition, transaction, operationGate, issueCreationPayload, ROLE_SEND_SETTLE_MS } from './loop/state.mjs'
+import { initial, transition, transaction, operationGate, issueCreationPayload, read, ROLE_SEND_SETTLE_MS } from './loop/state.mjs'
 import { reconcileObservation, botAnswerReceipt, botTaskAssignment, verifyLeaderChat } from './loop/native.mjs'
 import * as native from './loop/native.mjs'
-import { gitHubWriteArgs, runControlled, writeGitHub } from './loop/env.mjs'
-import { PROJECT, REPO, REPO_ID, ROLE_BOTS, AUTOMATIONS, REQUIRED_CHECKS, CLAIM_ELIGIBILITY_QUERY, digest } from './loop/protocol.mjs'
-import { main } from './loop/runtime.mjs'
+import { gitHubWriteArgs, runControlled, writeGitHub, ORCA } from './loop/env.mjs'
+import { PROJECT, REPO, REPO_ID, ROLE_BOTS, AUTOMATIONS, REQUIRED_CHECKS, CLAIM_ELIGIBILITY_QUERY, digest, validateSendFailure } from './loop/protocol.mjs'
+import { main, executeRoleQuestion } from './loop/runtime.mjs'
 
 const sha = 'a'.repeat(40), tree = 'b'.repeat(40), issue = 900001
 const config = { project: PROJECT, repoId: REPO_ID, source: 'C:/Users/15146/Job Coding/dsh-paper-workbench', roles: ROLE_BOTS, automations: AUTOMATIONS }
@@ -837,4 +837,212 @@ for (const target of ['test', 'prod', 'main']) test(`production ${target} promot
   ctx.ci = 'failure'
   assert.throws(() => native.promotionPRIntent(ctx, state, input), /CI not successful/i)
   assert.throws(() => native.ciObservation(ctx, mergeOp.headSha), /CI not successful/i)
+})
+// Role question execute against a fake orca executable: synthetic chat identity and tokens, temporary state dirs only.
+const FAKE_BOT_TOKEN = 'fake.bot.tools.token.v1', FAKE_GH_TOKEN = 'fake.gh.token.v1', UNKNOWN_TOKEN = `sk-${'AbCd1234'.repeat(4)}`
+const REQUEST_ID = '0c5b2a9e-6d41-4f7a-9b3e-2f8d1c7a4e60'
+const fakeOrcaDir = mkdtempSync(path.join(os.tmpdir(), 'loop-fake-orca-'))
+const fakeOrca = path.join(fakeOrcaDir, 'orca.mjs')
+writeFileSync(fakeOrca, `import fs from 'node:fs'
+const [scenario, record, ...args] = process.argv.slice(2)
+const body = args[args.indexOf('--body-file') + 1]
+fs.writeFileSync(record, JSON.stringify({ args, body, text: fs.readFileSync(body, 'utf8'), orcaEnv: Object.keys(process.env).filter(n => n.startsWith('ORCA_')).sort(), identity: process.env.ORCA_AGENT_SESSION_ID === 'close' && process.env.ORCA_BOT_TOOLS_TOKEN === ${JSON.stringify(FAKE_BOT_TOKEN)} }))
+const token = process.env.ORCA_BOT_TOOLS_TOKEN
+const refuse = error => { process.stdout.write(JSON.stringify({ ok: false, error })); process.exitCode = 1 }
+if (scenario === 'ok') process.stdout.write(JSON.stringify({ ok: true, result: { messageId: 'msg_fake_question' } }))
+else if (scenario === 'refused') refuse({ code: 'session_caller_chat_not_declarable', message: 'Chat callers cannot declare their identity (session_caller_chat_not_declarable); token ' + token + '; gh ${FAKE_GH_TOKEN}; key ${UNKNOWN_TOKEN}; chat orca_session_id:92c76100-2f0c-43b3-bdac-d68b8aeb60f3; ' + 'x'.repeat(400), data: { orchestrationRequestId: '${REQUEST_ID}', effectsApplied: false } })
+else if (scenario === 'odd-ids') refuse({ code: 'Not A Code ' + token, message: 'odd', data: { orchestrationRequestId: 'req-' + token, effectsApplied: 'false' } })
+else if (scenario === 'garbage') process.stdout.write('not json ' + token)
+else if (scenario === 'no-receipt') process.stdout.write(JSON.stringify({ ok: true, result: { messageId: 'sent-' + token } }))
+else if (scenario === 'exit') { process.stderr.write('fatal ' + token); process.exitCode = 3 }
+else if (scenario === 'hang') setTimeout(() => {}, 20000)
+`)
+process.on('exit', () => rmSync(fakeOrcaDir, { recursive: true, force: true }))
+const runtimeCli = fileURLToPath(new URL('./loop/runtime.mjs', import.meta.url))
+const assertNoSecrets = (...texts) => { for (const text of texts) for (const secret of [FAKE_BOT_TOKEN, FAKE_GH_TOKEN, UNKNOWN_TOKEN, UNKNOWN_TOKEN.slice(3, 15)]) assert.equal(text.includes(secret), false, 'synthetic token leaked into evidence or stderr') }
+const questionTemps = () => readdirSync(os.tmpdir()).filter(name => name.startsWith('loop-question-')).sort()
+function roleExecuteFixture() {
+  let state = closeState()
+  state = transition(state, 'claim', { ...claim, nativeIssue: reconcileObservation(nativeFixture(), claim, state) })
+  const question = { id: 'question-execute', kind: 'role-question', role: 'close-dev', roundId: 'round-close', issue, attempt: 1, actor: 'leader', fromSessionId: 'close' }
+  state = transition(state, 'intent', question)
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'loop-role-execute-'))
+  writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state, null, 2) + '\n')
+  const op = state.intents[question.id], bot = ROLE_BOTS['close-dev']
+  const knobs = { delivered: false }
+  const ctx = { cwd: dir, values: { GH_TOKEN: FAKE_GH_TOKEN },
+    botList: () => [{ ...ROLE_BOTS.leader, paused: false }, { ...bot, paused: false }],
+    botChats: name => name === ROLE_BOTS.leader.name ? [{ id: 'close', home: false, closed: false }] : knobs.delivered ? [{ id: 'execute-role-chat', home: false, closed: false }] : [],
+    mailbox: id => id === 'execute-role-chat' && knobs.delivered ? [questionMail(op, 'execute-role-chat')] : [],
+    gh: endpoint => { assert.equal(endpoint, `issues/${issue}`); return { number: issue, title: 'Fixture issue', state: 'open' } },
+  }
+  return { dir, op, ctx, knobs, env: { ORCA_AGENT_SESSION_ID: 'close', ORCA_BOT_TOOLS_TOKEN: FAKE_BOT_TOKEN }, record: path.join(dir, 'orca-call.json') }
+}
+// Mirrors runtime execute: reconcile the PREPARED intent to ABSENT with intact native reads, then hand over to the role executor.
+function executeWith(f, scenario, { ctx = f.ctx, env = f.env, stale = false } = {}) {
+  const state = read(f.dir)
+  const observed = transaction(f.dir, state.revision, 'reconcile', { id: f.op.id, observation: reconcileObservation(f.ctx, state.intents[f.op.id], state) })
+  // A second look moves the revision on, so start-operation meets a CAS conflict after preparation.
+  if (stale) transaction(f.dir, observed.revision, 'reconcile', { id: f.op.id, observation: { ...observed.intents[f.op.id].observation, evidence: 'second native look' } })
+  const realSpawnSync = childProcess.spawnSync, realError = console.error, stderr = [], before = questionTemps()
+  childProcess.spawnSync = (command, args, options) => {
+    if (command !== ORCA) return realSpawnSync(command, args, options)
+    // Same argv, env and cwd as the runtime passes; only the 30 s limit is shortened for the hanging fake.
+    const result = realSpawnSync(process.execPath, [fakeOrca, scenario, f.record, ...args], scenario === 'hang' ? { ...options, timeout: 1500 } : options)
+    if (scenario === 'ok' && result.status === 0) f.knobs.delivered = true
+    return result
+  }
+  syncBuiltinESMExports()
+  console.error = (...items) => { stderr.push(items.join(' ')) }
+  try {
+    let value, error
+    try { value = executeRoleQuestion(f.dir, ctx, observed, f.op, env) } catch (e) { error = e }
+    return { value, error, stderr: stderr.join('\n'), leftover: questionTemps().filter(name => !before.includes(name)) }
+  } finally {
+    childProcess.spawnSync = realSpawnSync
+    syncBuiltinESMExports()
+    console.error = realError
+  }
+}
+test('role question preparation failures leave the intent PREPARED, and the same intent then executes', () => {
+  const f = roleExecuteFixture(), leader = ROLE_BOTS.leader, dev = ROLE_BOTS['close-dev'], realWrite = fs.writeFileSync
+  const bodyWriteFails = (file, ...rest) => { if (typeof file === 'string' && file.endsWith('question.txt')) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); return realWrite(file, ...rest) }
+  try {
+    const cases = [
+      ['send identity', { env: {} }, /leader chat shell/],
+      ['role bot', { ctx: { ...f.ctx, botList: () => [{ ...leader, paused: false }, { ...dev, paused: true }] } }, /close-dev bot missing or paused/],
+      ['leader chat', { ctx: { ...f.ctx, botChats: name => name === leader.name ? [{ id: 'close', home: false, closed: true }] : [] } }, /fresh, active bot chat/],
+      ['GitHub issue read', { ctx: { ...f.ctx, gh: () => { throw new Error('Controlled command failed (gh exit 1); output suppressed') } } }, /gh exit 1/],
+      ['body file', { writeFails: true }, /ENOSPC/],
+      ['start-operation CAS', { stale: true }, /^CAS_CONFLICT/],
+    ]
+    for (const [step, options, reason] of cases) {
+      if (options.writeFails) fs.writeFileSync = bodyWriteFails
+      let run
+      try { run = executeWith(f, 'ok', options) } finally { fs.writeFileSync = realWrite }
+      assert.match(run.error?.message || '', reason, step)
+      if (!options.stale) assert.match(run.error.message, /^Role question not sent; intent stays PREPARED/, step)
+      const op = read(f.dir).intents[f.op.id]
+      assert.deepEqual([op.status, op.startedAt, op.sendFailure], ['PREPARED', undefined, undefined], step)
+      assert.deepEqual(run.leftover, [], `${step}: body file removed`)
+      assert.equal(existsSync(f.record), false, `${step}: orca send never ran`)
+    }
+    const run = executeWith(f, 'ok')
+    assert.equal(run.error, undefined)
+    const done = read(f.dir).intents[f.op.id]
+    assert.deepEqual([done.status, done.observation.chatId, done.observation.messageId, done.sendFailure], ['DONE', 'execute-role-chat', 'msg-q-execute-role-chat', undefined])
+    const call = JSON.parse(readFileSync(f.record, 'utf8'))
+    assert.deepEqual([call.identity, call.orcaEnv], [true, ['ORCA_AGENT_SESSION_ID', 'ORCA_BOT_TOOLS_TOKEN']])
+    assert.ok(call.text.includes(f.op.marker) && call.text.includes('Fixture issue'))
+    assert.deepEqual([existsSync(call.body), run.leftover, run.stderr], [false, [], ''])
+  } finally { fs.writeFileSync = realWrite; rmSync(f.dir, { recursive: true, force: true }) }
+})
+test('refused role send stays UNKNOWN under the 30-minute rule and keeps redacted Orca error evidence', () => {
+  const f = roleExecuteFixture()
+  try {
+    const run = executeWith(f, 'refused')
+    assert.equal(run.error, undefined)
+    const op = read(f.dir).intents[f.op.id], failure = op.sendFailure
+    assert.equal(op.status, 'UNKNOWN')
+    assert.deepEqual({ ...failure, durationMs: 0, orcaError: { ...failure.orcaError, message: '' } }, { stage: 'refused', exitCode: 1, signal: null, timedOut: false, durationMs: 0, orcaError: { code: 'session_caller_chat_not_declarable', message: '', orchestrationRequestId: REQUEST_ID, effectsApplied: false } })
+    assert.ok(Number.isSafeInteger(failure.durationMs) && failure.durationMs >= 0)
+    assert.equal([...failure.orcaError.message].length, 300)
+    assert.match(failure.orcaError.message, /^Chat callers cannot declare their identity \(session_caller_chat_not_declarable\); token \[REDACTED\]; gh \[REDACTED\]; key \[REDACTED\]; chat orca_session_id:92c76100-2f0c-43b3-bdac-d68b8aeb60f3; x+$/)
+    const printed = JSON.parse(run.stderr)
+    assert.match(printed.warning, /UNKNOWN/)
+    assert.deepEqual(printed.sendFailure, failure)
+    assertNoSecrets(readFileSync(path.join(f.dir, 'state.json'), 'utf8'), run.stderr)
+    const shown = JSON.parse(execFileSync(process.execPath, [runtimeCli, 'show', '--dir', f.dir], { encoding: 'utf8' }))
+    assert.deepEqual(shown.intents[f.op.id].sendFailure, failure)
+    // effectsApplied=false is evidence only: an ABSENT look inside the settle window keeps UNKNOWN, after it the attempt settles as before.
+    const absent = since => ({ key: op.key, status: 'ABSENT', evidence: 'fixture mailbox', complete: true, since, observedAt: new Date().toISOString() })
+    const early = transition(shown, 'reconcile', { id: op.id, observation: absent(new Date(Date.parse(op.startedAt) - 10 * 60 * 1000).toISOString()) })
+    assert.deepEqual([early.intents[op.id].status, early.intents[op.id].sendFailure], ['UNKNOWN', failure])
+    const aged = structuredClone(shown)
+    aged.intents[op.id].startedAt = new Date(Date.now() - ROLE_SEND_SETTLE_MS - 1000).toISOString()
+    const settled = transition(aged, 'reconcile', { id: op.id, observation: absent(new Date(Date.parse(aged.intents[op.id].startedAt) - 10 * 60 * 1000).toISOString()) })
+    assert.deepEqual([settled.intents[op.id].status, settled.intents[op.id].sendFailure], ['ABSENT', failure])
+  } finally { rmSync(f.dir, { recursive: true, force: true }) }
+})
+test('role send failure evidence covers malformed IDs, non-JSON output, a missing receipt, non-zero exit and timeout without leaking tokens', () => {
+  const expected = {
+    'odd-ids': { stage: 'refused', exitCode: 1, signal: null, timedOut: false, orcaError: { message: 'odd' }, invalidFields: ['code', 'orchestrationRequestId', 'effectsApplied'] },
+    garbage: { stage: 'output', exitCode: 0, signal: null, timedOut: false },
+    'no-receipt': { stage: 'receipt', exitCode: 0, signal: null, timedOut: false },
+    exit: { stage: 'exit', exitCode: 3, signal: null, timedOut: false },
+    hang: { stage: 'process', exitCode: null, timedOut: true, spawnError: 'ETIMEDOUT' },
+  }
+  for (const [scenario, want] of Object.entries(expected)) {
+    const f = roleExecuteFixture()
+    try {
+      const run = executeWith(f, scenario)
+      assert.equal(run.error, undefined, scenario)
+      const op = read(f.dir).intents[f.op.id], failure = { ...op.sendFailure }
+      assert.equal(op.status, 'UNKNOWN', scenario)
+      assert.ok(Number.isSafeInteger(failure.durationMs) && failure.durationMs >= (scenario === 'hang' ? 1000 : 0), scenario)
+      delete failure.durationMs
+      // The kill signal reported for a timed-out child differs by platform.
+      if (scenario === 'hang') { assert.ok([null, 'SIGTERM'].includes(failure.signal), scenario); delete failure.signal }
+      assert.deepEqual(failure, want, scenario)
+      assert.deepEqual(JSON.parse(run.stderr).sendFailure, op.sendFailure, scenario)
+      assertNoSecrets(readFileSync(path.join(f.dir, 'state.json'), 'utf8'), run.stderr)
+      assert.deepEqual(run.leftover, [], scenario)
+    } finally { rmSync(f.dir, { recursive: true, force: true }) }
+  }
+})
+test('pre-evidence UNKNOWN and ABSENT role question intents still read and advance', () => {
+  // Shaped as the previous runtime wrote it: no intent carries sendFailure.
+  let state = transition(initial(config), 'trigger', trigger('legacy', 'Open'))
+  const ask = (role, attempt) => ({ id: `question-legacy-${role}-${attempt}`, kind: 'role-question', role, attempt, roundId: 'round-legacy', actor: 'leader', fromSessionId: 'legacy' })
+  const absent = (op, since = null) => ({ key: op.key, status: 'ABSENT', evidence: 'fixture mailbox', complete: true, since, observedAt: new Date().toISOString() })
+  const windowOf = op => new Date(Date.parse(op.startedAt) - 10 * 60 * 1000).toISOString()
+  for (const role of ['open-a', 'open-b']) {
+    state = transition(state, 'intent', ask(role, 1))
+    const op = state.intents[ask(role, 1).id]
+    state = transition(transition(state, 'reconcile', { id: op.id, observation: absent(op) }), 'start-operation', { id: op.id })
+    state = transition(state, 'reconcile', { id: op.id, observation: { key: op.key, status: 'UNKNOWN', evidence: 'Orca send result uncertain; reconcile role chat mailboxes' } })
+    state.intents[op.id].startedAt = new Date(Date.now() - ROLE_SEND_SETTLE_MS - 1000).toISOString()
+  }
+  const a = state.intents[ask('open-a', 1).id], b = state.intents[ask('open-b', 1).id]
+  state = transition(state, 'reconcile', { id: b.id, observation: absent(b, windowOf(b)) })
+  assert.deepEqual([state.intents[a.id].status, state.intents[b.id].status], ['UNKNOWN', 'ABSENT'])
+  assert.ok(Object.values(state.intents).every(op => !Object.hasOwn(op, 'sendFailure')))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'loop-legacy-state-'))
+  try {
+    writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state, null, 2) + '\n')
+    const shown = JSON.parse(execFileSync(process.execPath, [runtimeCli, 'show', '--dir', dir], { encoding: 'utf8' }))
+    assert.deepEqual([shown.intents[a.id].status, shown.intents[b.id].status, shown.intents[a.id].observation.evidence], ['UNKNOWN', 'ABSENT', 'Orca send result uncertain; reconcile role chat mailboxes'])
+    let next = transaction(dir, shown.revision, 'reconcile', { id: a.id, observation: absent(a, windowOf(a)) })
+    assert.deepEqual([next.intents[a.id].status, Object.hasOwn(next.intents[a.id], 'sendFailure')], ['ABSENT', false])
+    assert.throws(() => transaction(dir, next.revision, 'reconcile', { id: b.id, observation: absent(b, windowOf(b)) }), /terminal/)
+    next = transaction(dir, next.revision, 'intent', ask('open-b', 2))
+    assert.equal(read(dir).intents[ask('open-b', 2).id].status, 'PREPARED')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+test('send failure evidence is optional, strictly formatted and only attaches to an uncertain running role send', () => {
+  const good = { stage: 'refused', exitCode: 1, signal: null, timedOut: false, durationMs: 512, orcaError: { code: 'session_caller_chat_not_declarable', message: 'refused', orchestrationRequestId: REQUEST_ID, effectsApplied: false } }
+  assert.equal(validateSendFailure(good), good)
+  const error = changes => ({ ...good, orcaError: { ...good.orcaError, ...changes } })
+  for (const bad of [{ ...good, stdout: 'raw' }, { ...good, stage: 'later' }, { ...good, durationMs: -1 }, { ...good, signal: 'TERM' }, { ...good, spawnError: 'etimedout' }, { ...good, invalidFields: [] }, { ...good, invalidFields: ['stdout'] }, error({ code: 'Bad-Code' }), error({ code: ['session_caller_chat_not_declarable'] }), error({ orchestrationRequestId: 'req-1' }), error({ message: 'x'.repeat(301) }), error({ effectsApplied: 'false' }), error({ data: {} })])
+    assert.throws(() => validateSendFailure(bad), /Invalid/)
+  let state = transition(initial(config), 'trigger', trigger('guard', 'Open'))
+  state = transition(state, 'intent', { id: 'question-guard', kind: 'role-question', role: 'open-a', attempt: 1, roundId: 'round-guard', actor: 'leader', fromSessionId: 'guard' })
+  const op = state.intents['question-guard'], unknown = { key: op.key, status: 'UNKNOWN', evidence: 'fixture uncertain send' }
+  const absent = { key: op.key, status: 'ABSENT', evidence: 'fixture mailbox', complete: true, since: null, observedAt: new Date().toISOString() }
+  assert.throws(() => transition(state, 'reconcile', { id: op.id, observation: unknown, sendFailure: good }), /uncertain role question send/)
+  state = transition(transition(state, 'reconcile', { id: op.id, observation: absent }), 'start-operation', { id: op.id })
+  assert.throws(() => transition(state, 'reconcile', { id: op.id, observation: absent, sendFailure: good }), /uncertain role question send/)
+  assert.throws(() => transition(state, 'reconcile', { id: op.id, observation: unknown, sendFailure: { ...good, stage: 'later' } }), /Invalid/)
+  assert.deepEqual(transition(state, 'reconcile', { id: op.id, observation: unknown, sendFailure: good }).intents[op.id].sendFailure, good)
+  assert.equal(Object.hasOwn(transition(state, 'reconcile', { id: op.id, observation: unknown }).intents[op.id], 'sendFailure'), false)
+})
+test('caller input cannot supply role send failure evidence', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'loop-send-evidence-input-'))
+  try {
+    const state = transition(initial(config), 'trigger', trigger('input', 'Open')), file = path.join(dir, 'input.json')
+    writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state, null, 2) + '\n')
+    writeFileSync(file, JSON.stringify({ id: 'question-input', sendFailure: { stage: 'exit', exitCode: 1, signal: null, timedOut: false, durationMs: 1 } }))
+    await assert.rejects(() => main(['reconcile', '--dir', dir, '--input', file, '--expect', String(state.revision)]), /recorded only by execute/)
+    assert.equal(read(dir).revision, state.revision)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { PROJECT, REPO, REPO_ID, ROLES, ROLE_BOTS, AUTOMATIONS, PROMOTION_PRS, REQUIRED_CHECKS, need, identity, sha, digest, fixesIssue, validateCI, validateReport, validateNativeBinding, releaseDispatchIdentity, assertGitHubBody } from './protocol.mjs'
+import { PROJECT, REPO, REPO_ID, ROLES, ROLE_BOTS, AUTOMATIONS, PROMOTION_PRS, REQUIRED_CHECKS, need, identity, sha, digest, fixesIssue, validateCI, validateReport, validateNativeBinding, releaseDispatchIdentity, assertGitHubBody, validateSendFailure } from './protocol.mjs'
 
 export const DEFAULT_DIR = 'C:/Users/15146/loop/dsh-paper-workbench/runtime'
 // The role send times out after 30 s; a marked question still missing from every candidate role chat this long after
@@ -371,6 +371,11 @@ export function transition(previous, command, input = {}) {
     need(input.observation?.key === op.key, 'Reconciliation identity mismatch')
     need(op.status !== 'ABSENT', 'Absent role question is terminal; ask the next attempt instead')
     const observation = input.observation
+    // Optional: older intents and other callers carry no send evidence.
+    if (input.sendFailure !== undefined) {
+      need(op.kind === 'role-question' && op.status === 'RUNNING' && observation.status === 'UNKNOWN', 'Send failure evidence only records an uncertain role question send')
+      op.sendFailure = validateSendFailure(input.sendFailure)
+    }
     if (op.status === 'DONE') {
       need(op.kind === 'role-question' && observation.status === 'PRESENT' && observation.chatId === op.observation.chatId && observation.botId === op.observation.botId && observation.closed === true && observation.evidence, 'Unknown/completed intent')
       const r = round(state, op.roundId), w = r.type === 'Open' ? r : work(state, op)
