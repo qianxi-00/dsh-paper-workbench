@@ -25,7 +25,7 @@ $baseSha = switch ($work.stage) {
 }
 if ($baseSha -notmatch '^[a-f0-9]{40}$') { throw 'state-pinned base SHA required' }
 $name = 'loop-' + $question.role + '-' + [guid]::NewGuid().ToString('N')
-orca orchestration worker-start --environment local --from ('orca_session_id:' + $question.observation.chatId) --spec-file $roleSpecFile --worktree new-top-level --repo id:0fb1cf81-9fa3-4b3a-b6f3-caf6af841f6f --name $name --base-branch $baseSha --setup skip --agent codex --model xingchiapi/gpt-6.1-sol --effort xhigh --json --full
+orca orchestration worker-start --environment local --from ('orca_session_id:' + $question.observation.chatId) --spec-file $roleSpecFile --worktree new-top-level --repo id:0fb1cf81-9fa3-4b3a-b6f3-caf6af841f6f --name $name --base-branch $baseSha --setup skip --agent claude --model kiro-2/claude-opus-5-5 --effort max --json --full
 ```
 
 角色 bot 读取上面真实 start 回执后，按 [操作契约](operations.md#逻辑轮次原生-worker-run-与完成回执) 提交 assign；不要再另发一条脱离持久 intent 的 role question。上述仅为已安装 help 支持的命令，本文不代表实际 dispatch 已执行。
