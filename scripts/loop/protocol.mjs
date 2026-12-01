@@ -34,6 +34,7 @@ export const PROMOTION_PRS = { 'promote-test-pr': { headRef: 'dev', baseRef: 'te
 export function releaseDispatchIdentity(input) {
   const allowed = new Set(['schemaVersion', 'protocol', 'operationId', 'phase', 'ref', 'candidate', 'qaRun', 'canaryNumber', 'operationKey', 'marker'])
   need(input && Object.keys(input).every(key => allowed.has(key)), 'Unknown release dispatch field')
+  need(['operationId', 'phase', 'ref'].every(key => typeof input[key] === 'string') && ['candidate', 'qaRun', 'canaryNumber'].every(key => input[key] === undefined || typeof input[key] === 'string'), 'Release dispatch tuple fields must be strings')
   const tuple = {
     operationId: input?.operationId,
     phase: input?.phase,

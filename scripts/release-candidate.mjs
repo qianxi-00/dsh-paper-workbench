@@ -32,6 +32,7 @@ export const packageIntegrity = data => 'sha512-' + createHash('sha512').update(
 export function dispatchIdentity(input) {
   const allowed = new Set(['schemaVersion', 'protocol', 'operationId', 'phase', 'ref', 'candidate', 'qaRun', 'canaryNumber', 'operationKey', 'marker'])
   need(input && Object.keys(input).every(k => allowed.has(k)), 'unknown dispatch operation field')
+  need(['operationId', 'phase', 'ref'].every(key => typeof input[key] === 'string') && ['candidate', 'qaRun', 'canaryNumber'].every(key => input[key] === undefined || typeof input[key] === 'string'), 'dispatch tuple fields must be strings')
   const tuple = { operationId: input.operationId, phase: input.phase, ref: input.ref, candidate: input.candidate || '', qaRun: input.qaRun || '', canaryNumber: input.canaryNumber || '' }
   need(/^[a-f0-9]{64}$/.test(tuple.operationId || '') && sha.test(tuple.ref), 'invalid dispatch operation/ref identity')
   need(['qa', 'canary', 'probe', 'stable', 'verify-close', 'rollback'].includes(tuple.phase), 'invalid dispatch phase')
