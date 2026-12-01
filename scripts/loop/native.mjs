@@ -2,17 +2,20 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { REPO, REPO_ID, need, sha, digest, validateCI, releaseDispatchIdentity } from './protocol.mjs'
+import { REPO, REPO_ID, CLAIM_ELIGIBILITY_QUERY, PROMOTION_PRS, need, sha, digest, fixesIssue, validateCI, releaseDispatchIdentity } from './protocol.mjs'
+import { operationGate } from './state.mjs'
 import { ORCA, runControlled, childEnvironment, validateProject } from './env.mjs'
 
 export function nativeContext(config, reg, values, cwd = config.source) {
   const run = (command, args) => JSON.parse(runControlled({ cwd, registration: reg, values, command, args }))
   const gh = endpoint => run('gh', ['api', `repos/${REPO}/${endpoint}`])
   const pages = endpoint => run('gh', ['api', `repos/${REPO}/${endpoint}`, '--paginate', '--slurp'])
+  const graphql = (issue, cursor) => run('gh', ['api', 'graphql', '--method', 'GET', '-f', `query=${CLAIM_ELIGIBILITY_QUERY}`, '-F', `issue=${issue}`, ...(cursor ? ['-f', `cursor=${cursor}`] : [])])
   const orca = args => { const result = run(ORCA, ['orchestration', ...args, '--json', '--full']); need(result.ok, 'Native Orca command refused'); return result.result }
   const botList = () => { const result = run(ORCA, ['bot', 'list', '--json']); need(result.ok, 'Native bot list unavailable'); return result.result.bots }
   const botChats = name => { const result = run(ORCA, ['bot', 'chats', '--bot', name, '--all', '--json']); need(result.ok && Array.isArray(result.result.chats), 'Native bot chat inventory unavailable'); return result.result.chats }
-  return { cwd, reg, values, gh, pages, orca, botList, botChats }
+  const chatHistory = id => { const result = run(ORCA, ['agent', 'read', `orca_session_id:${id}`, '--limit', '100', '--json']); need(result.ok, 'Native leader chat history unavailable'); return result.result }
+  return { cwd, reg, values, gh, pages, graphql, orca, botList, botChats, chatHistory }
 }
 function releaseCli(ctx, args, required = []) {
   const root = validateProject(ctx.cwd, ctx.reg)
@@ -73,11 +76,26 @@ function assertBot(ctx, config, role) {
   need(expected && ctx.botList().some(b => b.id === expected.id && b.name === expected.name && b.paused !== true), `Configured ${role} bot missing or paused`)
   return expected
 }
-export function verifyLeaderChat(ctx, config, sessionId) {
+export function verifyLeaderChat(ctx, config, sessionId, state, roundId, type) {
   const expected = assertBot(ctx, config, 'leader')
   const chat = ctx.botChats(expected.name).find(c => c.id === sessionId)
   need(chat && !chat.home && !chat.closed, 'Leader must run in a fresh, active bot chat')
+  if (state) need(!Object.values(state.rounds).some(r => r.leaderSessionId === sessionId && r.roundId !== roundId), 'Leader fresh chat already used by another round')
+  const bound = state?.rounds[roundId]
+  if (bound) { need(bound.leaderSessionId === sessionId && bound.leaderObservation?.chatId === sessionId, 'Stored native leader launch binding missing'); return chat }
+  need(['Open', 'Close'].includes(type) && typeof ctx.chatHistory === 'function', 'Native fresh leader launch history unavailable')
+  const history = ctx.chatHistory(sessionId)
+  need(history?.orcaSessionId === sessionId && history.kind === 'chat' && history.limited === false && Array.isArray(history.entries), 'Native fresh leader launch history incomplete')
+  const messages = history.entries.filter(e => e.kind === 'message' && ['user', 'assistant'].includes(e.role))
+  const marker = `orca-loop/launch/v1:${config.automations[type]}:${type}`
+  need(history.state === 'working' && messages.filter(m => m.role === 'user').length === 1 && messages[0]?.role === 'user' && typeof messages[0].text === 'string' && messages[0].text.includes(marker) && !chat.lastSaid, 'Leader chat contains prior conversation or lacks the native initial launch marker')
+  chat.launch = { chatId: sessionId, botId: expected.id, type, automationId: config.automations[type], messageDigest: digest(messages[0]), marker }
   return chat
+}
+export function leaderLaunch(ctx, state, input) {
+  const chat = verifyLeaderChat(ctx, state.config, input.leaderSessionId, state, `round-${input.leaderSessionId}`, input.type)
+  const existing = state.rounds[`round-${input.leaderSessionId}`]
+  return { ...input, eventId: input.leaderSessionId, runId: `run-${input.leaderSessionId}`, roundId: `round-${input.leaderSessionId}`, leaderObservation: existing?.leaderObservation || chat.launch }
 }
 export function buildRolePrompt(ctx, state, op, bot = state.config.roles[op.role]) {
   const role = op.role
@@ -100,7 +118,7 @@ export function buildRolePrompt(ctx, state, op, bot = state.config.roles[op.role
 }
 export function chatQuestion(ctx, state, op) {
   const role = op.role, bot = assertBot(ctx, state.config, role)
-  verifyLeaderChat(ctx, state.config, op.fromSessionId)
+  verifyLeaderChat(ctx, state.config, op.fromSessionId, state, op.roundId)
   const prompt = buildRolePrompt(ctx, state, op, bot)
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-question-'))
   const file = path.join(temp, 'question.txt')
@@ -115,7 +133,7 @@ function roleChat(ctx, state, op) {
   const bot = assertBot(ctx, state.config, op.role)
   const matches = ctx.botChats(bot.name).filter(c => !c.home && c.lastAsked?.includes(op.marker))
   need(matches.length <= 1, 'Duplicate role question marker; manual reconciliation required')
-  return matches[0] ? { key: op.key, status: 'PRESENT', evidence: `orca bot chats ${bot.name}`, chatId: matches[0].id, botId: bot.id } : { key: op.key, status: 'ABSENT', evidence: `orca bot chats ${bot.name}` }
+  return matches[0] ? { key: op.key, status: 'PRESENT', evidence: `orca bot chats ${bot.name}`, chatId: matches[0].id, botId: bot.id, closed: matches[0].closed === true } : { key: op.key, status: 'ABSENT', evidence: `orca bot chats ${bot.name}` }
 }
 export function botAnswerReceipt(ctx, state, report) {
   const r = state.rounds[report.roundId], bot = assertBot(ctx, state.config, report.role)
@@ -213,12 +231,94 @@ export function ciObservation(ctx, commit) {
   }
   throw new Error('Required native CI run not found; unknown is not success')
 }
+export function claimEligibility(ctx, op, state) {
+  const r = state.rounds[op.roundId]
+  need(r?.type === 'Close' && Number.isSafeInteger(op.issue) && op.issue > 0 && typeof ctx.graphql === 'function', 'Native claim eligibility context unavailable')
+  const fixingPrs = [], cursors = new Set(), numbers = new Set()
+  let cursor, expectedCount, labels, evidence
+  do {
+    const result = ctx.graphql(op.issue, cursor)
+    need(!result.errors?.length && result.data?.repository?.nameWithOwner === REPO, 'Native GraphQL eligibility unknown or repository mismatch')
+    const item = result.data.repository.issue
+    need(item?.number === op.issue && item.state === 'OPEN' && item.url === `https://github.com/${REPO}/issues/${op.issue}`, 'Native eligibility issue identity/state mismatch')
+    const labelConnection = item.labels
+    need(Array.isArray(labelConnection?.nodes) && labelConnection.pageInfo?.hasNextPage === false && labelConnection.totalCount === labelConnection.nodes.length && labelConnection.nodes.every(l => typeof l?.name === 'string'), 'Native eligibility labels incomplete')
+    const observedLabels = labelConnection.nodes.map(l => l.name).sort()
+    need(!labels || digest(labels) === digest(observedLabels), 'Native eligibility labels changed during pagination')
+    labels = observedLabels; evidence = item.url
+    const connection = item.closedByPullRequestsReferences
+    need(Array.isArray(connection?.nodes) && Number.isSafeInteger(connection.totalCount) && connection.totalCount >= 0 && typeof connection.pageInfo?.hasNextPage === 'boolean', 'Native fixing PR eligibility incomplete')
+    need(expectedCount === undefined || expectedCount === connection.totalCount, 'Native fixing PR inventory changed during pagination')
+    expectedCount = connection.totalCount
+    for (const pr of connection.nodes) {
+      need(Number.isSafeInteger(pr?.number) && pr.number > 0 && pr.state === 'OPEN' && typeof pr.repository?.nameWithOwner === 'string' && pr.url === `https://github.com/${pr.repository.nameWithOwner}/pull/${pr.number}` && /^[a-f0-9]{40}$/.test(pr.headRefOid || ''), 'Native fixing PR head/identity unknown')
+      const key = `${pr.repository.nameWithOwner}#${pr.number}`
+      need(!numbers.has(key), 'Native fixing PR eligibility duplicate page')
+      numbers.add(key); fixingPrs.push(pr)
+    }
+    if (!connection.pageInfo.hasNextPage) break
+    cursor = connection.pageInfo.endCursor
+    need(typeof cursor === 'string' && cursor && !cursors.has(cursor) && fixingPrs.length < expectedCount, 'Native fixing PR eligibility pagination incomplete')
+    cursors.add(cursor)
+  } while (true)
+  need(fixingPrs.length === expectedCount, 'Native fixing PR eligibility incomplete')
+  // GitHub ignores automatic closing links for non-default bases (our feature PRs
+  // target dev). Also inspect the complete native PR inventory for explicit fixes
+  // and persisted operation markers; an empty closing connection alone is unsafe.
+  need(typeof ctx.pages === 'function', 'Complete native PR eligibility inventory unavailable')
+  const pages = ctx.pages('pulls?state=all&per_page=100')
+  need(Array.isArray(pages) && pages.length > 0 && pages.every(p => Array.isArray(p) && p.length <= 100), 'Native PR eligibility inventory incomplete')
+  const openPrInventory = [], seen = new Set()
+  for (const pr of pages.flat()) {
+    need(Number.isSafeInteger(pr?.number) && !seen.has(pr.number) && ['open', 'closed'].includes(pr.state), 'Native PR eligibility inventory malformed/duplicate')
+    seen.add(pr.number)
+    if (pr.state !== 'open') continue
+    need(pr.base?.repo?.full_name === REPO && typeof pr.base.ref === 'string' && pr.base.ref && /^[a-f0-9]{40}$/.test(pr.head?.sha || '') && (typeof pr.body === 'string' || pr.body === null) && pr.html_url === `https://github.com/${REPO}/pull/${pr.number}`, 'Native open PR head/identity unknown')
+    const item = { number: pr.number, state: 'OPEN', url: pr.html_url, headRefOid: pr.head.sha, baseRef: pr.base.ref, repo: REPO, body: pr.body || '' }
+    openPrInventory.push(item)
+    const marker = Object.values(state.intents).some(intent => intent.kind === 'feature-pr' && intent.issue === op.issue && intent.marker && item.body.includes(intent.marker))
+    if ((fixesIssue(item.body, op.issue) || marker) && !numbers.has(`${REPO}#${pr.number}`)) fixingPrs.push(item)
+  }
+  const eligibility = { repo: REPO, issue: op.issue, roundId: r.roundId, runId: r.runId, revision: state.revision, snapshotDigest: digest(r.snapshot), complete: true, issueState: 'OPEN', labels, fixingPrs, inventoryComplete: true, openPrInventory }
+  return { status: 'PRESENT', issue: op.issue, evidence, eligible: !labels.some(l => ['blocked', 'loop:blocked'].includes(l.trim().toLowerCase())) && !fixingPrs.length, eligibility }
+}
+export function promotionPRIntent(ctx, state, input) {
+  const spec = PROMOTION_PRS[input.kind]
+  need(spec, 'Unknown promotion PR kind')
+  const source = ctx.gh(`branches/${spec.headRef}`).commit.sha, base = ctx.gh(`branches/${spec.baseRef}`).commit.sha
+  const head = ctx.gh(`commits/${sha(source)}`), baseCommit = ctx.gh(`commits/${sha(base)}`)
+  need(head.sha === source && baseCommit.sha === base, 'Native promotion branch commit identity mismatch')
+  const target = { ...spec, headSha: source, headTree: sha(head.commit.tree.sha), baseSha: base, baseTree: sha(baseCommit.commit.tree.sha) }
+  const ci = ciObservation(ctx, source)
+  const title = `Promote ${spec.headRef} to ${spec.baseRef}`
+  const body = JSON.stringify({ roundId: input.roundId, issue: input.issue, ...target, ci }, null, 2)
+  for (const key of Object.keys(target)) if (input[key] !== undefined) need(input[key] === target[key], `Native promotion identity differs: ${key}`)
+  const request = { ...input, ...target, ci, title, body }
+  operationGate(state, request)
+  return request
+}
+function promotionPR(ctx, op, pr) {
+  need(pr?.state === 'open' && pr.head?.repo?.full_name === REPO && pr.base?.repo?.full_name === REPO && pr.head.sha === op.headSha && pr.head.ref === op.headRef && pr.base.ref === op.baseRef && pr.base.sha === op.baseSha && pr.body?.includes(op.marker), 'Promotion PR exact head/base/marker identity changed')
+  const commit = ctx.gh(`commits/${sha(pr.head.sha)}`)
+  need(commit.sha === op.headSha && commit.commit.tree.sha === op.headTree, 'Promotion PR head tree changed')
+}
 export function reconcileObservation(ctx, op, state) {
   if (op.kind === 'role-question') return roleChat(ctx, state, op)
   if (op.kind === 'claim') {
-    const item = ctx.gh(`issues/${op.issue}`)
-    need(item.number === op.issue && item.state === 'open' && !item.pull_request, 'Close may only claim an existing open issue')
-    return { status: 'PRESENT', issue: item.number, evidence: item.html_url }
+    return claimEligibility(ctx, op, state)
+  }
+  if (PROMOTION_PRS[op.kind]) {
+    const all = inventory(ctx), found = all.prs.filter(pr => pr.body?.includes(op.marker))
+    need(found.length <= 1, 'Duplicate promotion PR operation marker; human reconciliation required')
+    if (found.length) {
+      const pr = ctx.gh(`pulls/${found[0].number}`)
+      promotionPR(ctx, op, pr)
+      return { key: op.key, status: 'PRESENT', pr: pr.number, headSha: op.headSha, headTree: op.headTree, baseSha: op.baseSha, baseTree: op.baseTree, baseRef: op.baseRef, headRef: op.headRef, marker: op.marker, evidence: pr.html_url }
+    }
+    need(!all.prs.some(pr => pr.state === 'open' && pr.base?.ref === op.baseRef && pr.head?.ref === op.headRef), 'Conflicting existing native promotion PR; reconcile its owner instead of creating a second PR')
+    need(ctx.gh(`branches/${op.headRef}`).commit.sha === op.headSha && ctx.gh(`branches/${op.baseRef}`).commit.sha === op.baseSha, 'Native promotion source/base branch changed before creation')
+    ciObservation(ctx, op.headSha)
+    return { key: op.key, status: 'ABSENT', evidence: 'native complete paginated promotion PR inventory' }
   }
   if (['issue-create', 'feature-pr'].includes(op.kind)) {
     const all = inventory(ctx)
@@ -230,15 +330,21 @@ export function reconcileObservation(ctx, op, state) {
     if (op.kind === 'feature-pr') need(item.head?.sha === op.headSha && item.base?.ref === 'dev', 'Existing PR identity mismatch')
     return { key: op.key, status: 'PRESENT', evidence: item.html_url, issue: item.number }
   }
-  if (['merge-feature', 'promote-test', 'promote-prod'].includes(op.kind)) {
+  if (['merge-feature', 'promote-test', 'promote-prod', 'promote-main'].includes(op.kind)) {
+    need(Number.isSafeInteger(op.pr) && op.pr > 0, 'Existing native PR number required before merge')
     const pr = ctx.gh(`pulls/${op.pr}`)
-    const base = { 'merge-feature': 'dev', 'promote-test': 'test', 'promote-prod': 'prod' }[op.kind]
+    const base = { 'merge-feature': 'dev', 'promote-test': 'test', 'promote-prod': 'prod', 'promote-main': 'main' }[op.kind]
     need(pr.base?.ref === base && pr.base.repo.full_name === REPO && pr.head?.sha === op.headSha, 'PR base/head identity changed')
+    if (op.kind !== 'merge-feature') need(pr.head.repo?.full_name === REPO && pr.head.ref === op.headRef && pr.body?.includes(state.intents[op.creationIntentId].marker), 'Promotion PR source/marker identity changed')
     if (pr.merged === true) {
       const commit = ctx.gh(`commits/${sha(pr.merge_commit_sha)}`)
+      need(commit.sha === pr.merge_commit_sha, 'Native merged commit identity mismatch')
       return { key: op.key, status: 'PRESENT', sha: commit.sha, tree: commit.commit.tree.sha, evidence: pr.html_url }
     }
-    if (pr.state === 'open') return { key: op.key, status: 'ABSENT', evidence: pr.html_url }
+    if (pr.state === 'open') {
+      if (op.kind !== 'merge-feature') promotionPR(ctx, { ...op, marker: state.intents[op.creationIntentId].marker }, pr)
+      return { key: op.key, status: 'ABSENT', evidence: pr.html_url }
+    }
     return { key: op.key, status: 'UNKNOWN', evidence: pr.html_url }
   }
   if (op.kind === 'close-issue') {

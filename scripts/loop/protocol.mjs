@@ -14,6 +14,8 @@ export const ROLE_BOTS = {
   'close-release': { id: '9e1d7b00-520f-4b43-81c3-10fcbdd271ba', name: 'close-release' },
 }
 export const AUTOMATIONS = { Open: 'fa4aaefb-1cdf-44d3-ac9a-1aecdf165e2f', Close: '829dcef9-488b-4e54-95d4-63b7e03112a7' }
+// Fixed read-only query; no caller-supplied GraphQL document crosses the adapter.
+export const CLAIM_ELIGIBILITY_QUERY = 'query LoopClaimEligibility($issue:Int!,$cursor:String){repository(owner:"qianxi-00",name:"dsh-paper-workbench"){nameWithOwner issue(number:$issue){number state url labels(first:100){totalCount nodes{name} pageInfo{hasNextPage endCursor}} closedByPullRequestsReferences(first:100,includeClosedPrs:false,after:$cursor){totalCount nodes{number state url headRefOid repository{nameWithOwner}} pageInfo{hasNextPage endCursor}}}}}'
 export const REQUIRED_CHECKS = ['ubuntu-latest', 'windows-latest', 'macos-latest'].flatMap(os => ['20', '22'].map(n => `${os} / Node ${n}`))
 export function need(condition, message) { if (!condition) throw new Error(message) }
 export function identity(value, name = 'identity') { need(typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._/-]{0,199}$/.test(value), `Invalid ${name}`); return value }
@@ -24,6 +26,11 @@ function canonical(value) {
   return JSON.stringify(value)
 }
 export function digest(value) { return createHash('sha256').update(canonical(value)).digest('hex') }
+export function fixesIssue(body, issue) {
+  const clauses = String(body || '').matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b[^\r\n]*/gi)
+  return [...clauses].some(clause => [...clause[0].matchAll(/(?:([\w.-]+\/[\w.-]+)?#([1-9]\d*)|https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/([1-9]\d*))(?!\d)/gi)].some(m => (m[1] || m[3] || REPO).toLowerCase() === REPO.toLowerCase() && Number(m[2] || m[4]) === issue))
+}
+export const PROMOTION_PRS = { 'promote-test-pr': { headRef: 'dev', baseRef: 'test', stage: 'DEV_MERGED' }, 'promote-prod-pr': { headRef: 'test', baseRef: 'prod', stage: 'CANDIDATE_QA_PASS' }, 'promote-main-pr': { headRef: 'prod', baseRef: 'main', stage: 'PROD_READY' } }
 export function releaseDispatchIdentity(input) {
   const allowed = new Set(['schemaVersion', 'protocol', 'operationId', 'phase', 'ref', 'candidate', 'qaRun', 'canaryNumber', 'operationKey', 'marker'])
   need(input && Object.keys(input).every(key => allowed.has(key)), 'Unknown release dispatch field')

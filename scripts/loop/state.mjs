@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { PROJECT, REPO_ID, ROLES, ROLE_BOTS, AUTOMATIONS, REQUIRED_CHECKS, need, identity, sha, digest, validateReport, releaseDispatchIdentity } from './protocol.mjs'
+import { PROJECT, REPO, REPO_ID, ROLES, ROLE_BOTS, AUTOMATIONS, PROMOTION_PRS, REQUIRED_CHECKS, need, identity, sha, digest, fixesIssue, validateCI, validateReport, releaseDispatchIdentity } from './protocol.mjs'
 
 export const DEFAULT_DIR = 'C:/Users/15146/loop/dsh-paper-workbench/runtime'
 export function initial(config) {
@@ -70,30 +70,64 @@ function issue(state, id) { const i = state.issues[String(id)]; need(i, 'Unknown
 function assignmentKey(a) { return `${a.role}:${a.attempt}` }
 function work(state, input) { return input.baseline ? state.baseline : issue(state, input.issue) }
 function addOutbox(state, id, payload) { state.outbox[id] = { id, status: 'PENDING', payload } }
+function mainSyncGate(state, op, w) {
+  need(state.candidate?.id === op.candidateId && state.candidate.prodSha === op.headSha && state.candidate.testedTree === op.headTree && state.candidate.gate?.phase === 'stable' && state.candidate.gate.revision === op.gateRevision && state.candidate.gate.evidence?.stable, 'Canonical confirmed stable candidate gate required for main sync')
+  need(state.candidate.baseline === (op.baseline === true) && (op.baseline || state.candidate.issue === op.issue) && w.prod?.sha === op.headSha, 'Main sync candidate owner/head mismatch')
+  need(!state.pendingRelease || (state.pendingRelease.phase === 'stable' && state.pendingRelease.status === 'DONE' && state.pendingRelease.candidateId === op.candidateId), 'Unresolved release/rollback operation blocks main sync')
+}
+function operationKey(input) { return digest({ roundId: input.roundId, issue: input.issue, kind: input.kind, role: input.role, attempt: input.attempt, headSha: input.headSha, candidateId: input.candidateId, phase: input.phase, operationKey: input.operationKey, ...(PROMOTION_PRS[input.kind] ? { baseRef: input.baseRef, baseSha: input.baseSha, headRef: input.headRef, headTree: input.headTree, baseTree: input.baseTree } : {}), ...(input.kind === 'issue-create' ? { payloadDigest: digest({ snapshotDigest: input.snapshotDigest, inventoryDigest: input.inventoryDigest, findings: input.findings, sourceReports: input.sourceReports, title: input.title, body: input.body }) } : {}) }) }
+function normalized(value) { return value.trim().replace(/\s+/g, ' ').toLowerCase() }
+function unique(values) { return [...new Map(values.map(value => [digest(value), value])).values()] }
+export function issueCreationPayload(state, roundId) {
+  const r = round(state, roundId)
+  const sourceReports = ['open-a', 'open-b'].map(role => {
+    const report = r.results[role]
+    need(report?.verdict === 'PASS' && report.roundId === r.roundId && report.runId === r.runId && report.testedSha === r.snapshot.sha && report.testedTree === r.snapshot.tree, 'Both verified Open reports required at exact snapshot')
+    const records = Object.values(state.reports).filter(record => digest(record.report) === digest(report))
+    need(records.length === 1, 'Persisted verified Open report missing or ambiguous')
+    const record = records[0], assignment = r.assignments[assignmentKey(report)]
+    need(assignment?.status === 'SETTLED' && record.digest === digest({ report: record.report, receipt: record.receipt }), 'Verified Open report digest/assignment changed')
+    validateReport(record.report, assignment, record.receipt)
+    return record
+  })
+  const groups = []
+  for (const source of sourceReports) source.report.findings.forEach((finding, findingIndex) => {
+    need(normalized(finding.fingerprint) && normalized(finding.title), 'Finding fingerprint/title required')
+    const member = { messageId: source.receipt.messageId, reportDigest: digest(source.report), findingIndex, finding }
+    const matches = groups.filter(group => group.some(s => normalized(s.finding.fingerprint) === normalized(finding.fingerprint) || normalized(s.finding.title) === normalized(finding.title)))
+    const combined = [...matches.flat(), member]
+    for (const group of matches) groups.splice(groups.indexOf(group), 1)
+    groups.push(combined)
+  })
+  const findings = groups.map(sources => ({ fingerprint: sources[0].finding.fingerprint, title: sources[0].finding.title, fingerprints: unique(sources.map(s => s.finding.fingerprint)), titles: unique(sources.map(s => s.finding.title)), evidence: unique(sources.flatMap(s => s.finding.evidence)), relatedIssueNumbers: unique(sources.flatMap(s => s.finding.relatedIssueNumbers || [])), sources }))
+  need(findings.length, 'Open findings required')
+  const existing = r.snapshot.inventory.issues.filter(i => i.state === 'open')
+  need(findings.every(f => !f.relatedIssueNumbers.some(n => existing.some(i => i.number === n)) && !f.titles.some(t => existing.some(i => normalized(i.title) === normalized(t)))), 'Finding already tracked by an existing open issue')
+  const snapshotDigest = digest(r.snapshot), inventoryDigest = digest(r.snapshot.inventory)
+  const title = `[Loop ${r.roundId}] ${findings.length} finding${findings.length === 1 ? '' : 's'}`
+  const body = `Verified Open findings and native report provenance\n\n\`\`\`json\n${JSON.stringify({ snapshot: r.snapshot, snapshotDigest, inventoryDigest, findings, sourceReports }, null, 2)}\n\`\`\``
+  return { snapshotDigest, inventoryDigest, findings, sourceReports, title, body }
+}
 export function operationGate(state, op) {
   const r = round(state, op.roundId)
   if (op.kind === 'role-question') {
     need(op.actor === 'leader' && ROLES.includes(op.role) && op.role !== 'leader', 'Only leader may ask a configured role')
     need(op.fromSessionId && op.fromSessionId === r.leaderSessionId, 'Question must originate from this round leader chat')
     if (r.type === 'Open') need(['open-a', 'open-b'].includes(op.role), 'Only Open research roles may run on Open')
-    else { const w = work(state, op); need(w, 'Close role requires a claimed issue/baseline'); need(op.role === 'close-dev' || (op.role === 'close-qa' && ['FEATURE_QA', 'CANDIDATE_QA', 'BASELINE_QA'].includes(w.stage)) || (op.role === 'close-release' && ['PROD_READY', 'CANDIDATE_QA_PASS'].includes(w.stage)), 'Close role not ready for this stage') }
+    else { const w = work(state, op); need(w, 'Close role requires a claimed issue/baseline'); need(op.role === 'close-dev' || (op.role === 'close-qa' && ['FEATURE_QA', 'CANDIDATE_QA', 'BASELINE_QA'].includes(w.stage)) || (op.role === 'close-release' && ['PROD_READY', 'CANDIDATE_QA_PASS', 'MAIN_SYNCED'].includes(w.stage)), 'Close role not ready for this stage') }
     const w = r.type === 'Open' ? r : work(state, op)
     need(op.attempt === (w.roleAttempts?.[op.role] || 0) + 1, 'Role question attempt must advance exactly once')
+    const priorAttempt = w.roleAttempts?.[op.role] || 0
+    if (priorAttempt) need(w.roleTasks[`${op.role}:${priorAttempt}`]?.closed === true || w.assignments[`${op.role}:${priorAttempt}`]?.status === 'SETTLED', 'Prior role question unassigned or worker not settled')
     need(!Object.values(state.intents).some(x => x.id !== op.id && x.roundId === op.roundId && x.kind === 'role-question' && x.role === op.role && x.attempt === op.attempt), 'Role question already issued; reconcile its marker')
     return
   }
   if (op.kind === 'issue-create') {
     need(r.type === 'Open' && op.actor === 'leader', 'Only Open leader may create issue')
-    need(['open-a', 'open-b'].every(role => r.results[role]?.verdict === 'PASS'), 'Both Open reports required')
-    need(op.findings?.length > 0 && op.inventoryDigest === digest(r.snapshot.inventory), 'Pinned inventory/findings required')
     need(!r.issueCreated, 'Round already created one issue')
-    const collected = ['open-a', 'open-b'].flatMap(role => r.results[role].findings)
-    need(digest(collected) === digest(op.findings), 'Issue findings must be the exact two bot reports')
-    const fingerprints = collected.map(f => f.fingerprint.toLowerCase())
-    const titles = collected.map(f => f.title.trim().replace(/\s+/g, ' ').toLowerCase())
-    need(new Set(fingerprints).size === fingerprints.length && new Set(titles).size === titles.length, 'Duplicate Open findings; merge/dedupe before issue creation')
-    const existing = new Set(r.snapshot.inventory.issues.filter(i => i.state === 'open').map(i => i.number))
-    need(collected.every(f => !(f.relatedIssueNumbers || []).some(n => existing.has(n))), 'Finding already tracked by an open issue')
+    const payload = issueCreationPayload(state, op.roundId)
+    for (const key of Object.keys(payload)) need(digest(payload[key]) === digest(op[key]), `Issue payload differs from verified reports: ${key}`)
+    if (op.key) need(op.key === operationKey(op) && op.marker === `<!-- orca-loop:${op.key} -->`, 'Immutable issue operation key/marker mismatch')
     return
   }
   if (['release', 'close-issue'].includes(op.kind)) {
@@ -117,6 +151,19 @@ export function operationGate(state, op) {
   }
   const w = work(state, op)
   need(w && r.type === 'Close', 'Close issue or baseline required')
+  if (PROMOTION_PRS[op.kind]) {
+    const spec = PROMOTION_PRS[op.kind], target = w[spec.headRef]
+    need(w.roundId === op.roundId && w.ownerRunId === r.runId, 'Promotion must belong to the original Close owner')
+    if (spec.baseRef === 'main') mainSyncGate(state, op, w)
+    else need(!state.pendingRelease && (!state.candidate || ['DELIVERED', 'FAILED'].includes(state.candidate.status)), 'Pending release/candidate blocks promotion PR creation')
+    need((w.stage === spec.stage || (op.baseline && spec.baseRef === 'main' && w.stage === 'CANDIDATE_QA_PASS')) && op.headRef === spec.headRef && op.baseRef === spec.baseRef && op.headSha === target?.sha && op.headTree === target?.tree, 'Promotion exact source head/tree/base or QA stage mismatch')
+    need(w.qa?.verdict === 'PASS' && w.qa.testedTree === op.headTree && (spec.baseRef !== 'prod' || w.qa.testedSha === op.headSha), 'Independent actual candidate QA tree/head required for promotion')
+    sha(op.baseSha); sha(op.baseTree)
+    validateCI(op.ci, op.headSha, op.headTree)
+    need(!Object.values(state.intents).some(x => x.id !== op.id && x.issue === op.issue && x.kind === op.kind && (x.headSha === op.headSha || !Object.values(state.intents).some(m => m.creationIntentId === x.id && m.status === 'DONE'))), 'Promotion PR creation already exists; reconcile the persisted operation')
+    if (op.key) need(op.key === operationKey(op) && op.marker === `<!-- orca-loop:${op.key} -->`, 'Promotion operation key/marker identity changed')
+    return
+  }
   if (op.kind === 'feature-pr') need(w.stage === 'FEATURE_QA_PASS' && op.headSha === w.feature.sha && op.headTree === w.feature.tree, 'Independent feature QA gate required')
   else if (op.kind === 'merge-feature') need(w.stage === 'FEATURE_QA_PASS' && op.headSha === w.feature.sha && op.headTree === w.feature.tree, 'Feature head changed or QA missing')
   else if (op.kind === 'promote-test') {
@@ -131,7 +178,13 @@ export function operationGate(state, op) {
     const failed = state.candidate?.status === 'FAILED', record = failed && state.candidates?.[state.candidate.id]
     const safelyFailed = failed && !state.pendingRelease && ['unhealthy', 'gap'].includes(record?.gate?.health) && !record.gate.stableIntent && !record.gate.stable && !record.gate.rollbackIntent && !record.gate.rolledBack
     need(!state.candidate || state.candidate.status === 'DELIVERED' || safelyFailed, 'Pending candidate serializes test/prod promotion')
-  } else throw new Error('Unsupported external operation')
+  } else if (op.kind === 'promote-main') { mainSyncGate(state, op, w); need(w.stage === 'PROD_READY' || (op.baseline && w.stage === 'CANDIDATE_QA_PASS'), 'Main sync requires the current published prod') }
+  else throw new Error('Unsupported external operation')
+  if (['merge-feature', 'promote-test', 'promote-prod', 'promote-main'].includes(op.kind)) need(Number.isSafeInteger(op.pr) && op.pr > 0, 'Native PR number required before preparing merge')
+  if (['promote-test', 'promote-prod', 'promote-main'].includes(op.kind)) {
+    const created = state.intents[op.creationIntentId]
+    need(created?.kind === `${op.kind}-pr` && created.status === 'DONE' && created.roundId === op.roundId && created.issue === op.issue && created.observation.pr === op.pr && created.headSha === op.headSha && created.headTree === op.headTree && created.baseSha === op.baseSha, 'Promotion merge must bind the exact recovered creation PR')
+  }
 }
 export function transition(previous, command, input = {}) {
   const state = structuredClone(previous)
@@ -142,6 +195,11 @@ export function transition(previous, command, input = {}) {
     const key = `${input.automationId}:${input.eventId}`
     if (state.events[key]) { need(state.events[key] === digest(input), 'Conflicting duplicate trigger'); return previous }
     need(!state.rounds[input.roundId] && !state.runs[input.runId], 'Round/run already used')
+    identity(input.leaderSessionId, 'leader fresh chat')
+    need(!Object.values(state.rounds).some(r => r.leaderSessionId === input.leaderSessionId), 'Leader fresh chat already used by another round')
+    const launch = input.leaderObservation
+    need(launch?.chatId === input.leaderSessionId && launch.botId === state.config.roles.leader.id && launch.type === input.type && launch.automationId === input.automationId && /^[a-f0-9]{64}$/.test(launch.messageDigest || '') && launch.marker === `orca-loop/launch/v1:${input.automationId}:${input.type}`, 'Native fresh leader launch binding required')
+    need(input.eventId === input.leaderSessionId && input.runId === `run-${input.leaderSessionId}` && input.roundId === `round-${input.leaderSessionId}`, 'Event/run/round must derive from the exact native fresh chat')
     sha(input.snapshot?.sha); sha(input.snapshot?.tree)
     need(Array.isArray(input.snapshot.inventory?.issues) && Array.isArray(input.snapshot.inventory?.prs), 'Pinned issue/PR inventory required')
     state.events[key] = digest(input)
@@ -153,8 +211,12 @@ export function transition(previous, command, input = {}) {
     need(Number.isSafeInteger(input.issue) && input.issue > 0, 'Invalid issue number')
     need(input.nativeIssue?.status === 'PRESENT' && input.nativeIssue.issue === input.issue && input.nativeIssue.evidence, 'Native open issue observation required before claim')
     need(!state.issues[String(input.issue)], 'Issue already has an owner; resume it')
+    const eligible = input.nativeIssue.eligibility
+    need(input.nativeIssue.eligible === true && eligible?.complete === true && eligible.repo === REPO && eligible.issue === input.issue && eligible.roundId === r.roundId && eligible.runId === r.runId && eligible.revision === state.revision && eligible.snapshotDigest === digest(r.snapshot), 'Complete native eligibility identity/revision/snapshot required')
+    need(eligible.issueState === 'OPEN' && Array.isArray(eligible.labels) && eligible.labels.every(l => typeof l === 'string' && !['blocked', 'loop:blocked'].includes(l.trim().toLowerCase())) && Array.isArray(eligible.fixingPrs) && !eligible.fixingPrs.length, 'Blocked issue or active fixing PR is not eligible for a new claim')
+    need(eligible.inventoryComplete === true && Array.isArray(eligible.openPrInventory) && eligible.openPrInventory.every(pr => pr.repo === REPO && /^[a-f0-9]{40}$/.test(pr.headRefOid || '') && typeof pr.body === 'string' && !fixesIssue(pr.body, input.issue) && !Object.values(state.intents).some(op => op.kind === 'feature-pr' && op.issue === input.issue && op.marker && pr.body.includes(op.marker))), 'Complete native fixing PR eligibility inventory required')
     r.issue = input.issue
-    state.issues[String(input.issue)] = { issue: input.issue, roundId: r.roundId, ownerRunId: r.runId, stage: 'DEVELOPING', roleTasks: {}, assignments: {}, attempts: {}, feature: null, dev: null, test: null, prod: null, qa: null }
+    state.issues[String(input.issue)] = { issue: input.issue, roundId: r.roundId, ownerRunId: r.runId, claimObservation: input.nativeIssue, stage: 'DEVELOPING', roleTasks: {}, assignments: {}, attempts: {}, feature: null, dev: null, test: null, prod: null, qa: null }
   } else if (command === 'baseline') {
     need(!state.baseline, 'Baseline already initialized; resume it')
     const r = round(state, input.roundId); need(r.type === 'Close', 'Baseline requires Close round')
@@ -169,14 +231,18 @@ export function transition(previous, command, input = {}) {
     const w = open ? r : work(state, input)
     need(w && (open ? r.type === 'Open' : r.type === 'Close'), 'Assignment round mismatch')
     w.attempts ||= {}
-    need(input.attempt === (w.attempts[input.role] || 0) + 1, 'Assignment attempt must advance exactly once')
+    const previousAttempt = w.attempts[input.role] || 0
+    need(Number.isSafeInteger(input.attempt) && input.attempt > previousAttempt && input.attempt === w.roleAttempts?.[input.role], 'Assignment attempt must match the exact native question attempt')
+    for (let attempt = previousAttempt + 1; attempt < input.attempt; attempt++) need(w.roleTasks[`${input.role}:${attempt}`]?.closed === true, 'Assignment attempt may only skip a natively closed unassigned question')
     need(!Object.values(w.assignments).some(a => a.role === input.role && a.status === 'RUNNING'), 'Prior assignment unsettled')
     if (open) {
       const task = r.roleTasks[`${input.role}:${input.attempt}`], bot = state.config.roles[input.role]
+      need(task?.closed !== true, 'Role question chat is closed; request a fresh question')
       need(task && task.attempt === input.attempt && input.taskId === task.taskId && input.dispatchId === task.dispatchId && input.botId === bot.id && input.workerId === bot.id && input.chatId === task.chatId, 'Open role question/chat identity mismatch')
       need(input.testedSha === r.snapshot.sha && input.testedTree === r.snapshot.tree, 'Open snapshot mismatch')
     } else {
       const task = w.roleTasks?.[`${input.role}:${input.attempt}`], bot = state.config.roles[input.role]
+      need(task?.closed !== true, 'Role question chat is closed; request a fresh question')
       identity(input.questionTaskId, 'questionTaskId')
       need(task && task.attempt === input.attempt && input.questionTaskId === task.taskId && input.botId === bot.id && input.chatId === task.chatId, 'Close role bot question/chat identity mismatch')
     }
@@ -215,7 +281,22 @@ export function transition(previous, command, input = {}) {
     identity(input.id)
     need(!state.intents[input.id], 'Intent exists; reconcile before retry')
     const r = round(state, input.roundId)
-    if (input.kind === 'issue-create') need(!Object.values(state.intents).some(o => o.roundId === input.roundId && o.kind === 'issue-create'), 'One combined issue operation per Open round')
+    if (['promote-test', 'promote-prod', 'promote-main'].includes(input.kind)) {
+      const created = state.intents[input.creationIntentId]
+      need(created?.kind === `${input.kind}-pr` && created.status === 'DONE', 'Confirmed promotion PR creation intent required')
+      const binding = { pr: created.observation.pr, headSha: created.headSha, headTree: created.headTree, headRef: created.headRef, baseRef: created.baseRef, baseSha: created.baseSha, baseTree: created.baseTree, ...(input.kind === 'promote-main' ? { candidateId: created.candidateId, gateRevision: created.gateRevision } : {}) }
+      for (const key of Object.keys(binding)) if (input[key] !== undefined) need(input[key] === binding[key], `Promotion PR identity differs: ${key}`)
+      input = { ...input, ...binding }
+      operationGate(state, input)
+    }
+    if (PROMOTION_PRS[input.kind]) operationGate(state, input)
+    if (input.kind === 'issue-create') {
+      need(!Object.values(state.intents).some(o => o.roundId === input.roundId && o.kind === 'issue-create'), 'One combined issue operation per Open round')
+      const payload = issueCreationPayload(state, input.roundId)
+      for (const key of Object.keys(payload)) if (input[key] !== undefined) need(digest(input[key]) === digest(payload[key]), `Caller issue payload differs from verified reports: ${key}`)
+      input = { ...input, ...payload }
+      operationGate(state, input)
+    }
     if (['release', 'close-issue', 'role-question'].includes(input.kind)) operationGate(state, input)
     if (input.kind === 'release') {
       const dispatch = releaseDispatchIdentity(input.dispatch)
@@ -225,15 +306,15 @@ export function transition(previous, command, input = {}) {
       const prior = Object.values(state.intents).filter(o => o.kind === 'release' && o.roundId === input.roundId && o.phase === input.phase)
       need(Number.isSafeInteger(input.attempt) && input.attempt === prior.length + 1, 'Release phase attempt must advance exactly once')
     }
-    const key = digest({ roundId: input.roundId, issue: input.issue, kind: input.kind, role: input.role, attempt: input.attempt, headSha: input.headSha, candidateId: input.candidateId, phase: input.phase, operationKey: input.operationKey })
+    const key = operationKey(input)
     need(!Object.values(state.intents).some(o => o.key === key), 'Duplicate operation key')
     state.intents[input.id] = { ...input, key, marker: `<!-- orca-loop:${key} -->`, ownerRunId: r.runId, status: 'PREPARED' }
   } else if (command === 'start-operation') {
     const op = state.intents[input.id]
     need(op?.status === 'PREPARED' && (op.kind === 'release' || op.reconciledAbsent === true), 'Must query external side effect before execution')
     operationGate(state, op)
-    if (['merge-feature', 'promote-test', 'promote-prod'].includes(op.kind)) {
-      need(!state.pendingRelease, 'Release operation is pending; merge/test/prod writes are serialized')
+    if (['merge-feature', 'promote-test', 'promote-prod', 'promote-main'].includes(op.kind)) {
+      if (op.kind !== 'promote-main') need(!state.pendingRelease, 'Release operation is pending; merge/test/prod writes are serialized')
       need(!state.serialOperation, 'Merge/version allocation serialized')
       state.serialOperation = op.id
     }
@@ -247,9 +328,17 @@ export function transition(previous, command, input = {}) {
     }
     op.status = 'RUNNING'; op.startedAt = new Date().toISOString()
   } else if (command === 'reconcile') {
-    const op = state.intents[input.id]; need(op && op.status !== 'DONE', 'Unknown/completed intent')
+    const op = state.intents[input.id]; need(op, 'Unknown intent')
     need(input.observation?.key === op.key, 'Reconciliation identity mismatch')
     const observation = input.observation
+    if (op.status === 'DONE') {
+      need(op.kind === 'role-question' && observation.status === 'PRESENT' && observation.chatId === op.observation.chatId && observation.botId === op.observation.botId && observation.closed === true && observation.evidence, 'Unknown/completed intent')
+      const r = round(state, op.roundId), w = r.type === 'Open' ? r : work(state, op)
+      need(!w.assignments[`${op.role}:${op.attempt}`], 'A running/settled worker cannot be skipped through chat closure')
+      w.roleTasks[`${op.role}:${op.attempt}`].closed = true
+      op.observation = observation
+      return state
+    }
     if (op.kind === 'release') {
       need(['PENDING', 'PRESENT', 'UNKNOWN'].includes(observation.status), 'Release reconciliation must fail closed')
       if (observation.status === 'PENDING') {
@@ -275,13 +364,17 @@ export function transition(previous, command, input = {}) {
     } else if (observation.status === 'ABSENT' && op.status === 'PREPARED') { op.reconciledAbsent = true; op.observation = observation }
     else if (observation.status === 'PRESENT') {
       need(observation.evidence, 'External evidence required')
-      if (['merge-feature', 'promote-test', 'promote-prod'].includes(op.kind)) {
+      if (PROMOTION_PRS[op.kind]) {
+        need(Number.isSafeInteger(observation.pr) && observation.pr > 0 && observation.marker === op.marker, 'Native promotion PR number/marker required')
+        for (const key of ['headSha', 'headTree', 'baseSha', 'baseTree', 'headRef', 'baseRef']) need(observation[key] === op[key], `Promotion PR reconciliation identity mismatch: ${key}`)
+      }
+      if (['merge-feature', 'promote-test', 'promote-prod', 'promote-main'].includes(op.kind)) {
         sha(observation.sha); sha(observation.tree)
         need(observation.tree === op.headTree, 'Merged tree differs; fresh QA required')
         const w = work(state, op)
-        const branch = { 'merge-feature': 'dev', 'promote-test': 'test', 'promote-prod': 'prod' }[op.kind]
+        const branch = { 'merge-feature': 'dev', 'promote-test': 'test', 'promote-prod': 'prod', 'promote-main': 'main' }[op.kind]
         w[branch] = { sha: observation.sha, tree: observation.tree }
-        w.stage = { 'merge-feature': 'DEV_MERGED', 'promote-test': 'CANDIDATE_QA', 'promote-prod': 'PROD_READY' }[op.kind]
+        w.stage = { 'merge-feature': 'DEV_MERGED', 'promote-test': 'CANDIDATE_QA', 'promote-prod': 'PROD_READY', 'promote-main': 'MAIN_SYNCED' }[op.kind]
       }
       if (op.kind === 'issue-create') round(state, op.roundId).issueCreated = observation.issue
       if (op.kind === 'role-question') {
@@ -290,7 +383,7 @@ export function transition(previous, command, input = {}) {
         need(observation.botId === bot.id && observation.chatId, 'Role question chat/bot mismatch')
         const w = r.type === 'Open' ? r : work(state, op)
         w.roleTasks ||= {}; w.roleAttempts ||= {}
-        w.roleTasks[`${op.role}:${op.attempt}`] = { taskId: op.id, dispatchId: op.id, botId: bot.id, chatId: observation.chatId, marker: op.marker, attempt: op.attempt }
+        w.roleTasks[`${op.role}:${op.attempt}`] = { taskId: op.id, dispatchId: op.id, botId: bot.id, chatId: observation.chatId, marker: op.marker, attempt: op.attempt, closed: observation.closed === true }
         w.roleAttempts[op.role] = op.attempt
       }
       if (op.kind === 'close-issue') { need(state.candidate.status === 'DELIVERED', 'Stable delivery required'); issue(state, op.issue).stage = 'DELIVERED' }

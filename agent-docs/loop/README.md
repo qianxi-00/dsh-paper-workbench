@@ -12,6 +12,8 @@
 
 ## CLI 边界
 
+2026-12-01 纠正后的静态启动标记、init 配置、native fresh-chat 证据与受控 test/prod/main PR 创建和丢回执恢复，见 [完整操作顺序](operations.md)。该文档与纠正测试优先于本页历史概述中“仅 caller 提供唯一 event”的理解；runtime 现在从实际 launch chat 确定性生成唯一 event/run/round。
+
 安装版 Orca 的实际帮助确认了 `orchestration send --from --to/--chat --type --body-file --task-id --dispatch-id` 以及 `worker-start --from --spec --worktree --agent --json` 的参数。运行时帮助确认以下公共命令和参数；除 `init/recover` 外的写命令必须带 `--expect`：
 
 ```text

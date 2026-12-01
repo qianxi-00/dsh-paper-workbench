@@ -25,7 +25,7 @@ function setup() { const dir = path.join(temp, `state-${serial++}`); command(dir
 function show(dir) { return command(dir, 'show').json }
 const { initial, operationGate, read, transaction, transition } = await import('./loop/state.mjs')
 const { digest, releaseDispatchIdentity, REQUIRED_CHECKS, validateReport } = await import('./loop/protocol.mjs')
-const { botAnswerReceipt, buildRolePrompt, ciObservation } = await import('./loop/native.mjs')
+const { botAnswerReceipt, buildRolePrompt, ciObservation, reconcileObservation } = await import('./loop/native.mjs')
 assert.throws(() => initial({ ...config, roles: { ...config.roles, 'close-release': { ...config.roles['close-release'], id: 'unexpected-bot-id' } } }), /registered six role bot/i)
 assert.throws(() => initial({ ...config, automations: { ...config.automations, Close: 'old-close-automation' } }), /automation IDs/i)
 function mutate(dir, name, value) { return transaction(dir, show(dir).revision, name, value) }
@@ -89,11 +89,15 @@ assert.match(closePrompt, /Keep this question's chatId, botId and attempt/)
 assert.doesNotMatch(closePrompt, /workerId=a322e28f-d6c6-4f60-b2ed-ca4d9dc70b2a/)
 assert.doesNotMatch(closePrompt, /taskId=qa-question-task-2; dispatch=qa-question-task-2/)
 console.log('PASS Close QA retry prompt separates question identity from actual worker dispatch')
-const trigger = (id, type = 'Close') => ({ eventId: id, automationId: AUTOMATIONS[type], runId: `run-${id}`, roundId: `round-${id}`, type, leaderSessionId: 'leader-chat', snapshot: { sha, tree, inventory: { issues: [], prs: [] } } })
+const trigger = (id, type = 'Close') => ({ eventId: id, automationId: AUTOMATIONS[type], runId: `run-${id}`, roundId: `round-${id}`, type, leaderSessionId: id, leaderObservation: { chatId: id, botId: ROLE_BOTS.leader.id, type, automationId: AUTOMATIONS[type], messageDigest: digest({ fixture: id }), marker: `orca-loop/launch/v1:${AUTOMATIONS[type]}:${type}` }, snapshot: { sha, tree, inventory: { issues: [], prs: [] } } })
+function nativeClaim(state, issue, roundId = 'round-one') {
+  const ctx = { pages: () => [[]], graphql: () => ({ data: { repository: { nameWithOwner: 'qianxi-00/dsh-paper-workbench', issue: { number: issue, state: 'OPEN', url: `https://github.com/qianxi-00/dsh-paper-workbench/issues/${issue}`, labels: { nodes: [], totalCount: 0, pageInfo: { hasNextPage: false } }, closedByPullRequestsReferences: { nodes: [], totalCount: 0, pageInfo: { hasNextPage: false } } } } } }) }
+  return reconcileObservation(ctx, { kind: 'claim', issue, roundId }, state)
+}
 const assignment = (role, overrides = {}) => ({ roundId: 'round-one', issue: 7, role, taskId: `task-${role}`, dispatchId: `ctx-${role}`, workerId: `worker-${role}`, botId: config.roles[role]?.id, chatId: `chat-${role}`, runId: 'run-one', attempt: 1, testedSha: sha, testedTree: tree, ...overrides })
 function issueQuestion(state, role, attempt = 1, issue = 7) {
   const id = `question-${role}-${attempt}`
-  const op = { id, kind: 'role-question', roundId: 'round-one', issue, role, attempt, actor: 'leader', fromSessionId: 'leader-chat' }
+  const op = { id, kind: 'role-question', roundId: 'round-one', issue, role, attempt, actor: 'leader', fromSessionId: 'one' }
   state = transactionFor(state, 'intent', op)
   const stored = state.intents[id]
   return transactionFor(state, 'reconcile', { id, observation: { key: stored.key, status: 'PRESENT', evidence: 'synthetic native chat fixture', botId: config.roles[role].id, chatId: `chat-${role}-${attempt}` } })
@@ -106,7 +110,7 @@ try {
   const before = show(dir)
   const replay = mutate(dir, 'trigger', trigger('one'))
   assert.equal(replay.revision, before.revision, 'duplicate event is a no-op')
-  const claimFile = input({ roundId: 'round-one', issue: 7, nativeIssue: { status: 'PRESENT', issue: 7, evidence: 'fixture:issue' } })
+  const claimFile = input({ roundId: 'round-one', issue: 7, nativeIssue: nativeClaim(before, 7) })
   const transitionUrl = new URL('./loop/state.mjs', import.meta.url).href
   const results = await Promise.all(Array.from({ length: 8 }, () => new Promise(resolve => {
     const child = spawn(process.execPath, ['--input-type=module', '-e', `import {transaction} from ${JSON.stringify(transitionUrl)}; try { transaction(process.argv[1], Number(process.argv[2]), 'claim', JSON.parse(process.argv[3])); process.exit(0) } catch { process.exit(1) }`, dir, String(before.revision), JSON.stringify(JSON.parse(readFileSync(claimFile, 'utf8')))], { stdio: ['ignore', 'pipe', 'pipe'] })
@@ -114,9 +118,9 @@ try {
     child.on('close', code => resolve({ code, output }))
   })))
   assert.equal(results.filter(r => r.code === 0).length, 1, JSON.stringify(results))
-  assert.throws(() => transaction(dir, show(dir).revision, 'claim', { roundId: 'round-one', issue: 8, nativeIssue: { status: 'PRESENT', issue: 8, evidence: 'fixture:issue' } }), /at most one/i)
+  assert.throws(() => transaction(dir, show(dir).revision, 'claim', { roundId: 'round-one', issue: 8, nativeIssue: nativeClaim(show(dir), 8) }), /at most one/i)
   mutate(dir, 'trigger', trigger('two'))
-  assert.throws(() => transaction(dir, show(dir).revision, 'claim', { roundId: 'round-two', issue: 7, nativeIssue: { status: 'PRESENT', issue: 7, evidence: 'fixture:issue' } }), /owner/i)
+  assert.throws(() => transaction(dir, show(dir).revision, 'claim', { roundId: 'round-two', issue: 7, nativeIssue: nativeClaim(show(dir), 7, 'round-two') }), /owner/i)
   console.log('PASS process race, CAS, trigger dedup, one-new-issue and global issue owner')
 
   // A dead lock is not sufficient to blindly retry an uncertain write.
@@ -134,7 +138,7 @@ try {
   command(roleDir, 'execute', { id: 'absent' }, show(roleDir).revision, false)
   let state = show(roleDir)
   state = transactionFor(state, 'trigger', trigger('one'))
-  state = transactionFor(state, 'claim', { roundId: 'round-one', issue: 7, nativeIssue: { status: 'PRESENT', issue: 7, evidence: 'fixture:issue' } })
+  state = transactionFor(state, 'claim', { roundId: 'round-one', issue: 7, nativeIssue: nativeClaim(state, 7) })
   state = issueQuestion(state, 'close-dev')
   const report = { protocolVersion: 1, ...assignment('close-dev'), verdict: 'PASS', checks: [{ name: 'unit', status: 'success', evidence: 'fixture:unit' }], evidence: ['fixture:unit'], notRun: [], nextAction: 'independent QA' }
   const devQuestion = state.issues['7'].roleTasks['close-dev:1']
@@ -227,7 +231,8 @@ try {
   failedPromotion.issues['7'] = { issue: 7, roundId: 'failed-promotion', stage: 'CANDIDATE_QA_PASS', test: { sha, tree } }
   failedPromotion.candidate = { id: 'failed-candidate', status: 'FAILED', prodSha: sha, testedTree: tree }
   failedPromotion.candidates['failed-candidate'] = { id: 'failed-candidate', gate: { health: 'unhealthy', stableIntent: null, stable: null, rollbackIntent: null, rolledBack: null } }
-  const promoteAfterFailure = { id: 'promote-after-failure', kind: 'promote-prod', roundId: 'failed-promotion', issue: 7, headSha: sha, headTree: tree }
+  const promoteAfterFailure = { id: 'promote-after-failure', kind: 'promote-prod', roundId: 'failed-promotion', issue: 7, headSha: sha, headTree: tree, pr: 88, creationIntentId: 'created-promotion', baseSha: 'c'.repeat(40) }
+  failedPromotion.intents['created-promotion'] = { kind: 'promote-prod-pr', status: 'DONE', roundId: 'failed-promotion', issue: 7, headSha: sha, headTree: tree, baseSha: promoteAfterFailure.baseSha, observation: { pr: 88 } }
   assert.doesNotThrow(() => operationGate(failedPromotion, promoteAfterFailure), 'safe failed candidate may resume promotion')
   const unresolvedFailure = structuredClone(failedPromotion)
   unresolvedFailure.candidates['failed-candidate'].gate.stableIntent = 'stable-intent'

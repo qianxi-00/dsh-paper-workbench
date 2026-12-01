@@ -5,15 +5,16 @@ import os from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_DIR, read, transaction, recover, operationGate } from './state.mjs'
-import { need, digest, releaseGate, REPO } from './protocol.mjs'
+import { need, digest, releaseGate, REPO, PROMOTION_PRS } from './protocol.mjs'
 import { loadLibrary, diagnostics, registration, writeGitHub, childEnvironment, validateProject } from './env.mjs'
-import { nativeContext, assignmentObservation, botTaskAssignment, botAnswerReceipt, chatQuestion, verifyLeaderChat, reportReceipt, ciObservation, reconcileObservation, sourceSnapshot, assertReleaseController, makeReleaseDispatch, dispatchRelease, recoverReleaseDispatch } from './native.mjs'
+import { nativeContext, assignmentObservation, botTaskAssignment, botAnswerReceipt, chatQuestion, leaderLaunch, promotionPRIntent, reportReceipt, ciObservation, reconcileObservation, sourceSnapshot, assertReleaseController, makeReleaseDispatch, dispatchRelease, recoverReleaseDispatch } from './native.mjs'
 
 const help = `Orca Loop v3 (no scheduler). All mutations require --expect REV, except init/recover.
 node scripts/loop/runtime.mjs COMMAND --dir DIR --input FILE --expect REV
 COMMAND: init show recover snapshot trigger claim baseline assign report resume intent reconcile execute candidate candidate-gate ack env-check
 init: project/repoId/source/roles/trustedKeys config; no credentials.
-trigger: Open|Close + eventId/automationId/runId/roundId/snapshot (pinned SHA/tree and inventory).
+trigger: {type:Open|Close,automationId,leaderSessionId}; native fresh launch derives event/run/round and pinned snapshot.
+intent: promote-test-pr|promote-prod-pr|promote-main-pr creates a pinned PR; promote-test|promote-prod|promote-main binds creationIntentId.
 report: {report, messageId}; fetches native exact worker_done, never accepts a receipt file.
 candidate[-gate]: {envelope, issue|baseline, phase}; canonical signed release validator required.
 execute: {id}; queries external effects, validates gate, journals RUNNING before command.
@@ -35,7 +36,7 @@ export async function main(argv) {
   if (['execute', 'assign', 'intent'].includes(command) && input.id && state.intents[input.id]) operationGate(state, state.intents[input.id])
   const nativeCommands = ['snapshot', 'trigger', 'claim', 'baseline', 'assign', 'report', 'reconcile', 'execute', 'candidate', 'candidate-gate', 'env-check']
   let ctx, reg, values
-  if (nativeCommands.includes(command) || (command === 'intent' && input.kind === 'release')) {
+  if (nativeCommands.includes(command) || (command === 'intent' && (input.kind === 'release' || PROMOTION_PRS[input.kind]))) {
     reg = registration(state.config)
     values = loadLibrary()
     ctx = nativeContext(state.config, reg, values)
@@ -44,10 +45,11 @@ export async function main(argv) {
   if (command === 'snapshot') return sourceSnapshot(ctx)
   if (command === 'trigger') {
     need(input.leaderSessionId && input.automationId === state.config.automations[input.type], 'Native two-hour trigger identity required')
-    verifyLeaderChat(ctx, state.config, input.leaderSessionId)
-    input.snapshot = sourceSnapshot(ctx)
+    input = leaderLaunch(ctx, state, input)
+    const existing = state.rounds[input.roundId]
+    input.snapshot = existing?.snapshot || sourceSnapshot(ctx)
   }
-  if (command === 'claim') input = { ...input, nativeIssue: reconcileObservation(ctx, { kind: 'claim', issue: input.issue }, state) }
+  if (command === 'claim') input = { ...input, nativeIssue: reconcileObservation(ctx, { kind: 'claim', issue: input.issue, roundId: input.roundId }, state) }
   if (command === 'baseline') {
     const branch = ctx.gh('branches/prod'), identity = branch.commit.sha
     const checks = ciObservation(ctx, identity)
@@ -58,6 +60,15 @@ export async function main(argv) {
     else assignmentObservation(ctx, input, state.config)
   }
   if (command === 'report') input = { report: input.report, receipt: input.report.role.startsWith('open-') ? botAnswerReceipt(ctx, state, input.report) : reportReceipt(ctx, input.report, input.messageId, state) }
+  if (command === 'intent' && input.kind === 'promote-main-pr') {
+    need(state.candidate, 'Canonical stable candidate required before main sync')
+    const projection = await verifyCanonical(state.config, values, state.candidate.envelope, 'stable')
+    need(projection.stable, 'Stable publication must be confirmed before main sync')
+    state = transaction(dir, expected, 'candidate-gate', { candidateId: state.candidate.id, envelope: state.candidate.envelope, phase: 'stable', validated: projection })
+    expected = state.revision
+    input = { ...input, candidateId: state.candidate.id, gateRevision: state.candidate.gate.revision }
+  }
+  if (command === 'intent' && PROMOTION_PRS[input.kind]) input = promotionPRIntent(ctx, state, input)
   if (command === 'intent' && input.kind === 'release') {
     const requestedId = input.id
     const existing = Object.values(state.intents).find(op => op.kind === 'release' && op.requestedId === requestedId)
@@ -145,7 +156,7 @@ export async function main(argv) {
       catch { return transaction(dir, running.revision, 'reconcile', { id: op.id, observation: { key: op.key, status: 'UNKNOWN', evidence: 'Orca send result uncertain; query bot chats manually' } }) }
       return transaction(dir, running.revision, 'reconcile', { id: op.id, observation: reconcileObservation(ctx, running.intents[op.id], running) })
     }
-    if (['merge-feature', 'promote-test', 'promote-prod'].includes(op.kind)) ciObservation(ctx, op.headSha)
+    if (['merge-feature', 'promote-test', 'promote-prod', 'promote-main'].includes(op.kind) || PROMOTION_PRS[op.kind]) ciObservation(ctx, op.headSha)
     const running = transaction(dir, observed.revision, 'start-operation', { id: op.id })
     try {
       writeGitHub({ cwd: ctx.cwd, registration: reg, values, state: running, op: running.intents[op.id], operationGate })
@@ -153,7 +164,7 @@ export async function main(argv) {
       // Command transport/exit cannot prove whether the side effect happened.
       return transaction(dir, running.revision, 'reconcile', { id: op.id, observation: { key: op.key, status: 'UNKNOWN', evidence: 'command result uncertain; query native service' } })
     }
-    return transaction(dir, running.revision, 'reconcile', { id: op.id, observation: reconcileObservation(ctx, op) })
+    return transaction(dir, running.revision, 'reconcile', { id: op.id, observation: reconcileObservation(ctx, op, running) })
   }
   need(!['start-operation'].includes(command), 'Internal transition is not a public command')
   return transaction(dir, expected, command, input)

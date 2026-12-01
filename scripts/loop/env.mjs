@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { PROJECT, REPO, REPO_ID, need } from './protocol.mjs'
+import { PROJECT, REPO, REPO_ID, CLAIM_ELIGIBILITY_QUERY, PROMOTION_PRS, need } from './protocol.mjs'
 
 export const LIBRARY = path.join(os.homedir(), '.config/magpie/library.json')
 export const ORCA = 'C:/ProGramApp/Orca/resources/bin/orca.exe'
@@ -82,11 +82,13 @@ export function runControlled({ cwd, registration: reg, values, command, args })
     allowed = args.length === 2 && args[0] === 'api' && new RegExp(`^repos/${REPO}/(?:issues(?:/[1-9][0-9]*)?|pulls(?:/[1-9][0-9]*)?|commits/[a-f0-9]{40}(?:/check-runs)?|actions/runs/[1-9][0-9]*(?:/jobs)?|branches/(?:dev|test|prod|main)|releases(?:/tags/v[0-9A-Za-z.-]+)?)$`).test(args[1])
     allowed ||= args.length === 2 && args[0] === 'api' && new RegExp(`^repos/${REPO}/contents/(?:scripts/release-candidate(?:-cli)?\\.mjs|\\.github/workflows/release\\.yml)\\?ref=[a-f0-9]{40}$`).test(args[1])
     allowed ||= args.length === 4 && args[0] === 'api' && args[2] === '--paginate' && args[3] === '--slurp' && new RegExp(`^repos/${REPO}/(?:issues\\?state=all&per_page=100|pulls\\?state=all&per_page=100|actions/runs/[1-9][0-9]*/jobs\\?per_page=100|commits/[a-f0-9]{40}/check-runs\\?per_page=100)$`).test(args[1])
+    allowed ||= [8, 10].includes(args.length) && args[0] === 'api' && args[1] === 'graphql' && args[2] === '--method' && args[3] === 'GET' && args[4] === '-f' && args[5] === `query=${CLAIM_ELIGIBILITY_QUERY}` && args[6] === '-F' && /^issue=[1-9][0-9]*$/.test(args[7]) && (args.length === 8 || (args[8] === '-f' && /^cursor=[a-zA-Z0-9+/=_-]{1,1000}$/.test(args[9])))
   } else if (command === ORCA) {
     allowed = (args.length === 6 && args[0] === 'orchestration' && args[1] === 'worker-show' && args[2] === '--dispatch' && /^[\w-]+$/.test(args[3]) && args[4] === '--json' && args[5] === '--full') ||
       (args.length === 8 && args[0] === 'orchestration' && args[1] === 'inbox' && args[2] === '--run' && /^[\w-]+$/.test(args[3]) && args[4] === '--limit' && args[5] === '1000' && args[6] === '--json' && args[7] === '--full') ||
       (args.length === 3 && args[0] === 'bot' && args[1] === 'list' && args[2] === '--json') ||
-      (args.length === 6 && args[0] === 'bot' && args[1] === 'chats' && args[2] === '--bot' && /^[a-z0-9-]+$/.test(args[3]) && args[4] === '--all' && args[5] === '--json')
+      (args.length === 6 && args[0] === 'bot' && args[1] === 'chats' && args[2] === '--bot' && /^[a-z0-9-]+$/.test(args[3]) && args[4] === '--all' && args[5] === '--json') ||
+      (args.length === 6 && args[0] === 'agent' && args[1] === 'read' && /^orca_session_id:[a-zA-Z0-9-]{1,100}$/.test(args[2]) && args[3] === '--limit' && args[4] === '100' && args[5] === '--json')
   }
   need(allowed, 'Command/argv not in controlled allowed set')
   return call(command, args, root, values, command === 'gh' ? ['GH_TOKEN'] : [])
@@ -97,12 +99,16 @@ export function runControlled({ cwd, registration: reg, values, command, args })
 export function writeGitHub({ cwd, registration: reg, values, state, op, operationGate }) {
   const root = validateProject(cwd, reg)
   operationGate(state, op)
+  return call('gh', gitHubWriteArgs(op), root, values, ['GH_TOKEN'])
+}
+export function gitHubWriteArgs(op) {
   let args
   if (op.kind === 'issue-create') args = ['issue', 'create', '--repo', REPO, '--title', op.title, '--body', `${op.body}\n\n${op.marker}`]
   else if (op.kind === 'feature-pr') args = ['pr', 'create', '--repo', REPO, '--base', 'dev', '--head', op.branch, '--title', op.title, '--body', `${op.body}\n\n${op.marker}`]
-  else if (['merge-feature', 'promote-test', 'promote-prod'].includes(op.kind)) args = ['pr', 'merge', String(op.pr), '--repo', REPO, '--merge', '--match-head-commit', op.headSha]
+  else if (PROMOTION_PRS[op.kind]) args = ['pr', 'create', '--repo', REPO, '--base', op.baseRef, '--head', op.headRef, '--title', op.title, '--body', `${op.body}\n\n${op.marker}`]
+  else if (['merge-feature', 'promote-test', 'promote-prod', 'promote-main'].includes(op.kind)) args = ['pr', 'merge', String(op.pr), '--repo', REPO, '--merge', '--match-head-commit', op.headSha]
   else if (op.kind === 'close-issue') args = ['issue', 'close', String(op.issue), '--repo', REPO]
   else throw new Error('Release is executed by canonical workflow; use validated gate + native workflow dispatch')
   need(args.every(a => typeof a === 'string' && !a.includes('\0')), 'Invalid operation argv')
-  return call('gh', args, root, values, ['GH_TOKEN'])
+  return args
 }
