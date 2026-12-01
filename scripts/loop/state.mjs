@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { PROJECT, REPO, REPO_ID, ROLES, ROLE_BOTS, AUTOMATIONS, PROMOTION_PRS, REQUIRED_CHECKS, need, identity, sha, digest, fixesIssue, validateCI, validateReport, validateNativeBinding, releaseDispatchIdentity } from './protocol.mjs'
+import { PROJECT, REPO, REPO_ID, ROLES, ROLE_BOTS, AUTOMATIONS, PROMOTION_PRS, REQUIRED_CHECKS, need, identity, sha, digest, fixesIssue, validateCI, validateReport, validateNativeBinding, releaseDispatchIdentity, assertGitHubBody } from './protocol.mjs'
 
 export const DEFAULT_DIR = 'C:/Users/15146/loop/dsh-paper-workbench/runtime'
 // The role send times out after 30 s; a marked question still missing from every candidate role chat this long after
@@ -102,14 +102,27 @@ export function issueCreationPayload(state, roundId) {
     for (const group of matches) groups.splice(groups.indexOf(group), 1)
     groups.push(combined)
   })
-  const findings = groups.map(sources => ({ fingerprint: sources[0].finding.fingerprint, title: sources[0].finding.title, fingerprints: unique(sources.map(s => s.finding.fingerprint)), titles: unique(sources.map(s => s.finding.title)), evidence: unique(sources.flatMap(s => s.finding.evidence)), relatedIssueNumbers: unique(sources.flatMap(s => s.finding.relatedIssueNumbers || [])), sources }))
+  const findings = groups.map(sources => ({ fingerprint: sources[0].finding.fingerprint, title: sources[0].finding.title, fingerprints: unique(sources.map(s => s.finding.fingerprint)), titles: unique(sources.map(s => s.finding.title)), evidence: unique(sources.flatMap(s => s.finding.evidence)), relatedIssueNumbers: unique(sources.flatMap(s => s.finding.relatedIssueNumbers || [])), sources: sources.map(({ finding, ...ref }) => ({ ...ref, findingDigest: digest(finding) })) }))
   need(findings.length, 'Open findings required')
   const existing = r.snapshot.inventory.issues.filter(i => i.state === 'open')
   need(findings.every(f => !f.relatedIssueNumbers.some(n => existing.some(i => i.number === n)) && !f.titles.some(t => existing.some(i => normalized(i.title) === normalized(t)))), 'Finding already tracked by an existing open issue')
   const snapshotDigest = digest(r.snapshot), inventoryDigest = digest(r.snapshot.inventory)
   const title = `[Loop ${r.roundId}] ${findings.length} finding${findings.length === 1 ? '' : 's'}`
-  const body = `Verified Open findings and native report provenance\n\n\`\`\`json\n${JSON.stringify({ snapshot: r.snapshot, snapshotDigest, inventoryDigest, findings, sourceReports }, null, 2)}\n\`\`\``
-  return { snapshotDigest, inventoryDigest, findings, sourceReports, title, body }
+  const provenance = sourceReports.map(record => ({ role: record.report.role, receipt: record.receipt, reportDigest: digest(record.report), digest: record.digest }))
+  const snapshot = { sha: r.snapshot.sha, tree: r.snapshot.tree, snapshotDigest, inventoryDigest }
+  const body = `Verified Open findings and native report provenance (full reports retained in runtime state.reports)\n\n\`\`\`json\n${JSON.stringify({ snapshot, findings, sourceReports: provenance }, null, 2)}\n\`\`\``
+  return { snapshotDigest, inventoryDigest, findings, sourceReports: provenance, title, body }
+}
+export function preparedIssueRefreshGate(state, op, input) {
+  need(op?.kind === 'issue-create' && op.status === 'PREPARED' && !Object.hasOwn(op, 'startedAt') && (!op.observation || op.observation.status === 'ABSENT'), 'Only never-started PREPARED issue-create may refresh; RUNNING/UNKNOWN/DONE are fenced')
+  need(Object.keys(input).every(key => ['id', 'refreshPrepared', 'expectedKey', 'observation'].includes(key)), 'Unknown prepared refresh input field')
+  const r = round(state, op.roundId)
+  need(r.type === 'Open' && op.actor === 'leader' && op.ownerRunId === r.runId && !r.issueCreated, 'Open leader owner required; round already created an issue')
+  need(Object.values(state.intents).filter(i => i.roundId === op.roundId && i.kind === 'issue-create').length === 1, 'Exactly one combined issue slot required')
+  need(/^[a-f0-9]{64}$/.test(input.expectedKey || '') && op.marker === `<!-- orca-loop:${op.key} -->`, 'Expected old operation key/marker required')
+  const replay = op.preparedRefresh?.previousKey === input.expectedKey
+  need(op.key === input.expectedKey || replay, 'Prepared issue expectedKey differs from persisted key')
+  return replay
 }
 export function operationGate(state, op) {
   const r = round(state, op.roundId)
@@ -124,6 +137,9 @@ export function operationGate(state, op) {
     if (priorAttempt) need(w.roleTasks[`${op.role}:${priorAttempt}`]?.closed === true || w.assignments[`${op.role}:${priorAttempt}`]?.status === 'SETTLED', 'Prior role question unassigned or worker not settled')
     need(!Object.values(state.intents).some(x => x.id !== op.id && x.roundId === op.roundId && x.kind === 'role-question' && x.role === op.role && x.attempt === op.attempt), 'Role question already issued; reconcile its marker')
     return
+  }
+  if (op.kind === 'issue-create' || op.kind === 'feature-pr' || PROMOTION_PRS[op.kind]) {
+    assertGitHubBody({ ...op, marker: op.marker || `<!-- orca-loop:${operationKey(op)} -->` })
   }
   if (op.kind === 'issue-create') {
     need(r.type === 'Open' && op.actor === 'leader', 'Only Open leader may create issue')
@@ -338,6 +354,20 @@ export function transition(previous, command, input = {}) {
     op.status = 'RUNNING'; op.startedAt = new Date().toISOString()
   } else if (command === 'reconcile') {
     const op = state.intents[input.id]; need(op, 'Unknown intent')
+    if (input.refreshPrepared === true) {
+      if (preparedIssueRefreshGate(state, op, input)) return previous
+      const observation = input.observation
+      need(observation?.status === 'ABSENT' && observation.complete === true && observation.evidence, 'Complete native ABSENT observation required for prepared issue refresh')
+      need(observation.key === op.key && observation.marker === op.marker && observation.repo === REPO && observation.revision === state.revision, 'Prepared refresh observation identity/marker/revision mismatch')
+      const refreshed = { ...op, ...issueCreationPayload(state, op.roundId) }
+      refreshed.key = operationKey(refreshed); refreshed.marker = `<!-- orca-loop:${refreshed.key} -->`
+      operationGate(state, refreshed)
+      if (refreshed.key === op.key) return previous
+      refreshed.preparedRefresh = { previousKey: op.key, previousMarker: op.marker, previousDigest: digest(op), observation }
+      delete refreshed.reconciledAbsent; delete refreshed.observation
+      state.intents[op.id] = refreshed
+      return state
+    }
     need(input.observation?.key === op.key, 'Reconciliation identity mismatch')
     need(op.status !== 'ABSENT', 'Absent role question is terminal; ask the next attempt instead')
     const observation = input.observation

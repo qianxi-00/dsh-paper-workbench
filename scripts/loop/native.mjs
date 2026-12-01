@@ -418,9 +418,24 @@ export function reconcileObservation(ctx, op, state) {
     ciObservation(ctx, op.headSha)
     return { key: op.key, status: 'ABSENT', evidence: 'native complete paginated promotion PR inventory' }
   }
-  if (['issue-create', 'feature-pr'].includes(op.kind)) {
-    const all = inventory(ctx)
-    const list = op.kind === 'issue-create' ? all.issues : all.prs
+  if (op.kind === 'issue-create') {
+    const pages = ctx.pages('issues?state=all&per_page=100')
+    need(Array.isArray(pages) && pages.length > 0 && pages.every(page => Array.isArray(page) && page.length <= 100), 'Native issue inventory incomplete')
+    const seen = new Set(), found = []
+    for (const item of pages.flat()) {
+      need(Number.isSafeInteger(item?.number) && item.number > 0 && !seen.has(item.number) && ['open', 'closed'].includes(item.state), 'Native issue inventory malformed/duplicate')
+      seen.add(item.number)
+      need((typeof item.body === 'string' || item.body === null) && item.html_url === `https://github.com/${REPO}/${item.pull_request ? 'pull' : 'issues'}/${item.number}`, 'Native issue inventory body/identity unknown')
+      if (!item.pull_request && item.body?.includes(op.marker)) found.push(item)
+    }
+    need(found.length <= 1, 'Duplicate operation marker; human reconciliation required')
+    const proof = { key: op.key, marker: op.marker, repo: REPO, revision: state.revision, complete: true }
+    return found.length
+      ? { ...proof, status: 'PRESENT', evidence: found[0].html_url, issue: found[0].number }
+      : { ...proof, status: 'ABSENT', evidence: 'native GitHub complete paginated issue inventory (all states)' }
+  }
+  if (op.kind === 'feature-pr') {
+    const list = inventory(ctx).prs
     const found = list.filter(i => i.body?.includes(op.marker))
     need(found.length <= 1, 'Duplicate operation marker; human reconciliation required')
     if (!found.length) return { key: op.key, status: 'ABSENT', evidence: 'native GitHub complete paginated inventory' }

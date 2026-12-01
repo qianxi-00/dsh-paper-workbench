@@ -4,7 +4,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { DEFAULT_DIR, read, transaction, recover, operationGate } from './state.mjs'
+import { DEFAULT_DIR, read, transaction, recover, operationGate, preparedIssueRefreshGate } from './state.mjs'
 import { need, digest, releaseGate, REPO, PROMOTION_PRS } from './protocol.mjs'
 import { loadLibrary, diagnostics, registration, writeGitHub, childEnvironment, validateProject } from './env.mjs'
 import { nativeContext, assignmentObservation, botTaskAssignment, botAnswerReceipt, chatQuestion, roleSendIdentity, triggerObservation, promotionPRIntent, reportReceipt, ciObservation, reconcileObservation, sourceSnapshot, assertReleaseController, makeReleaseDispatch, dispatchRelease, recoverReleaseDispatch } from './native.mjs'
@@ -34,6 +34,7 @@ export async function main(argv) {
   let state = read(dir)
   need(expected === state.revision && Number.isSafeInteger(expected), `CAS_CONFLICT: actual revision ${state.revision}`)
   // Cheap local state gates precede any native query or possible credential load.
+  if (command === 'reconcile' && input.refreshPrepared === true && preparedIssueRefreshGate(state, state.intents[input.id], input)) return transaction(dir, expected, command, input)
   if (['execute', 'assign', 'intent'].includes(command) && input.id && state.intents[input.id]) operationGate(state, state.intents[input.id])
   const nativeCommands = ['snapshot', 'trigger', 'claim', 'baseline', 'assign', 'report', 'reconcile', 'execute', 'candidate', 'candidate-gate', 'env-check']
   let ctx, reg, values
@@ -119,7 +120,7 @@ export async function main(argv) {
       if (result) input = { id: op.id, observation: result.status === 'PENDING'
         ? { key: op.key, status: 'PENDING', runId: result.runId, marker: result.marker, evidence: 'canonical release recover-dispatch' }
         : { key: op.key, status: 'PRESENT', runId: result.runId, marker: result.marker, evidence: 'canonical release recover-dispatch', result } }
-    } else input = { id: input.id, observation: reconcileObservation(ctx, op, state) }
+    } else input = { ...input, observation: reconcileObservation(ctx, op, state) }
   }
   if (command === 'candidate' || command === 'candidate-gate') {
     const payload = input.envelope?.candidate?.payload
@@ -148,6 +149,7 @@ export async function main(argv) {
         : { key: running.key, status: 'PRESENT', runId: result.runId, marker: result.marker, evidence: 'canonical release recover-dispatch', result }
       return transaction(dir, current.revision, 'reconcile', { id: op.id, observation })
     }
+    operationGate(state, op)
     const observation = reconcileObservation(ctx, op, state)
     const observed = transaction(dir, expected, 'reconcile', { id: op.id, observation })
     if (observation.status !== 'ABSENT') return observed
