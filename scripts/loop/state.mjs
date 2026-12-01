@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { PROJECT, REPO, REPO_ID, ROLES, ROLE_BOTS, AUTOMATIONS, PROMOTION_PRS, REQUIRED_CHECKS, need, identity, sha, digest, fixesIssue, validateCI, validateReport, validateNativeBinding, releaseDispatchIdentity, assertGitHubBody } from './protocol.mjs'
+import { PROJECT, REPO, REPO_ID, ROLES, ROLE_BOTS, AUTOMATIONS, PROMOTION_PRS, REQUIRED_CHECKS, need, identity, sha, digest, fixesIssue, validateCI, validateReport, validateNativeBinding, validateInterruption, releaseDispatchIdentity, assertGitHubBody } from './protocol.mjs'
 
 export const DEFAULT_DIR = 'C:/Users/15146/loop/dsh-paper-workbench/runtime'
 // The role send times out after 30 s; a marked question still missing from every candidate role chat this long after
@@ -73,6 +73,18 @@ function issue(state, id) { const i = state.issues[String(id)]; need(i, 'Unknown
 function assignmentKey(a) { return `${a.role}:${a.attempt}` }
 function work(state, input) { return input.baseline ? state.baseline : issue(state, input.issue) }
 function addOutbox(state, id, payload) { state.outbox[id] = { id, status: 'PENDING', payload } }
+export function assignmentRecoveryGate(state, input) {
+  const r = round(state, input.roundId), w = work(state, input), a = w?.assignments[assignmentKey(input)]
+  need(r.type === 'Close' && state.rounds[w.roundId]?.runId === w.ownerRunId && state.rounds[w.roundId]?.type === 'Close' && a && a.runId === r.runId && a.roundId === r.roundId && a.dispatchId === input.dispatchId && a.role.startsWith('close-'), 'Recovery must name the exact persisted Close assignment and owner')
+  validateNativeBinding(a)
+  need(['RUNNING', 'INTERRUPTED'].includes(a.status), 'Only running or already interrupted assignment can recover')
+  if (a.status === 'INTERRUPTED') return a
+  need(w.attempts[a.role] === a.attempt && w.roleAttempts[a.role] === a.attempt && !Object.values(w.assignments).some(other => other !== a && other.role === a.role && other.status === 'RUNNING'), 'Recovery cannot skip a superseded assignment')
+  const task = w.roleTasks[assignmentKey(a)]
+  need(task?.taskId === a.questionTaskId && task.chatId === a.chatId && task.botId === a.botId && !task.interrupted && !task.absent, 'Recovery role question binding mismatch')
+  need(!state.serialOperation && (!state.pendingRelease || state.pendingRelease.status === 'DONE') && !Object.values(state.intents).some(op => op.kind === 'release' && ['RUNNING', 'UNKNOWN', 'WAITING'].includes(op.status)), 'Unresolved release/merge effects block assignment recovery')
+  return a
+}
 function mainSyncGate(state, op, w) {
   need(state.candidate?.id === op.candidateId && state.candidate.prodSha === op.headSha && state.candidate.testedTree === op.headTree && state.candidate.gate?.phase === 'stable' && state.candidate.gate.revision === op.gateRevision && state.candidate.gate.evidence?.stable, 'Canonical confirmed stable candidate gate required for main sync')
   need(state.candidate.baseline === (op.baseline === true) && (op.baseline || state.candidate.issue === op.issue) && w.prod?.sha === op.headSha, 'Main sync candidate owner/head mismatch')
@@ -134,7 +146,7 @@ export function operationGate(state, op) {
     const w = r.type === 'Open' ? r : work(state, op)
     need(op.attempt === (w.roleAttempts?.[op.role] || 0) + 1, 'Role question attempt must advance exactly once')
     const priorAttempt = w.roleAttempts?.[op.role] || 0
-    if (priorAttempt) need(w.roleTasks[`${op.role}:${priorAttempt}`]?.closed === true || w.assignments[`${op.role}:${priorAttempt}`]?.status === 'SETTLED', 'Prior role question unassigned or worker not settled')
+    if (priorAttempt) need(w.roleTasks[`${op.role}:${priorAttempt}`]?.closed === true || ['SETTLED', 'INTERRUPTED'].includes(w.assignments[`${op.role}:${priorAttempt}`]?.status), 'Prior role question unassigned or worker not settled')
     need(!Object.values(state.intents).some(x => x.id !== op.id && x.roundId === op.roundId && x.kind === 'role-question' && x.role === op.role && x.attempt === op.attempt), 'Role question already issued; reconcile its marker')
     return
   }
@@ -280,6 +292,12 @@ export function transition(previous, command, input = {}) {
     if (!open) validateNativeBinding(input)
     w.attempts[input.role] = input.attempt
     w.assignments[assignmentKey(input)] = { ...input, status: 'RUNNING' }
+  } else if (command === 'recover-assignment') {
+    const a = assignmentRecoveryGate(state, input)
+    if (a.status === 'INTERRUPTED') { need(digest(input.observation) === digest(a.interruption), 'Conflicting interruption replay'); return previous }
+    validateInterruption(a, input.observation)
+    a.status = 'INTERRUPTED'; a.interruption = input.observation
+    work(state, input).roleTasks[assignmentKey(a)].interrupted = true
   } else if (command === 'report') {
     const { report, receipt } = input, r = round(state, report.roundId)
     const w = report.role.startsWith('open-') ? r : work(state, report)
@@ -293,7 +311,7 @@ export function transition(previous, command, input = {}) {
     if (report.role.startsWith('open-')) r.results[report.role] = report
     else if (report.verdict === 'BLOCKED') { w.resumeStage = w.stage; w.stage = 'BLOCKED'; w.blocker = report.nextAction }
     else if (report.role === 'close-dev') {
-      if (report.verdict === 'PASS') { w.feature = { sha: report.testedSha, tree: report.testedTree }; w.stage = 'FEATURE_QA' }
+      if (report.verdict === 'PASS') { w.feature = { branch: report.feature.branch, sha: report.feature.sha, tree: report.feature.tree }; w.qa = null; w.stage = 'FEATURE_QA' }
     } else if (report.role === 'close-qa') {
       w.qa = { messageId: receipt.messageId, ...report }
       w.stage = report.verdict === 'FAIL' ? 'DEVELOPING' : w.stage === 'FEATURE_QA' ? 'FEATURE_QA_PASS' : 'CANDIDATE_QA_PASS'
@@ -433,6 +451,8 @@ export function transition(previous, command, input = {}) {
         need(observation.botId === bot.id && observation.chatId, 'Role question chat/bot mismatch')
         const w = r.type === 'Open' ? r : work(state, op)
         w.roleTasks ||= {}; w.roleAttempts ||= {}
+        const interrupted = w.assignments[`${op.role}:${op.attempt - 1}`]
+        if (interrupted?.status === 'INTERRUPTED') need(observation.chatId !== interrupted.chatId, 'Interrupted assignment requires a fresh role chat')
         need(typeof observation.messageId === 'string' && observation.messageId, 'Native role question message id required')
         w.roleTasks[`${op.role}:${op.attempt}`] = { taskId: op.id, dispatchId: op.id, botId: bot.id, chatId: observation.chatId, messageId: observation.messageId, marker: op.marker, attempt: op.attempt, closed: observation.closed === true }
         w.roleAttempts[op.role] = op.attempt

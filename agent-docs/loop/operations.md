@@ -54,9 +54,11 @@ native `bot chats --all --json` 实际仅暴露 id/title/lastActivityAt/lastAske
 
 execute/reconcile question → 按 leader runbook 在 new-top-level project worktree 启动 child → 从真实回执填写 assign 的逻辑 runId、roundId、issue 或 baseline、role、attempt、questionTaskId、botId、chatId，以及 child 的 taskId/dispatchId/workerId/nativeRunId、testedSha/testedTree → `Invoke-Loop assign assignment.json`（由启动 child 的角色 bot 在 child 仍 active 时立即提交）。runtime 会重新读取 worker-show，验证 active、未撤权、精确项目 worktree/Git 与 question marker，并覆盖保存 nativeBinding；caller 不能指定另一 native Run。
 
-child 完成报告必须保留两个 Run ID 和上述所有精确身份。报告 digest 使用 `scripts/loop/protocol.mjs` 的 `digest(report)`，不是普通 JSON.stringify 的未规范化 hash。由该 child 的实际 pane 通过固定 Orca exe 的原生 argv 发送 `orchestration send --type worker_done --task-id 实际childTask --dispatch-id 实际childDispatch --outcome succeeded --payload JSON --body-file 实际报告文件`；JSON 是 `{protocolVersion:1,verdict:report.verdict,reportDigest:digest(report)}`，作为单一 argv 参数传入（shell:false），不得手填 PASS 或伪造 completion。安装版 send --help 已确认 --payload 可与 Task/Dispatch/outcome flags 组合。
+child 完成报告必须保留两个 Run ID 和上述所有精确身份。报告 digest 使用 `scripts/loop/protocol.mjs` 的 `digest(report)`，不是普通 JSON.stringify 的未规范化 hash。由该 child 的实际 pane 通过固定 Orca exe 的原生 argv 发送 `orchestration send --type worker_done --subject 实际主题 --payload JSON --body-file 实际报告文件 --json --full`；单一 JSON 对象包含 `{taskId:report.taskId,dispatchId:report.dispatchId,outcome:"succeeded",protocolVersion:1,verdict:report.verdict,reportDigest:digest(report)}`。JSON.stringify 后作为单一 argv 参数传入（shell:false），body 文件必须是同一个完整 report 对象。不得把 `--payload` 与 `--task-id/--dispatch-id/--outcome` 等 structured flags 混用。安装版 `cli/orchestration/messages/message-payload.js` 的 `getOptionalStructuredMessagePayload` 明确报错 `Use either --payload or structured payload flags, not both.`；单看 help 的参数清单不能推断可组合。verdict 取真实检查结果，不手填 PASS 或伪造 completion。
 
 被该 `worker_done` 唤醒的角色 bot 再以 `{report:完整原对象,messageId:真实worker_done消息ID}` 调用 `Invoke-Loop report report-input.json`，然后回复原问题唤醒 leader；角色 bot 失败或失联时，后续 leader 可从该 assignment 的 nativeRunId inbox 取同一 `worker_done` 补交。runtime 先查已持久 assignment，再查它的 nativeRunId inbox，要求 exact completed/succeeded dispatch、未被 stopped/replaced、同一 native binding、sender、非空 pane 或 process incarnation、payload task/dispatch/outcome/protocol/verdict/digest 全部一致。正常 completed 的 capabilityRevokedAt 只撤销后续写入权，不会阻止读取真实完成回执；active assign 仍拒绝撤权 dispatch。完成回执本身不产生 QA PASS，FAIL/BLOCKED 继续按结构化报告处理；错 Run/attempt/question/SHA/tree、旧轮或冲突重放均拒绝。
+
+Close Dev PASS 的 `testedSha/testedTree` 始终保留 assignment 输入，另带 `feature:{branch,sha,tree}` 表达真实交付。runtime 校验完整 native body/digest 后，在 nativeBinding 指定的登记 worker worktree 只读检查当前 branch/HEAD/commit tree、输入到交付的祖先关系和 GitHub `git/ref/heads/<branch>` 的 exact head。交付必须区别于输入；缺少 feature、冲突/未推送/移动的分支、无关祖先或自报 SHA 均拒绝。验证结果绑定 report digest 与 immutable nativeBinding，`work.feature` 取该交付并清除旧 QA。下一次 close-qa 的 assignment/report 必须精确测试这个 feature SHA/tree；baseline prod 与 test candidate 的目标保持各自契约。
 
 ## CLI 顺序
 
@@ -76,6 +78,20 @@ function Invoke-Loop($Command, $InputFile) {
 若某个 Open 轮两份报告都已核验，而它的 issue-create 因旧 generator 正文超限仍是从未执行的 `PREPARED`（例如 `round-8b8b14c3-6286-48ba-87d0-364c7f88de6d` 的 `ic-round-8b8b14c3-6286-48ba-87d0-364c7f88de6d-1`），可在原 leader chat 的后续回合（不新开 chat、不重新 launch）使用现有 `reconcile`：先写 `{"id":"<原 issue-create intent id>","refreshPrepared":true,"expectedKey":"<show 中旧 key>"}`，以紧邻 `show` 的 revision 调用 `Invoke-Loop reconcile`。runtime 会对旧 marker 做完整分页的 issues(state=all) 查询；只有 marker 唯一 ABSENT、状态仍 PREPARED、没有 `startedAt`、本轮尚未记录 issue 时，才在同一个 CAS 事务中按当前 `state.reports`/快照重建 body、key、marker，保留旧 key/marker/digest/ABSENT 证据。PRESENT、分页不完整、RUNNING、UNKNOWN、DONE、startedAt 或第二 issue 槽都会拒绝；原始输入重放为 no-op，因此恢复后仍须按新 marker 再执行一次完整 ABSENT 查询才可写入。该 reconcile/恢复路径不重新读取 active-chat，也不接受 `fromSessionId`；它继承原 leader fresh chat 绑定、round owner、不可替换的 report/receipt/snapshot，从该轮原 leader chat 的后续 shell 回合执行即可。
 
 role question 必须在本轮 leader chat 自己的 shell 里 execute。runtime 只把该 chat 的 `ORCA_AGENT_SESSION_ID`（必须等于 fromSessionId）和 `ORCA_BOT_TOOLS_TOKEN` 交给 `orca orchestration send`，不带 `--from`：Orca 不接受用 `--from orca_session_id:` 声明 chat 身份，而受控子进程环境会去掉其余 ORCA_* 变量。投递确认和 Open 回答都读原生邮箱 `orca orchestration inbox --terminal orca_session_id:<chat> --limit 100 --json --full`，`bot chats` 的 lastAsked/lastSaid 只是 200 字截断预览，不作证据。问题必须是发往该 role chat、来自本轮 leader chat、subject 含 marker 的 question；Open 回答必须是该 role chat 回给 leader chat 的 reply，thread_id 等于问题 messageId，payload.botAnswer.from 等于角色名，正文就是完整 JSON 报告。发送结果不确定时记 UNKNOWN；开始 30 分钟后 reconcile 在所有候选 role chat 邮箱中仍完整查无该 marker，才记为终态 ABSENT 并消耗该 attempt，下一次提问 attempt 加一；ABSENT 不能再被确认为已投递。
+
+## 停止 assignment 的原生恢复
+
+`recover` 只恢复进程锁。已经 assign 的 Close worker 必须使用 `recover-assignment`，输入 `{roundId,issue 或 baseline:true,role,attempt,dispatchId}`，所有身份从最新 `show` 的原 assignment 复制。例如恢复 baseline 的 `close-qa:2` 时，用结构化文件工具将对象写为 `recover-assignment.json`；`roundId` 与 `dispatchId` 取 `state.baseline.assignments["close-qa:2"]`，其余为 `baseline:true,role:"close-qa",attempt:2`。然后执行：
+
+```powershell
+Invoke-Loop recover-assignment recover-assignment.json
+```
+
+drill 使用独立目录时显式调用 `node scripts/loop/runtime.mjs recover-assignment --dir DIR --input recover-assignment.json --expect REV`。输入不接受 caller 自带 observation 作为证明：runtime 自行调用 `worker-show --dispatch 原dispatch --json --full`，验证原 task/nativeRun/assignee、登记项目 worktree、pane/incarnation、原 role chat/question marker、未 handed-on/retry/replaced 的原 resource owner。原 role chat 可以已关闭。native dispatch 必须 failed/stopped、明确撤权并有 terminationReason，worker 为失败/停止状态，full projection 的身份一致且 `liveness.verdict=exited, source=execution_host`，原生 observation 同时为 `status=exited, exactWorker=true`。时间戳、TTL、沉默、timeout、单独 revoked 或 unverifiable 均不足。未对账的 release/rollback/merge 副作用仍阻止恢复。
+
+同一 CAS 中保留旧 assignment 与经过裁剪的原生证据，标记 `INTERRUPTED`，原 question 标记 interrupted；不产生 report、worker_done 或 QA PASS，Issue/baseline 的 owner、stage 和原有目标不变。精确重放 no-op，过期 revision 拒绝，旧 report 不能推进。之后只允许该角色 attempt 严格加一的新 question，新的 native chat 必须区别于被中断的 chat；再按正常 assign/report 路径推进。成功 completed 的 assignment、活动/身份不明/已换主进程及未解决副作用不能被跳过。本 worker 仅验证实现，未对真实 sidecar 执行恢复。
+
+## 后续 PR 与发布阶段
 
 feature/dev PR 的现有 intent/execute → merge-feature/execute 完成且 stage=DEV_MERGED 后，按下列真实生产命令次序继续。每个 JSON 的 id 由 leader 生成唯一值；roundId/issue 保持原 owner，不能另起 Close round 偷换所有权。
 
