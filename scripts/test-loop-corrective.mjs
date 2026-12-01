@@ -1,0 +1,554 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { initial, transition, transaction, operationGate } from './loop/state.mjs'
+import { reconcileObservation, botAnswerReceipt, botTaskAssignment, verifyLeaderChat } from './loop/native.mjs'
+import * as native from './loop/native.mjs'
+import { gitHubWriteArgs } from './loop/env.mjs'
+import { PROJECT, REPO, REPO_ID, ROLE_BOTS, AUTOMATIONS, REQUIRED_CHECKS, digest } from './loop/protocol.mjs'
+
+const sha = 'a'.repeat(40), tree = 'b'.repeat(40), issue = 900001
+const config = { project: PROJECT, repoId: REPO_ID, source: 'C:/Users/15146/Job Coding/dsh-paper-workbench', roles: ROLE_BOTS, automations: AUTOMATIONS }
+const trigger = (id, type = 'Close', inventory = { issues: [], prs: [] }) => { const automationId = AUTOMATIONS[type], marker = `orca-loop/launch/v1:${automationId}:${type}`; return { type, eventId: id, roundId: `round-${id}`, runId: `run-${id}`, automationId, leaderSessionId: id, leaderObservation: { chatId: id, botId: ROLE_BOTS.leader.id, type, automationId, messageDigest: digest({ fixture: id }), marker, historyProof: { limited: false, entryCount: 1, shortenedTools: 0 }, automationLaunch: { executionId: `execution-${id}`, automationId, chatId: id, botId: ROLE_BOTS.leader.id, marker, trigger: 'manual', status: 'completed', outputComplete: true, outputPending: false, createdAt: 1, startedAt: 2, dispatchedAt: 3, launchedAt: 4, promptDigest: digest({ prompt: marker }) } }, snapshot: { sha, tree, inventory } } }
+const closeState = () => transition(initial(config), 'trigger', trigger('close'))
+const claim = { kind: 'claim', issue, roundId: 'round-close' }
+function nativeFixture({ labels = [], prs = [], connection = {}, issueOverrides = {}, errors } = {}) {
+  const calls = []
+  const item = { number: issue, state: 'open', html_url: `https://github.com/${REPO}/issues/${issue}`, labels: labels.map(name => ({ name })) }
+  const linked = { totalCount: prs.length, nodes: prs, pageInfo: { hasNextPage: false, endCursor: null }, ...connection }
+  return { calls, pages(endpoint) { calls.push(endpoint); return [[]] }, gh(endpoint) { calls.push(endpoint); return item }, graphql(number, cursor) {
+    calls.push({ number, cursor })
+    return { errors, data: { repository: { nameWithOwner: REPO, issue: { number: issue, state: 'OPEN', url: item.html_url, labels: { totalCount: labels.length, nodes: labels.map(name => ({ name })), pageInfo: { hasNextPage: false, endCursor: null } }, closedByPullRequestsReferences: linked, ...issueOverrides } } } }
+  } }
+}
+for (const label of ['blocked', 'loop:blocked']) test(`native blocked label ${label} excludes a new claim`, () => {
+  const state = closeState(), ctx = nativeFixture({ labels: [label] })
+  const nativeIssue = reconcileObservation(ctx, claim, state)
+  assert.equal(nativeIssue.eligible, false)
+  assert.throws(() => transition(state, 'claim', { ...claim, nativeIssue }), /eligib|blocked/i)
+  assert.equal(state.issues[issue], undefined)
+})
+test('known active native fixing PR excludes a new claim, including later pages', () => {
+  const pr = { number: 123, state: 'OPEN', url: `https://github.com/${REPO}/pull/123`, headRefOid: sha, repository: { nameWithOwner: REPO } }
+  const ctx = nativeFixture({ prs: [pr] }), state = closeState()
+  const nativeIssue = reconcileObservation(ctx, claim, state)
+  assert.equal(nativeIssue.eligible, false)
+  assert.deepEqual(nativeIssue.eligibility.fixingPrs.map(p => p.number), [123])
+  assert.throws(() => transition(state, 'claim', { ...claim, nativeIssue }), /eligib|fixing/i)
+  const paged = nativeFixture({ prs: [pr], connection: { nodes: [], pageInfo: { hasNextPage: true, endCursor: 'next' } } })
+  const first = paged.graphql.bind(paged)
+  paged.graphql = (number, cursor) => cursor ? ctx.graphql(number, cursor) : first(number, cursor)
+  assert.equal(reconcileObservation(paged, claim, state).eligible, false)
+  assert.equal(paged.calls.filter(c => typeof c === 'object').length, 1)
+  assert.equal(ctx.calls.some(c => c.cursor === 'next'), true)
+})
+test('unknown/incomplete native eligibility fails closed', () => {
+  for (const ctx of [
+    { gh: () => ({ number: issue, state: 'open', html_url: 'fixture:untrusted', labels: [] }) },
+    nativeFixture({ connection: { totalCount: 1 } }),
+    nativeFixture({ connection: { pageInfo: { hasNextPage: true, endCursor: null } } }),
+    nativeFixture({ issueOverrides: { labels: null } }),
+    nativeFixture({ errors: [{ message: 'permission denied' }] }),
+    nativeFixture({ prs: [{ number: 123, state: 'OPEN', repository: { nameWithOwner: REPO } }] }),
+  ]) assert.throws(() => reconcileObservation(ctx, claim, closeState()), /eligib|incomplete|unknown|native|GraphQL|head/i)
+})
+test('dev fixing PR is excluded even when default-branch native closing links are empty', () => {
+  const state = closeState(), ctx = nativeFixture()
+  const pr = { number: 125, state: 'open', html_url: `https://github.com/${REPO}/pull/125`, body: `Fixes #${issue}`, head: { sha }, base: { ref: 'dev', repo: { full_name: REPO } } }
+  ctx.pages = endpoint => { ctx.calls.push(endpoint); return [[pr]] }
+  const observation = reconcileObservation(ctx, claim, state)
+  assert.equal(observation.eligible, false)
+  assert.equal(observation.eligibility.openPrInventory.length, 1)
+  assert.equal(ctx.calls.includes('pulls?state=all&per_page=100'), true)
+  assert.throws(() => transition(state, 'claim', { ...claim, nativeIssue: observation }), /eligib|fixing/i)
+  for (const body of [`Fixes #12, #${issue}`, `Resolves https://github.com/${REPO}/issues/${issue}`, `Closes ${REPO}#${issue}`]) {
+    const linked = nativeFixture(); linked.pages = () => [[{ ...pr, body }]]
+    assert.equal(reconcileObservation(linked, claim, state).eligible, false)
+  }
+  const unknown = nativeFixture()
+  unknown.pages = () => [[{ ...pr, body: '', head: null }]]
+  assert.throws(() => reconcileObservation(unknown, claim, state), /head|incomplete|unknown/i)
+  for (const pages of [undefined, [], [pr]]) {
+    const incomplete = nativeFixture(); incomplete.pages = () => pages
+    assert.throws(() => reconcileObservation(incomplete, claim, state), /incomplete|unavailable/i)
+  }
+  const marked = nativeFixture(), owned = structuredClone(state)
+  owned.intents.existing = { kind: 'feature-pr', issue, marker: '<!-- native-operation-marker -->' }
+  marked.pages = () => [[], [{ ...pr, body: owned.intents.existing.marker }]]
+  assert.equal(reconcileObservation(marked, claim, owned).eligible, false)
+})
+test('eligible native evidence binds repo/issue/round/run/snapshot/revision and atomic CAS; owner resume survives later exclusions', () => {
+  const state = closeState(), nativeIssue = reconcileObservation(nativeFixture(), claim, state)
+  assert.equal(nativeIssue.eligible, true)
+  for (const changed of [{ repo: 'other/repo' }, { issue: 1 }, { roundId: 'other' }, { runId: 'other' }, { revision: 20 }, { snapshotDigest: 'changed' }, { complete: false }, { inventoryComplete: false }, { openPrInventory: null }]) {
+    assert.throws(() => transition(state, 'claim', { ...claim, nativeIssue: { ...nativeIssue, eligibility: { ...nativeIssue.eligibility, ...changed } } }), /eligib|identity|revision|complete|snapshot/i)
+  }
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'loop-corrective-cas-'))
+  try {
+    transaction(dir, undefined, 'init', config)
+    const ready = transaction(dir, 0, 'trigger', trigger('close'))
+    const evidence = reconcileObservation(nativeFixture(), claim, ready)
+    const owned = transaction(dir, ready.revision, 'claim', { ...claim, nativeIssue: evidence })
+    assert.equal(owned.issues[issue].stage, 'DEVELOPING')
+    assert.throws(() => transaction(dir, ready.revision, 'claim', { ...claim, nativeIssue: evidence }), /CAS_CONFLICT/)
+    owned.issues[issue].stage = 'BLOCKED'; owned.issues[issue].resumeStage = 'DEVELOPING'
+    owned.issues[issue].blocker = 'fixture external blocker'
+    const resumed = transition(owned, 'resume', { issue, evidence: 'fixture:unblocked', nextAction: 'continue original owner' })
+    assert.equal(resumed.issues[issue].ownerRunId, 'run-close')
+    assert.equal(resumed.issues[issue].stage, 'DEVELOPING')
+    const later = transition(resumed, 'trigger', trigger('later'))
+    assert.throws(() => transition(later, 'claim', { ...claim, roundId: 'round-later', nativeIssue: reconcileObservation(nativeFixture(), { ...claim, roundId: 'round-later' }, later) }), /owner|resume/i)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+function openState(aFindings, bFindings, inventory) {
+  let state = transition(initial(config), 'trigger', trigger('open', 'Open', inventory))
+  for (const [role, findings] of [['open-a', aFindings], ['open-b', bFindings]]) {
+    const bot = config.roles[role], question = { id: `question-${role}`, kind: 'role-question', role, attempt: 1, roundId: 'round-open', actor: 'leader', fromSessionId: 'open' }
+    state = transition(state, 'intent', question)
+    state = transition(state, 'reconcile', { id: question.id, observation: { key: state.intents[question.id].key, status: 'PRESENT', evidence: 'fixture:native-chat', botId: bot.id, chatId: `chat-${role}` } })
+    const assignment = { protocolVersion: 1, role, roundId: 'round-open', runId: 'run-open', attempt: 1, taskId: question.id, dispatchId: question.id, workerId: bot.id, botId: bot.id, chatId: `chat-${role}`, testedSha: sha, testedTree: tree }
+    state = transition(state, 'assign', assignment)
+    const report = { ...assignment, verdict: 'PASS', checks: [{ name: 'native snapshot review', status: 'success', evidence: `fixture:${role}` }], evidence: [`fixture:report-${role}`], notRun: [], nextAction: 'leader merge', findings }
+    const ctx = { botList: () => [{ ...bot, paused: false }], botChats: () => [{ id: report.chatId, home: false, closed: false, lastSaid: JSON.stringify(report) }] }
+    const receipt = botAnswerReceipt(ctx, state, report)
+    state = transition(state, 'report', { report, receipt })
+  }
+  return state
+}
+const finding = (fingerprint, title, evidence) => ({ fingerprint, title, evidence, relatedIssueNumbers: [] })
+const create = { id: 'combined-issue', kind: 'issue-create', roundId: 'round-open', actor: 'leader' }
+function dispatchFixture() {
+  const cwd = fileURLToPath(new URL('..', import.meta.url))
+  const git = ref => execFileSync('git', ['rev-parse', ref], { cwd, encoding: 'utf8' }).trim()
+  const testedSha = git('HEAD'), testedTree = git('HEAD^{tree}'), nativeRunId = 'run_66c993a7129e'
+  const leader = 'receipt-leader', role = 'close-dev', bot = ROLE_BOTS[role]
+  const launchText = `orca-loop/launch/v1:${AUTOMATIONS.Close}:Close`
+  const chats = [{ id: leader, home: false, closed: false, lastSaid: '' }]
+  const calls = []
+  const leaderAutomation = { id: AUTOMATIONS.Close, prompt: launchText, bot: { botId: ROLE_BOTS.leader.id, runsIn: 'new' }, reuseSession: false, executionTargetType: 'local', executionTargetId: 'local' }
+  const automationRun = { id: 'automation-execution-fixture', automationId: AUTOMATIONS.Close, chatSessionId: leader, sessionKind: 'chat', status: 'completed', trigger: 'manual', createdAt: 1, startedAt: 2, dispatchedAt: 3, launchedAt: 4, outputSnapshot: { truncated: false }, error: null }
+  const result = {
+    dispatch: { id: 'ctx-fixture-child', runId: nativeRunId, taskId: 'task-fixture-child', task_id: 'task-fixture-child', contractVersion: 1, assigneeHandle: 'structworker-fixture-child', assigneePaneKey: 'structured-agent-session-child:pane', processIncarnation: 'structured:child', capabilityRevokedAt: null, retryOfDispatchId: null, status: 'dispatched', failureCount: 0, terminationReason: null, hostScope: { kind: 'local', hostId: 'local' } },
+    worker: { dispatchId: 'ctx-fixture-child', state: 'ready', stage: 'input_accepted', agentTerminalHandle: 'structworker-fixture-child', worktreeId: `${REPO_ID}::${cwd.replace(/\\/g, '/').replace(/\/$/, '')}`, lastError: null }, handedOnTo: null,
+  }
+  let messages = []
+  // The fixture checkout stands in for the registered source so the test does not depend on the owner host's source path.
+  const ctx = { cwd, reg: { ...config, source: cwd, registered: [{ repoId: REPO_ID, projectId: PROJECT, hostId: 'local', path: cwd }] },
+    botList: () => Object.values(ROLE_BOTS), botChats: () => chats,
+    chatHistory: () => ({ orcaSessionId: leader, kind: 'chat', limited: false, state: 'working', entries: [{ kind: 'message', role: 'user', text: launchText }] }),
+    automation: () => leaderAutomation, automationRuns: queried => queried === AUTOMATIONS.Close ? [automationRun] : [],
+    orca(args) { calls.push(args); if (args[0] === 'worker-show') return structuredClone(result); assert.equal(args[0], 'inbox'); assert.equal(args[2], result.dispatch.runId); return { messages: structuredClone(messages) } },
+  }
+  let state = initial(config)
+  const launch = native.leaderLaunch(ctx, state, { type: 'Close', automationId: AUTOMATIONS.Close, leaderSessionId: leader })
+  state = transition(state, 'trigger', { ...launch, snapshot: { sha: testedSha, tree: testedTree, inventory: { issues: [], prs: [] } } })
+  const claimInput = { ...claim, roundId: launch.roundId }
+  state = transition(state, 'claim', { ...claimInput, nativeIssue: reconcileObservation(nativeFixture(), claimInput, state) })
+  const question = { id: 'question-native-child', kind: 'role-question', role, roundId: launch.roundId, issue, attempt: 1, actor: 'leader', fromSessionId: leader }
+  state = transition(state, 'intent', question)
+  chats.push({ id: 'role-child-chat', home: false, closed: false, lastAsked: state.intents[question.id].marker })
+  state = transition(state, 'reconcile', { id: question.id, observation: reconcileObservation(ctx, state.intents[question.id], state) })
+  const assignment = { runId: launch.runId, nativeRunId, roundId: launch.roundId, issue, role, attempt: 1, taskId: result.dispatch.taskId, dispatchId: result.dispatch.id, workerId: result.dispatch.assigneeHandle, questionTaskId: question.id, chatId: 'role-child-chat', botId: bot.id, testedSha, testedTree }
+  function complete(report, outcome = 'succeeded', messageId = 'msg-native-child') {
+    Object.assign(result.dispatch, { status: 'completed', capabilityRevokedAt: '2026-12-01T01:40:59.677Z', completedAt: '2026-12-01T01:40:59.677Z' })
+    Object.assign(result.worker, { state: 'succeeded', stage: 'settled' })
+    messages = [{ id: messageId, type: 'worker_done', run_id: result.dispatch.runId, from_handle: report.workerId, sender_pane_key: result.dispatch.assigneePaneKey, pointer_process_incarnation: null, payload: JSON.stringify({ taskId: report.taskId, dispatchId: report.dispatchId, outcome, protocolVersion: 1, verdict: report.verdict, reportDigest: digest(report) }) }]
+    return messages[0]
+  }
+  const reportFor = value => ({ ...value, protocolVersion: 1, verdict: 'PASS', checks: [{ name: 'fixture native child', status: 'success', evidence: 'fixture:unit' }], evidence: ['fixture:unit'], notRun: [], nextAction: 'independent QA' })
+  return { ctx, state, assignment, result, calls, complete, reportFor, chats }
+}
+test('settled native receipt accepts normal completed capability revocation without authorizing an active assignment', () => {
+  const f = dispatchFixture(), assignment = { ...f.assignment, runId: f.assignment.nativeRunId }
+  f.state.rounds[assignment.roundId].runId = assignment.runId
+  f.state.issues[issue].assignments['close-dev:1'] = { ...assignment, status: 'RUNNING', nativeBinding: native.assignmentObservation(f.ctx, assignment, config).binding }
+  const report = f.reportFor(assignment)
+  f.complete(report)
+  const receipt = native.reportReceipt(f.ctx, report, 'msg-native-child', f.state)
+  assert.equal(receipt.nativeRunId, assignment.nativeRunId)
+  assert.throws(() => native.assignmentObservation(f.ctx, assignment, config), /dispatch|revoked|active/i)
+})
+test('production Close trigger/question/native assignment/completed receipt/report keeps logical and native Runs distinct', () => {
+  const f = dispatchFixture()
+  assert.notEqual(f.assignment.runId, f.assignment.nativeRunId)
+  const observed = native.assignmentObservation(f.ctx, f.assignment, config)
+  const assignment = { ...f.assignment, nativeRunId: observed.dispatch.runId, nativeBinding: observed.binding }
+  const assigned = transition(f.state, 'assign', assignment), report = f.reportFor(f.assignment)
+  f.complete(report)
+  const receipt = native.reportReceipt(f.ctx, report, 'msg-native-child', assigned)
+  const settled = transition(assigned, 'report', { report, receipt })
+  assert.equal(settled.issues[issue].stage, 'FEATURE_QA')
+  assert.equal(settled.issues[issue].assignments['close-dev:1'].nativeRunId, f.assignment.nativeRunId)
+  assert.equal(receipt.runId, f.assignment.runId)
+  assert.equal(receipt.nativeRunId, f.assignment.nativeRunId)
+  assert.equal(f.calls.find(c => c[0] === 'inbox')[2], f.assignment.nativeRunId)
+  assert.deepEqual(transition(settled, 'report', { report, receipt }), settled)
+})
+function assignedDispatchFixture() {
+  const f = dispatchFixture(), observed = native.assignmentObservation(f.ctx, f.assignment, config)
+  f.state = transition(f.state, 'assign', { ...f.assignment, nativeRunId: observed.dispatch.runId, nativeBinding: observed.binding })
+  f.report = f.reportFor(f.assignment)
+  f.message = f.complete(f.report)
+  return f
+}
+test('settled receipt and state reject changed native/logical report identities even with a rehashed payload', () => {
+  const f = assignedDispatchFixture()
+  for (const changed of [{ nativeRunId: 'run_wrong' }, { runId: 'run-wrong' }, { roundId: 'round-wrong' }, { taskId: 'task-wrong' }, { dispatchId: 'ctx-wrong' }, { workerId: 'worker-wrong' }, { chatId: 'chat-wrong' }, { botId: 'bot-wrong' }, { questionTaskId: 'question-wrong' }, { attempt: 2 }, { testedSha: 'c'.repeat(40) }, { testedTree: 'd'.repeat(40) }]) {
+    const report = { ...f.report, ...changed }
+    f.message.payload = JSON.stringify({ taskId: report.taskId, dispatchId: report.dispatchId, outcome: 'succeeded', protocolVersion: 1, verdict: report.verdict, reportDigest: digest(report) })
+    assert.throws(() => native.reportReceipt(f.ctx, report, f.message.id, f.state), /identity|mismatch|assignment|Run|task/i, JSON.stringify(changed))
+  }
+  assert.throws(() => native.reportReceipt(f.ctx, f.report, 'msg-wrong', f.state), /missing/i)
+  const binding = f.state.issues[issue].assignments['close-dev:1'].nativeBinding
+  binding.nativeRunId = 'run_wrong'
+  assert.throws(() => native.reportReceipt(f.ctx, f.report, f.message.id, f.state), /binding|Run|mismatch/i)
+})
+test('exact worker_done requires successful payload, native sender, Run, pane/incarnation and digest', () => {
+  const f = assignedDispatchFixture(), original = structuredClone(f.message)
+  for (const changed of [{ run_id: 'run_wrong' }, { from_handle: 'worker-wrong' }, { sender_pane_key: 'wrong', pointer_process_incarnation: 'wrong' }, { type: 'status' }]) {
+    Object.assign(f.message, original, changed)
+    assert.throws(() => native.reportReceipt(f.ctx, f.report, original.id, f.state), /worker_done|missing|pane|incarnation/i)
+  }
+  for (const changed of [{ taskId: 'task-wrong' }, { dispatchId: 'ctx-wrong' }, { outcome: 'failed' }, { protocolVersion: 2 }, { verdict: 'FAIL' }, { reportDigest: '0'.repeat(64) }]) {
+    Object.assign(f.message, original)
+    f.message.payload = { ...JSON.parse(original.payload), ...changed }
+    assert.throws(() => native.reportReceipt(f.ctx, f.report, original.id, f.state), /task|dispatch|digest|structured/i)
+  }
+  Object.assign(f.message, original, { sender_pane_key: null, pointer_process_incarnation: f.result.dispatch.processIncarnation })
+  assert.equal(native.reportReceipt(f.ctx, f.report, original.id, f.state).outcome, 'succeeded')
+  const failed = { ...f.report, verdict: 'FAIL', checks: [{ name: 'unit', status: 'failure', evidence: 'fixture:actual failure' }], nextAction: 'fix then retry' }
+  f.complete(failed)
+  const receipt = native.reportReceipt(f.ctx, failed, original.id, f.state)
+  assert.equal(transition(f.state, 'report', { report: failed, receipt }).issues[issue].stage, 'DEVELOPING')
+})
+test('native assignment/receipt never accept revoked active, stopped, replaced, foreign or retried identities', () => {
+  const f = assignedDispatchFixture(), original = structuredClone(f.result)
+  for (const changed of [{ status: 'dispatched' }, { status: 'stopped' }, { status: 'failed' }, { taskId: 'task-other' }, { id: 'ctx-other' }, { runId: 'run_other' }, { assigneeHandle: 'worker-other' }, { retryOfDispatchId: 'ctx-other' }, { terminationReason: 'cancelled' }]) {
+    Object.assign(f.result.dispatch, original.dispatch, changed)
+    assert.throws(() => native.reportReceipt(f.ctx, f.report, f.message.id, f.state), /dispatch|identity|completed|binding|worker/i)
+  }
+  Object.assign(f.result.dispatch, original.dispatch)
+  for (const changed of [{ state: 'failed' }, { worktreeId: 'foreign::C:/fixture' }, { dispatchId: 'ctx-other' }, { agentTerminalHandle: 'worker-other' }]) {
+    Object.assign(f.result.worker, original.worker, changed)
+    assert.throws(() => native.reportReceipt(f.ctx, f.report, f.message.id, f.state), /worker|project|completed|identity/i)
+  }
+  Object.assign(f.result.worker, original.worker)
+  f.result.handedOnTo = 'ctx-replacement'
+  assert.throws(() => native.reportReceipt(f.ctx, f.report, f.message.id, f.state), /replaced/i)
+  f.result.handedOnTo = null
+  f.result.dispatch.status = 'dispatched'
+  assert.throws(() => native.assignmentObservation(f.ctx, f.assignment, config), /revoked|active/i)
+  f.result.dispatch.capabilityRevokedAt = null
+  Object.assign(f.result.worker, { state: 'working', stage: 'working' })
+  assert.throws(() => native.assignmentObservation(f.ctx, { ...f.assignment, nativeRunId: 'run_other' }, config), /identity/i)
+  assert.doesNotThrow(() => native.assignmentObservation(f.ctx, f.assignment, config))
+})
+test('successive Close workers bind different native Runs while retaining the same logical owner', () => {
+  const f = assignedDispatchFixture()
+  const firstReceipt = native.reportReceipt(f.ctx, f.report, f.message.id, f.state)
+  let state = transition(f.state, 'report', { report: f.report, receipt: firstReceipt })
+  const question = { id: 'question-native-qa', kind: 'role-question', role: 'close-qa', attempt: 1, roundId: f.assignment.roundId, issue, actor: 'leader', fromSessionId: 'receipt-leader' }
+  state = transition(state, 'intent', question)
+  f.chats.push({ id: 'qa-chat', home: false, closed: false, lastAsked: state.intents[question.id].marker })
+  state = transition(state, 'reconcile', { id: question.id, observation: reconcileObservation(f.ctx, state.intents[question.id], state) })
+  Object.assign(f.result.dispatch, { id: 'ctx-qa-child', taskId: 'task-qa-child', task_id: 'task-qa-child', runId: 'run_native_qa_separate', assigneeHandle: 'structworker-qa', assigneePaneKey: 'qa:pane', processIncarnation: 'structured:qa', status: 'dispatched', capabilityRevokedAt: null })
+  Object.assign(f.result.worker, { dispatchId: 'ctx-qa-child', agentTerminalHandle: 'structworker-qa', state: 'ready', stage: 'input_accepted' })
+  const qa = { ...f.assignment, nativeRunId: f.result.dispatch.runId, role: 'close-qa', workerId: 'structworker-qa', taskId: 'task-qa-child', dispatchId: 'ctx-qa-child', botId: ROLE_BOTS['close-qa'].id, chatId: 'qa-chat', questionTaskId: question.id }
+  botTaskAssignment(f.ctx, state, qa)
+  const observed = native.assignmentObservation(f.ctx, qa, config)
+  state = transition(state, 'assign', { ...qa, nativeBinding: observed.binding })
+  const report = f.reportFor(qa), message = f.complete(report, 'succeeded', 'msg-native-qa')
+  const receipt = native.reportReceipt(f.ctx, report, message.id, state)
+  const late = structuredClone(state); late.issues[issue].attempts['close-qa'] = 2
+  assert.throws(() => transition(late, 'report', { report, receipt }), /Late|obsolete/)
+  state = transition(state, 'report', { report, receipt })
+  assert.equal(state.issues[issue].stage, 'FEATURE_QA_PASS')
+  assert.notEqual(state.issues[issue].assignments['close-dev:1'].nativeRunId, state.issues[issue].assignments['close-qa:1'].nativeRunId)
+})
+test('Open identical/overlapping findings merge once, preserving all evidence and native report provenance', () => {
+  const a = finding('same', 'Same defect', ['fixture:a', { detail: 'A structured evidence' }]), b = finding('SAME', ' Same   defect ', ['fixture:b', 'fixture:a'])
+  const state = openState([a], [b])
+  const prepared = transition(state, 'intent', create), op = prepared.intents[create.id]
+  operationGate(prepared, op)
+  assert.equal(op.findings.length, 1)
+  assert.deepEqual(op.findings[0].evidence, ['fixture:a', { detail: 'A structured evidence' }, 'fixture:b'])
+  assert.deepEqual(op.findings[0].sources.map(s => s.finding), [a, b])
+  assert.equal(op.sourceReports.length, 2)
+  for (const source of op.sourceReports) {
+    const persisted = prepared.reports[source.receipt.messageId]
+    assert.deepEqual(source.report, persisted.report)
+    assert.deepEqual(source.receipt, persisted.receipt)
+    assert.equal(source.digest, persisted.digest)
+    assert.ok(op.body.includes(source.receipt.messageId))
+  }
+  assert.equal(op.snapshotDigest, digest(state.rounds['round-open'].snapshot))
+  assert.equal(op.inventoryDigest, digest(state.rounds['round-open'].snapshot.inventory))
+  assert.throws(() => transition(prepared, 'intent', { ...create, id: 'second-issue' }), /One combined/)
+  const absent = transition(prepared, 'reconcile', { id: op.id, observation: { key: op.key, status: 'ABSENT', evidence: 'fixture:paginated inventory' } })
+  const running = transition(absent, 'start-operation', { id: op.id })
+  const done = transition(running, 'reconcile', { id: op.id, observation: { key: op.key, status: 'PRESENT', issue: 900002, evidence: 'fixture:created issue' } })
+  assert.equal(done.rounds['round-open'].issueCreated, 900002)
+  assert.throws(() => transition(done, 'intent', { ...create, id: 'second-issue' }), /One combined/)
+  assert.throws(() => transition(done, 'start-operation', { id: op.id }), /query|execution/)
+})
+test('Open disjoint findings remain distinct and exact verified reports cannot be reduced/tampered/replayed', () => {
+  const state = openState([finding('a', 'Defect A', ['fixture:a'])], [finding('b', 'Defect B', ['fixture:b'])])
+  const prepared = transition(state, 'intent', create), op = prepared.intents[create.id]
+  assert.equal(op.findings.length, 2)
+  assert.throws(() => transition(state, 'intent', { ...create, findings: [op.findings[0]] }), /findings|payload/i)
+  assert.throws(() => operationGate(prepared, { ...op, body: 'evidence removed' }), /payload|body/i)
+  assert.throws(() => operationGate(prepared, { ...op, sourceReports: op.sourceReports.slice(0, 1) }), /provenance|payload|reports/i)
+  assert.throws(() => operationGate(prepared, { ...op, snapshotDigest: 'wrong' }), /snapshot|payload/i)
+  assert.throws(() => operationGate(prepared, { ...op, key: 'wrong' }), /key|marker/i)
+  assert.throws(() => operationGate(prepared, { ...op, marker: 'wrong' }), /key|marker/i)
+  const tampered = structuredClone(state)
+  tampered.rounds['round-open'].results['open-a'].findings[0].evidence = ['forged']
+  assert.throws(() => transition(tampered, 'intent', create), /verified|report|digest/i)
+  const replay = structuredClone(state)
+  const key = Object.keys(replay.reports)[0]
+  replay.reports[key].receipt.taskId = 'foreign-task'
+  assert.throws(() => transition(replay, 'intent', create), /verified|report|digest|identity/i)
+})
+test('Open existing open issue links/titles still block creation after merging', () => {
+  const a = finding('same', 'Existing defect', ['fixture:a']), b = { ...a, evidence: ['fixture:b'], relatedIssueNumbers: [42] }
+  const inventory = { issues: [{ number: 42, title: 'Existing defect', state: 'open' }], prs: [] }
+  assert.throws(() => transition(openState([a], [b], inventory), 'intent', create), /tracked|existing/i)
+  assert.throws(() => transition(openState([a], [a], inventory), 'intent', create), /tracked|existing/i)
+})
+test('fresh leader chat is bound to exactly one round; exact trigger replay remains a no-op', () => {
+  const state = closeState(), old = trigger('close'), fresh = { ...trigger('other', 'Open'), leaderSessionId: old.leaderSessionId }
+  const bot = config.roles.leader, ctx = { botList: () => [{ ...bot, paused: false }], botChats: () => [{ id: old.leaderSessionId, home: false, closed: false, createdAt: '2020-01-01', lastAsked: 'prior round' }] }
+  assert.deepEqual(transition(state, 'trigger', old), state)
+  assert.throws(() => verifyLeaderChat(ctx, config, fresh.leaderSessionId, state, fresh.roundId), /fresh|round|used/i)
+  assert.throws(() => transition(state, 'trigger', fresh), /fresh|round|used/i)
+  assert.throws(() => transition(state, 'trigger', { ...old, snapshot: { ...old.snapshot, sha: 'c'.repeat(40) } }), /Conflicting duplicate/)
+  assert.doesNotThrow(() => transition(state, 'trigger', trigger('other', 'Open')))
+})
+test('native initial launch excludes old unconsumed history, binds static automation marker and tolerates current initialization', () => {
+  const bot = config.roles.leader, id = 'fresh-native', state = initial(config)
+  const launchMessage = { kind: 'message', role: 'user', text: `orca-loop/launch/v1:${AUTOMATIONS.Close}:Close\nRun the approved Close round.` }
+  const history = { orcaSessionId: id, kind: 'chat', limited: false, state: 'working', entries: [launchMessage, { kind: 'message', role: 'assistant', text: 'Inspecting the initial runtime state.' }, { kind: 'tool', name: 'exec_command', state: 'completed' }] }
+  const automation = { id: AUTOMATIONS.Close, prompt: launchMessage.text, bot: { botId: bot.id, runsIn: 'new' }, reuseSession: false, executionTargetType: 'local', executionTargetId: 'local' }
+  const run = { id: 'native-run-initial', automationId: AUTOMATIONS.Close, chatSessionId: id, sessionKind: 'chat', status: 'completed', trigger: 'manual', createdAt: 1, startedAt: 2, dispatchedAt: 3, launchedAt: 4, outputSnapshot: { truncated: false }, error: null }
+  const ctx = { botList: () => [{ ...bot, paused: false }], botChats: () => [{ id, home: false, closed: false, lastAsked: launchMessage.text, lastSaid: '' }], chatHistory: () => history, automation: () => automation, automationRuns: queried => queried === AUTOMATIONS.Close ? [run] : [] }
+  const input = { type: 'Close', automationId: AUTOMATIONS.Close, leaderSessionId: id }
+  const observed = native.leaderLaunch(ctx, state, input)
+  assert.equal(observed.eventId, id); assert.equal(observed.roundId, `round-${id}`); assert.equal(observed.runId, `run-${id}`)
+  const active = transition(state, 'trigger', { ...observed, snapshot: { sha, tree, inventory: { issues: [], prs: [] } } })
+  assert.equal(active.rounds[observed.roundId].leaderObservation.messageDigest, digest(launchMessage))
+  const resumeCtx = { ...ctx, chatHistory: () => { throw new Error('bound round must not re-read initial history') } }
+  assert.equal(native.leaderLaunch(resumeCtx, active, input).leaderObservation.messageDigest, digest(launchMessage))
+  for (const changed of [{ limited: true }, { state: 'idle' }, { entries: [launchMessage, { kind: 'message', role: 'assistant', text: 'old final answer' }, { kind: 'message', role: 'user', text: 'second round' }] }, { entries: [{ ...launchMessage, text: 'old question without this automation marker' }] }]) {
+    assert.throws(() => native.leaderLaunch({ ...ctx, chatHistory: () => ({ ...history, ...changed }) }, state, input), /fresh|prior|launch|incomplete|shortened/i)
+  }
+  assert.throws(() => native.leaderLaunch({ ...ctx, botChats: () => [{ id, home: false, closed: false, lastAsked: 'old question', lastSaid: 'old completed response' }] }, state, input), /prior|launch/i)
+  assert.throws(() => native.leaderLaunch({ ...ctx, chatHistory: undefined }, state, input), /history unavailable/i)
+})
+function shortenedLaunchFixture() {
+  const id = '76f9048b-e85f-43b9-a6ac-db021cb38eb6', automationId = AUTOMATIONS.Close
+  const prompt = `orca-loop/launch/v1:${automationId}:Close\nSynthetic complete static launch.`.padEnd(1541, '.')
+  const automation = { id: automationId, prompt, bot: { botId: ROLE_BOTS.leader.id, runsIn: 'new' }, reuseSession: false, executionTargetType: 'local', executionTargetId: 'local' }
+  const run = { id: 'a50e51bb-72a8-4d05-9754-e46b1a1d3b51', automationId, chatSessionId: id, sessionKind: 'chat', status: 'completed', trigger: 'manual', createdAt: 1796089758372, startedAt: 1796089758397, dispatchedAt: 1796089758410, launchedAt: 1796089758423, outputSnapshot: { truncated: false }, error: null }
+  const tool = shortened => ({ kind: 'tool', name: 'exec_command', state: 'completed', ...(shortened ? { shortened: true } : {}) })
+  const assistant = () => ({ kind: 'message', role: 'assistant', text: 'Current launch initialization.' })
+  const history = { orcaSessionId: id, kind: 'chat', limited: true, state: 'working', entries: [{ kind: 'message', role: 'user', text: prompt }, assistant(), tool(true), tool(false), tool(true), assistant(), tool(true), tool(true), tool(false), tool(false), assistant(), tool(false)] }
+  const chat = { id, home: false, closed: false, lastAsked: prompt, lastSaid: '' }
+  const ctx = { botList: () => Object.values(ROLE_BOTS), botChats: () => [chat], chatHistory: () => history, automation: () => automation, automationRuns: queried => queried === automationId ? [run] : [], gh: endpoint => endpoint === 'branches/dev' ? { commit: { sha } } : { sha, commit: { tree: { sha: tree } } }, pages: () => [[]] }
+  const input = { type: 'Close', automationId, leaderSessionId: id }
+  return { ctx, input, history, automation, run, chat }
+}
+test('old active unconsumed chat without an exact native automation execution cannot trigger', () => {
+  const id = 'old-unconsumed', bot = config.roles.leader, launchText = `orca-loop/launch/v1:${AUTOMATIONS.Close}:Close`, history = { orcaSessionId: id, kind: 'chat', limited: false, state: 'working', entries: [{ kind: 'message', role: 'user', text: launchText }] }
+  const ctx = { botList: () => [{ ...bot, paused: false }], botChats: () => [{ id, home: false, closed: false, lastAsked: launchText, lastSaid: '' }], chatHistory: () => history }
+  assert.throws(() => native.leaderLaunch(ctx, initial(config), { type: 'Close', automationId: AUTOMATIONS.Close, leaderSessionId: id }), /automation|launch|binding/i)
+})
+test('Owner 12-entry limited wire with only shortened tools binds exact native automation launch and triggers once', () => {
+  const f = shortenedLaunchFixture(), state = initial(config)
+  assert.equal(f.history.entries.length, 12)
+  assert.doesNotThrow(() => native.leaderLaunch(f.ctx, state, f.input))
+  const observed = native.triggerObservation(f.ctx, state, f.input)
+  const active = transition(state, 'trigger', observed)
+  assert.equal(active.rounds[observed.roundId].leaderObservation.automationLaunch.executionId, f.run.id)
+  assert.notEqual(observed.runId, f.run.id)
+  const replay = native.triggerObservation({ ...f.ctx, gh: () => { throw new Error('Replay must retain pinned snapshot') } }, active, f.input)
+  assert.deepEqual(transition(active, 'trigger', replay), active)
+})
+test('real active dispatched automation with null outputSnapshot and complete fresh chat is accepted', () => {
+  const f = shortenedLaunchFixture(), id = '6517d679-e141-41e3-ae6d-40ff854652a7'
+  const prompt = f.automation.prompt
+  f.input.leaderSessionId = id
+  f.history = { orcaSessionId: id, kind: 'chat', limited: false, state: 'working', entries: [
+    { kind: 'message', role: 'user', text: prompt },
+    { kind: 'message', role: 'assistant', text: 'Inspecting the initial runtime state.' },
+    { kind: 'tool', name: 'exec_command', state: 'completed' },
+    { kind: 'tool', name: 'exec_command', state: 'running' },
+  ] }
+  f.ctx.chatHistory = () => f.history
+  f.chat.id = id
+  f.run.id = 'a2781d3f-99fa-47f5-83a0-ac7b0d1e9741'
+  f.run.chatSessionId = id
+  f.run.status = 'dispatched'
+  f.run.outputSnapshot = null
+  f.run.createdAt = 1796092326943
+  f.run.startedAt = 1796092326965
+  f.run.dispatchedAt = 1796092326982
+  f.run.launchedAt = 1796092326982
+  f.run.trigger = 'manual'
+  const observed = native.triggerObservation(f.ctx, initial(config), f.input)
+  const active = transition(initial(config), 'trigger', observed)
+  assert.equal(active.rounds[observed.roundId].leaderObservation.automationLaunch.status, 'dispatched')
+  assert.equal(active.rounds[observed.roundId].leaderObservation.automationLaunch.outputPending, true)
+})
+test('tool-shortened launch rejects omitted/old/truncated messages and unknown, duplicate or mismatched native launch bindings', () => {
+  const reject = mutate => {
+    const f = shortenedLaunchFixture(); mutate(f)
+    assert.throws(() => native.triggerObservation(f.ctx, initial(config), f.input), /native|launch|history|conversation|marker|automation|prompt|binding/i)
+  }
+  reject(f => { f.history.entries[0].shortened = true })
+  reject(f => { f.history.entries[0].truncated = true })
+  reject(f => { f.history.limited = false })
+  reject(f => { f.history.entries[0].text += 'changed launch' })
+  reject(f => { f.history.entries.push({ kind: 'message', role: 'user', text: 'another round' }) })
+  reject(f => { f.history.entries.shift() })
+  reject(f => { f.history.entries.push(...Array.from({ length: 100 }, () => ({ kind: 'tool', shortened: true }))) })
+  reject(f => { f.history.entries.forEach(e => { delete e.shortened }) })
+  reject(f => { f.history.state = 'done' })
+  reject(f => { f.chat.lastSaid = 'previous completed response' })
+  reject(f => { f.ctx.automationRuns = () => [] })
+  reject(f => { f.ctx.automationRuns = queried => queried === AUTOMATIONS.Close ? [f.run, { ...f.run, id: 'duplicate-chat-launch' }] : [] })
+  reject(f => { f.ctx.automationRuns = queried => queried === AUTOMATIONS.Close ? [f.run, f.run] : [] })
+  reject(f => { f.ctx.automationRuns = () => undefined })
+  for (const changed of [{ automationId: AUTOMATIONS.Open }, { chatSessionId: 'other' }, { sessionKind: 'terminal' }, { status: 'failed' }, { status: 'unknown' }, { launchedAt: null }, { createdAt: 0 }, { error: 'launch failed' }, { outputSnapshot: { truncated: true } }]) reject(f => Object.assign(f.run, changed))
+  for (const changed of [{ id: AUTOMATIONS.Open }, { reuseSession: true }, { prompt: 'old saved prompt' }, { bot: { botId: ROLE_BOTS.leader.id, runsIn: 'chat' } }, { executionTargetId: 'remote' }]) reject(f => Object.assign(f.automation, changed))
+  const f = shortenedLaunchFixture(), observed = native.triggerObservation(f.ctx, initial(config), f.input)
+  observed.leaderObservation.automationLaunch.chatId = 'other'
+  assert.throws(() => transition(initial(config), 'trigger', observed), /binding/i)
+})
+test('closed native role chat consumes only its question attempt and permits exact fresh retry assignment', () => {
+  let state = transition(initial(config), 'trigger', trigger('retry', 'Open'))
+  const role = 'open-a', bot = config.roles[role]
+  const question = { id: 'question-expired', kind: 'role-question', role, attempt: 1, roundId: 'round-retry', actor: 'leader', fromSessionId: 'retry' }
+  state = transition(state, 'intent', question)
+  const op = state.intents[question.id]
+  const ctx = { botList: () => [{ ...bot, paused: false }], botChats: () => [{ id: 'expired-chat', home: false, closed: true, lastAsked: op.marker }] }
+  const initialActive = { ...ctx, botChats: () => [{ id: 'expired-chat', home: false, closed: false, lastAsked: op.marker }] }
+  state = transition(state, 'reconcile', { id: op.id, observation: reconcileObservation(initialActive, op, state) })
+  assert.throws(() => transition(state, 'intent', { ...question, id: 'premature-fresh', attempt: 2 }), /unassigned|settled/i)
+  const observation = reconcileObservation(ctx, op, state)
+  assert.equal(observation.closed, true)
+  state = transition(state, 'reconcile', { id: op.id, observation })
+  const assignment = { role, roundId: 'round-retry', runId: 'run-retry', attempt: 1, taskId: op.id, dispatchId: op.id, workerId: bot.id, botId: bot.id, chatId: 'expired-chat', testedSha: sha, testedTree: tree }
+  assert.throws(() => botTaskAssignment(ctx, state, assignment), /fresh|chat/i)
+  assert.throws(() => transition(state, 'assign', assignment), /closed|chat/i)
+  const retry = { ...question, id: 'question-fresh', attempt: 2 }
+  state = transition(state, 'intent', retry)
+  const next = state.intents[retry.id]
+  const live = { ...ctx, botChats: () => [{ id: 'fresh-chat', home: false, closed: false, lastAsked: next.marker }] }
+  state = transition(state, 'reconcile', { id: next.id, observation: reconcileObservation(live, next, state) })
+  const freshAssignment = { ...assignment, taskId: next.id, dispatchId: next.id, attempt: 2, chatId: 'fresh-chat' }
+  botTaskAssignment(live, state, freshAssignment)
+  assert.throws(() => transition(state, 'assign', { ...freshAssignment, attempt: 3 }), /attempt|question/i)
+  const assigned = transition(state, 'assign', freshAssignment)
+  assert.equal(assigned.rounds['round-retry'].assignments['open-a:2'].status, 'RUNNING')
+  assert.throws(() => transition(assigned, 'intent', { ...question, id: 'question-running', attempt: 3 }), /settled|running|unassigned/i)
+  assert.throws(() => transition(assigned, 'reconcile', { id: next.id, observation: { ...reconcileObservation(live, next, assigned), closed: true } }), /running|settled|skipped/i)
+  const unknown = transition(transition(initial(config), 'trigger', trigger('retry', 'Open')), 'intent', question)
+  const fenced = transition(unknown, 'reconcile', { id: question.id, observation: { key: unknown.intents[question.id].key, status: 'UNKNOWN', evidence: 'fixture uncertain send' } })
+  assert.throws(() => transition(fenced, 'intent', { ...question, id: 'skip-unknown', attempt: 2 }), /attempt|question/i)
+})
+function promotionFixture(target) {
+  const headRef = { test: 'dev', prod: 'test', main: 'prod' }[target], baseRef = target
+  const baseSha = 'c'.repeat(40), baseTree = 'd'.repeat(40), calls = []
+  let state = closeState()
+  state.issues[issue] = { issue, roundId: 'round-close', ownerRunId: 'run-close', stage: target === 'test' ? 'DEV_MERGED' : target === 'main' ? 'PROD_READY' : 'CANDIDATE_QA_PASS', [headRef]: { sha, tree }, qa: { verdict: 'PASS', testedSha: sha, testedTree: tree }, assignments: {}, roleTasks: {}, attempts: {} }
+  if (target === 'main') state.candidate = { id: 'candidate-main', prodSha: sha, testedTree: tree, baseline: false, issue, roundId: 'round-close', gate: { phase: 'stable', revision: 9, evidence: { stable: { status: 'confirmed' } } } }
+  const ctx = {
+    prs: [], ci: 'success', calls,
+    gh(endpoint) {
+      calls.push(endpoint)
+      if (endpoint === `branches/${headRef}`) return { commit: { sha } }
+      if (endpoint === `branches/${baseRef}`) return { commit: { sha: baseSha } }
+      if (endpoint === `commits/${sha}`) return { sha, commit: { tree: { sha: tree } } }
+      if (endpoint === `commits/${baseSha}`) return { sha: baseSha, commit: { tree: { sha: baseTree } } }
+      if (endpoint === 'actions/runs/303') return { id: 303, path: '.github/workflows/ci.yml', head_sha: sha, repository: { full_name: REPO }, status: 'completed', conclusion: this.ci }
+      if (endpoint.startsWith('pulls/')) return this.prs.find(pr => pr.number === Number(endpoint.split('/')[1]))
+      throw new Error(`Unexpected fixture endpoint ${endpoint}`)
+    },
+    pages(endpoint) {
+      calls.push(endpoint)
+      if (endpoint.includes('/check-runs?')) return [{ check_runs: [{ app: { slug: 'github-actions' }, head_sha: sha, details_url: `https://github.com/${REPO}/actions/runs/303` }] }]
+      if (endpoint.startsWith('actions/runs/303/jobs?')) return [{ jobs: REQUIRED_CHECKS.map(name => ({ name, head_sha: sha, status: 'completed', conclusion: this.ci })) }]
+      if (endpoint.startsWith('pulls?')) return [this.prs]
+      if (endpoint.startsWith('issues?')) return [[]]
+      throw new Error(`Unexpected fixture pages ${endpoint}`)
+    },
+  }
+  return { ctx, state, headRef, baseRef, baseSha, baseTree, input: { id: `create-${target}`, kind: `promote-${target}-pr`, roundId: 'round-close', issue, ...(target === 'main' ? { candidateId: state.candidate.id, gateRevision: 9 } : {}) } }
+}
+for (const target of ['test', 'prod', 'main']) test(`production ${target} promotion PR create/recover binds native exact head/base/tree/QA/CI and merge`, () => {
+  const { ctx, state, input, headRef, baseRef, baseSha, baseTree } = promotionFixture(target)
+  assert.equal(typeof native.promotionPRIntent, 'function', 'production promotion creation controller is required')
+  const request = native.promotionPRIntent(ctx, state, input)
+  assert.equal(request.headSha, sha); assert.equal(request.headTree, tree)
+  assert.equal(request.baseSha, baseSha); assert.equal(request.baseTree, baseTree)
+  let flow = transition(state, 'intent', request), op = flow.intents[input.id]
+  const createArgs = gitHubWriteArgs(op)
+  assert.deepEqual(createArgs.slice(0, 8), ['pr', 'create', '--repo', REPO, '--base', baseRef, '--head', headRef])
+  assert.ok(createArgs.at(-1).endsWith(op.marker))
+  assert.throws(() => transition(flow, 'intent', { ...request, id: 'second-create' }), /promotion|exists|operation/i)
+  const absent = reconcileObservation(ctx, op, flow)
+  assert.equal(absent.status, 'ABSENT')
+  flow = transition(flow, 'reconcile', { id: op.id, observation: absent })
+  flow = transition(flow, 'start-operation', { id: op.id })
+  flow = transition(flow, 'reconcile', { id: op.id, observation: { key: op.key, status: 'UNKNOWN', evidence: 'fixture lost create receipt' } })
+  assert.throws(() => transition(flow, 'start-operation', { id: op.id }), /query|execution/i)
+  assert.throws(() => transition(flow, 'intent', { ...request, id: 'blind-retry' }), /promotion|operation/i)
+  const pr = { number: target === 'test' ? 201 : 202, body: op.marker, html_url: `https://github.com/${REPO}/pull/${target === 'test' ? 201 : 202}`, state: 'open', head: { sha, ref: headRef, repo: { full_name: REPO } }, base: { sha: baseSha, ref: baseRef, repo: { full_name: REPO } } }
+  ctx.prs = [pr]
+  const present = reconcileObservation(ctx, op, flow)
+  assert.equal(present.pr, pr.number)
+  const restored = transition(flow, 'reconcile', { id: op.id, observation: present })
+  const merge = { id: `merge-${target}`, kind: `promote-${target}`, roundId: 'round-close', issue, creationIntentId: op.id }
+  const mergedIntent = transition(restored, 'intent', merge), mergeOp = mergedIntent.intents[merge.id]
+  assert.equal(mergeOp.pr, pr.number)
+  assert.equal(mergeOp.creationIntentId, op.id)
+  operationGate(mergedIntent, mergeOp)
+  assert.deepEqual(gitHubWriteArgs(mergeOp), ['pr', 'merge', String(pr.number), '--repo', REPO, '--merge', '--match-head-commit', sha])
+  assert.equal(reconcileObservation(ctx, mergeOp, mergedIntent).status, 'ABSENT')
+  for (const changed of [{ head: { ...pr.head, sha: baseSha } }, { base: { ...pr.base, ref: 'foreign' } }, { base: { ...pr.base, sha } }]) {
+    ctx.prs = [{ ...pr, ...changed }]
+    assert.throws(() => reconcileObservation(ctx, op, flow), /identity|head|base/i)
+  }
+  ctx.prs = [pr, { ...pr, number: 299 }]
+  assert.throws(() => reconcileObservation(ctx, op, flow), /Duplicate|marker/i)
+  assert.throws(() => transition(state, 'intent', merge), /creation|promotion|PR/i)
+  const staleQA = structuredClone(state); staleQA.issues[issue].qa.testedTree = baseTree
+  assert.throws(() => native.promotionPRIntent(ctx, staleQA, input), /QA|tree/i)
+  assert.throws(() => transition(state, 'intent', { ...request, headTree: baseTree }), /head|tree|QA|stable candidate/i)
+  assert.throws(() => transition(state, 'intent', { ...request, baseRef: 'dev' }), /base|promotion/i)
+  ctx.prs = [{ ...pr, body: 'another owner marker' }]
+  assert.throws(() => reconcileObservation(ctx, op, flow), /Conflicting|existing/i)
+  if (target === 'main') {
+    const noStable = structuredClone(state); noStable.candidate.gate.evidence.stable = null
+    assert.throws(() => native.promotionPRIntent(ctx, noStable, input), /stable|candidate/i)
+    const wrongCandidate = structuredClone(state); wrongCandidate.candidate.id = 'foreign'
+    assert.throws(() => native.promotionPRIntent(ctx, wrongCandidate, input), /stable|candidate/i)
+    const rollbackPending = structuredClone(state); rollbackPending.pendingRelease = { phase: 'rollback', status: 'UNKNOWN' }
+    assert.throws(() => native.promotionPRIntent(ctx, rollbackPending, input), /rollback|release/i)
+  }
+  ctx.prs = [pr]
+  const mergeReady = transition(mergedIntent, 'reconcile', { id: mergeOp.id, observation: reconcileObservation(ctx, mergeOp, mergedIntent) })
+  const mergeRunning = transition(mergeReady, 'start-operation', { id: mergeOp.id })
+  ctx.prs = [{ ...pr, state: 'closed', merged: true, merge_commit_sha: sha }]
+  const landed = transition(mergeRunning, 'reconcile', { id: mergeOp.id, observation: reconcileObservation(ctx, mergeOp, mergeRunning) })
+  assert.equal(landed.issues[issue].stage, { test: 'CANDIDATE_QA', prod: 'PROD_READY', main: 'MAIN_SYNCED' }[target])
+  ctx.ci = 'failure'
+  assert.throws(() => native.promotionPRIntent(ctx, state, input), /CI not successful/i)
+  assert.throws(() => native.ciObservation(ctx, mergeOp.headSha), /CI not successful/i)
+})

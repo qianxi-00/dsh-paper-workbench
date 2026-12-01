@@ -57,12 +57,16 @@ async function paper(id, entries = {}) {
 
 function makeAi({ gate = null } = {}) {
   const requests = []
+  let notifyStarted
+  const started = new Promise(resolve => { notifyStarted = resolve })
   return {
     requests,
+    started,
     async *translate(body, { signal }) {
       requests.push({ ...body })
+      notifyStarted()
       yield { event: 'start', data: { total: body.keys.length, model: 'fake/model' } }
-      if (gate) await Promise.race([gate, new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))])
+      if (gate && !signal.aborted) await Promise.race([gate, new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))])
       if (signal.aborted) return
       const trans = await store.readTrans(body.id)
       for (const key of body.keys) {
@@ -114,7 +118,7 @@ test('目录标题与正文分别计算覆盖，后台补齐并发布', async ()
   assert.equal((await zhpdf.status('coverage')).stale, false)
 })
 
-test('重复请求复用任务，暂停期间不发布，继续后完成', async () => {
+test('重复请求复用任务，AI 已启动后暂停不发布，继续后完成', { timeout: 5000 }, async () => {
   await paper('pause')
   let release
   const gate = new Promise(resolve => { release = resolve })
@@ -123,13 +127,105 @@ test('重复请求复用任务，暂停期间不发布，继续后完成', async
   const again = await jobs.prepare('pause')
   assert.equal(first.id, again.id)
   await waitFor(jobs, 'pause', value => value.phase === 'translating')
+  // 外层 translating 仍可能在等待 glossary I/O，不能用它证明 AI 已经启动。
+  await ai.started
+  assert.equal(ai.requests.length, 1)
   await jobs.pause('pause')
   assert.equal((await jobs.status('pause')).status, 'paused')
+  assert.equal(ai.requests.length, 1)
+  for (const file of ['zhpdf.job.json', 'translate.job.json']) {
+    assert.equal(JSON.parse(await fs.readFile(store.paperFile('pause', file), 'utf8')).status, 'paused')
+  }
   await assert.rejects(fs.stat(store.paperFile('pause', 'paper-zh.pdf')), { code: 'ENOENT' })
   release()
   await jobs.resume('pause')
-  await waitFor(jobs, 'pause', value => value.status === 'done')
+  const done = await waitFor(jobs, 'pause', value => value.status === 'done')
+  assert.equal(done.missingCount, 0)
+  assert.equal(await fs.readFile(store.paperFile('pause', 'paper-zh.pdf'), 'utf8'), 'complete-pdf')
   assert.equal(ai.requests.length, 2, JSON.stringify(ai.requests))
+})
+
+test('glossary I/O 中 AI 尚未启动时暂停，继续只请求一次并完整发布', { timeout: 5000 }, async () => {
+  const id = 'pre-ai-pause'
+  await paper(id)
+  let enteredRead, releaseRead, savedPause, savedDone
+  const reading = new Promise(resolve => { enteredRead = resolve })
+  const heldRead = new Promise(resolve => { releaseRead = resolve })
+  const pauseSaved = new Promise(resolve => { savedPause = resolve })
+  const doneSaved = new Promise(resolve => { savedDone = resolve })
+  let held = false
+  const ai = makeAi()
+  const translation = createTranslateJobManager({ ai, store: {
+    ...store,
+    async readTrans(paperId) {
+      // 仅持有本任务首次 glossary 读取；恢复及实际读写仍走同一临时文件 store。
+      if (paperId === id && !held) {
+        held = true
+        enteredRead()
+        await heldRead
+      }
+      return store.readTrans(paperId)
+    },
+  } })
+  const zhpdf = createZhPdf({ store, pdf })
+  const jobs = createZhPdfJobManager({ store: {
+    ...store,
+    async writeJsonAtomic(file, value) {
+      await store.writeJsonAtomic(file, value)
+      if (file !== store.paperFile(id, 'zhpdf.job.json')) return
+      if (value.status === 'paused') savedPause()
+      if (value.status === 'done') savedDone()
+    },
+  }, doc, zhpdf, translateJobs: translation })
+  const buildsBefore = calls.length
+  try {
+    const first = await jobs.prepare(id)
+    await reading
+    await waitFor(jobs, id, value => value.phase === 'translating')
+    assert.equal(ai.requests.length, 0)
+    const pausing = jobs.pause(id)
+    // 外层 abort 后的真实 paused 写盘作为 barrier，不靠延时猜 pause 已被处理。
+    await pauseSaved
+    assert.equal(ai.requests.length, 0)
+    releaseRead()
+    const paused = await pausing
+    assert.equal(paused.id, first.id)
+    assert.equal(paused.status, 'paused')
+    assert.equal(paused.missingCount, 2)
+    assert.equal(ai.requests.length, 0)
+    for (const file of ['zhpdf.job.json', 'translate.job.json']) {
+      assert.equal(JSON.parse(await fs.readFile(store.paperFile(id, file), 'utf8')).status, 'paused')
+    }
+    assert.deepEqual((await store.readTrans(id)).entries, {})
+    assert.equal(calls.length, buildsBefore)
+    for (const file of ['paper-zh.pdf', 'paper-zh.json']) {
+      await assert.rejects(fs.stat(store.paperFile(id, file)), { code: 'ENOENT' })
+    }
+    assert.equal((await jobs.resume(id)).id, first.id)
+    const done = await waitFor(jobs, id, value => value.status === 'done')
+    await doneSaved
+    assert.equal(done.phase, 'done')
+    assert.equal(done.missingCount, 0)
+    assert.equal(ai.requests.length, 1, JSON.stringify(ai.requests))
+    assert.equal(ai.requests[0].titles, true)
+    assert.deepEqual(new Set(ai.requests[0].keys), new Set(['body1', 't:title1']))
+    assert.deepEqual((await store.readTrans(id)).entries, { body1: { zh: '一段正文。' }, 't:title1': { zh: '引言' } })
+    const persisted = JSON.parse(await fs.readFile(store.paperFile(id, 'zhpdf.job.json'), 'utf8'))
+    assert.equal(persisted.status, 'done')
+    assert.equal(persisted.phase, 'done')
+    assert.equal(persisted.missingCount, 0)
+    assert.equal(JSON.parse(await fs.readFile(store.paperFile(id, 'translate.job.json'), 'utf8')).status, 'done')
+    assert.equal(calls.length, buildsBefore + 1)
+    assert.equal(await fs.readFile(store.paperFile(id, 'paper-zh.pdf'), 'utf8'), 'complete-pdf')
+    const published = await zhpdf.status(id)
+    assert.equal(published.exists, true)
+    assert.equal(published.stale, false)
+    assert.equal(published.blocks, 1)
+    assert.equal(published.pages, 1)
+  } finally {
+    releaseRead()
+    await jobs.pause(id)
+  }
 })
 
 test('已有其它翻译任务时等待其结束，再仅补缺失项', async () => {
