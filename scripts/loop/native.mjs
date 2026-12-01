@@ -10,7 +10,7 @@ export function nativeContext(config, reg, values, cwd = config.source) {
   const run = (command, args) => JSON.parse(runControlled({ cwd, registration: reg, values, command, args }))
   const gh = endpoint => run('gh', ['api', `repos/${REPO}/${endpoint}`])
   const pages = endpoint => run('gh', ['api', `repos/${REPO}/${endpoint}`, '--paginate', '--slurp'])
-  const graphql = (issue, cursor) => run('gh', ['api', 'graphql', '--method', 'GET', '-f', `query=${CLAIM_ELIGIBILITY_QUERY}`, '-F', `issue=${issue}`, ...(cursor ? ['-f', `cursor=${cursor}`] : [])])
+  const graphql = (issue, cursor) => run('gh', ['api', 'graphql', '--method', 'POST', '-f', `query=${CLAIM_ELIGIBILITY_QUERY}`, '-F', `issue=${issue}`, ...(cursor ? ['-f', `cursor=${cursor}`] : [])])
   const orca = args => { const result = run(ORCA, ['orchestration', ...args, '--json', '--full']); need(result.ok, 'Native Orca command refused'); return result.result }
   const botList = () => { const result = run(ORCA, ['bot', 'list', '--json']); need(result.ok, 'Native bot list unavailable'); return result.result.bots }
   const botChats = name => { const result = run(ORCA, ['bot', 'chats', '--bot', name, '--all', '--json']); need(result.ok && Array.isArray(result.result.chats), 'Native bot chat inventory unavailable'); return result.result.chats }

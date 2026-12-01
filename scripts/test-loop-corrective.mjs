@@ -4,13 +4,14 @@ import { test } from 'node:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
+import childProcess, { execFileSync } from 'node:child_process'
+import { syncBuiltinESMExports } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { initial, transition, transaction, operationGate, ROLE_SEND_SETTLE_MS } from './loop/state.mjs'
 import { reconcileObservation, botAnswerReceipt, botTaskAssignment, verifyLeaderChat } from './loop/native.mjs'
 import * as native from './loop/native.mjs'
-import { gitHubWriteArgs } from './loop/env.mjs'
-import { PROJECT, REPO, REPO_ID, ROLE_BOTS, AUTOMATIONS, REQUIRED_CHECKS, digest } from './loop/protocol.mjs'
+import { gitHubWriteArgs, runControlled } from './loop/env.mjs'
+import { PROJECT, REPO, REPO_ID, ROLE_BOTS, AUTOMATIONS, REQUIRED_CHECKS, CLAIM_ELIGIBILITY_QUERY, digest } from './loop/protocol.mjs'
 
 const sha = 'a'.repeat(40), tree = 'b'.repeat(40), issue = 900001
 const config = { project: PROJECT, repoId: REPO_ID, source: 'C:/Users/15146/Job Coding/dsh-paper-workbench', roles: ROLE_BOTS, automations: AUTOMATIONS }
@@ -60,6 +61,46 @@ test('unknown/incomplete native eligibility fails closed', () => {
     nativeFixture({ errors: [{ message: 'permission denied' }] }),
     nativeFixture({ prs: [{ number: 123, state: 'OPEN', repository: { nameWithOwner: REPO } }] }),
   ]) assert.throws(() => reconcileObservation(ctx, claim, closeState()), /eligib|incomplete|unknown|native|GraphQL|head/i)
+})
+// Answers `gh api` argv the way GitHub did on 2026-12-01: GraphQL runs only over POST and a GET is answered
+// with the introspection schema; REST --paginate --slurp prints an array of pages.
+function githubAnswer(args, graphql, pages = {}) {
+  const flag = args.indexOf('--method')
+  const method = flag >= 0 ? args[flag + 1] : args.some(a => a === '-f' || a === '-F') ? 'POST' : 'GET'
+  if (args[1] === 'graphql') return method === 'POST' ? graphql : { data: { __schema: { queryType: { name: 'Query' }, mutationType: { name: 'Mutation' }, subscriptionType: null, types: [], directives: [] } } }
+  if (method === 'GET' && args.at(-2) === '--paginate' && args.at(-1) === '--slurp') return pages[args[1]]
+}
+test('claim eligibility reaches GitHub GraphQL as POST through the controlled gh argv; a GET answer fails closed', () => {
+  const cwd = fileURLToPath(new URL('..', import.meta.url)), values = { GH_TOKEN: 'fixture-gh-token' }
+  const reg = { ...config, source: cwd, registered: [{ repoId: REPO_ID, projectId: PROJECT, hostId: 'local', path: cwd }] }
+  const graphql = { data: { repository: { nameWithOwner: REPO, issue: { number: issue, state: 'OPEN', url: `https://github.com/${REPO}/issues/${issue}`, labels: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false, endCursor: null } }, closedByPullRequestsReferences: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } } }
+  const pulls = `repos/${REPO}/pulls?state=all&per_page=100`
+  const pr = (number, state, body) => ({ number, state, body, html_url: `https://github.com/${REPO}/pull/${number}`, head: { sha }, base: { ref: 'dev', repo: { full_name: REPO } } })
+  const calls = [], realSpawnSync = childProcess.spawnSync
+  // Only the gh child is faked; the controlled adapter still runs its real git project checks.
+  childProcess.spawnSync = (command, args, options) => {
+    if (command !== 'gh') return realSpawnSync(command, args, options)
+    calls.push(args)
+    const body = githubAnswer(args, graphql, { [pulls]: [[pr(125, 'open', 'Fixes #12'), pr(124, 'closed', null)]] })
+    return body === undefined ? { status: 1, stdout: '', stderr: 'fake gh: unexpected request' } : { status: 0, stdout: JSON.stringify(body), stderr: '' }
+  }
+  syncBuiltinESMExports()
+  try {
+    const ctx = native.nativeContext(config, reg, values, cwd)
+    const observation = reconcileObservation(ctx, claim, closeState())
+    assert.deepEqual([observation.status, observation.eligible, observation.eligibility.openPrInventory.map(p => p.number)], ['PRESENT', true, [125]])
+    const query = ['api', 'graphql', '--method', 'POST', '-f', `query=${CLAIM_ELIGIBILITY_QUERY}`, '-F', `issue=${issue}`]
+    assert.deepEqual(calls, [query, ['api', pulls, '--paginate', '--slurp']])
+    ctx.graphql(issue, 'Y3Vyc29yOnYyOpHOAAAAAQ==')
+    assert.deepEqual(calls.at(-1), [...query, '-f', 'cursor=Y3Vyc29yOnYyOpHOAAAAAQ=='])
+    const get = ['api', 'graphql', '--method', 'GET', ...query.slice(4)]
+    assert.throws(() => runControlled({ cwd, registration: reg, values, command: 'gh', args: get }), /not in controlled allowed set/)
+    assert.throws(() => reconcileObservation({ ...ctx, graphql: () => githubAnswer(get, graphql) }, claim, closeState()), /GraphQL eligibility unknown/)
+    assert.equal(calls.length, 3)
+  } finally {
+    childProcess.spawnSync = realSpawnSync
+    syncBuiltinESMExports()
+  }
 })
 test('dev fixing PR is excluded even when default-branch native closing links are empty', () => {
   const state = closeState(), ctx = nativeFixture()
