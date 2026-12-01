@@ -120,20 +120,20 @@ node scripts/test-distribution.mjs
 
 Artifact 只有在关联信息能匹配到本轮 runs 快照、且关联 run 已 completed 后，才可能进入删除计划。缺少 run 关联或关联 run 不在快照中的 artifact 一律保守保留；关联的 run 尚未 completed 时，即使 artifact 标记 expired 也保留。summary 分别列出无关联、快照外 run、未完成 run 的产物 ID 与保留原因。已知 completed run 的过期产物，或未被保留策略覆盖的 completed run 产物，才可能删除。列表端点并非原子快照，因此未知关联不能按过期状态推定安全。
 
-## Release：从标签到发行包
+## Release：受信控制器与不可变候选
 
-定义：[release.yml](../../.github/workflows/release.yml)；[v1.2.0 固定版本](https://github.com/qianxi-00/dsh-paper-workbench/blob/5365e51227cff98f7b4d95629d475919e0a50b1a/.github/workflows/release.yml)。
+定义：[release.yml](../../.github/workflows/release.yml)、[canonical helper](../../scripts/release-candidate.mjs) 与[控制器](../../scripts/release-candidate-cli.mjs)。以下是当前实现契约；后面的 v1.2.0 记录仅为 2026-11-20 历史证据，不构成 1.3.0 验收。
 
-1. `v*` tag push 或手动运行触发。手动输入 tag 可省略，此时使用 `v<package.json version>`；发布 job 要求最终标签与包版本严格一致。
-2. `verify` 在 Ubuntu / Node 22 / Python 3.12 上运行隔离的语法、完整测试、安装、发布安全及 JSON 后端回归，失败不会进入发布 job。
-3. `release` 等待 verify 成功，以 `npm pack` 生成 `dist/*.tgz`，并生成 `SHA256SUMS.txt`。内容由包清单的 `files` 限定，没有额外打包构建步骤。
-4. 配置仓库 Secret `NPM_TOKEN` 时发布 npm，授予 job `id-token: write` 以生成 provenance。registry 已有相同版本时必须匹配本地 SHA-512 才跳过；明确 `E404` 才创建版本，其他错误或内容冲突中止。临时 npmrc 用后删除，不改用户级配置。
-5. 稳定包使用 npm `latest`，带连字符的预发布标签使用 `next`。没有 NPM_TOKEN 时跳过 npm 但继续 GitHub Release，因此绿色运行本身不能证明 npm 一定有该版本。
-6. 生成中英文 Release 说明，由 `softprops/action-gh-release` 创建或更新正式页面，上传 tarball 和 checksum。工作流没有更新第三方市场目录、连接用户机器或安装桌面 profile 的步骤。
+1. 仅 trusted main 的显式 `workflow_dispatch` 可执行 `qa/canary/probe/stable/verify-close/rollback`；不靠 tag push 串起另一 workflow。请求固定完整 prod SHA、测试 tree 和完整 operation tuple/marker；校验实际 PR 提升链与 prod 最新六项原生 CI，skipped/cancelled/unknown 不通过。runtime 还要求本地三个控制器文件与固定 main SHA 内容完全一致；控制器 bootstrap 或后续修正必须先由 Owner 经 PR 部署到可信 main。
+2. QA 与发布分别使用受保护的 `release-qa` / `release` 环境和不同签发角色。`RELEASE_TRUSTED_KEYS` 是父操作者独立 pinned public map，只传给项目 child；不能由候选自证、扩充 Library 凭证白名单或写全局 Orca env。签名不代替原生 prod/CI、持久候选来源与历史一致性检查。
+3. 发布必须有 `NPM_TOKEN`，缺失即红色失败。registry 已有相同版本时仅相同 SHA-512 integrity 可恢复；仅明确 `E404` 可创建，其他错误或冲突停止。严格 `X.Y.Z-canary.N` 使用 npm `canary` 和 GitHub prerelease；registry integrity、真实安装及 Windows smoke 全通过后才开始真实 86400 秒观察。
+4. 后续每两小时 Close 收集真实探针并续接持久候选，无第三个 schedule、AI 等待循环或调用方时间替代。过早、unhealthy、unknown、探针间断或过期最终 smoke 阻止 stable；失败须新 canary 版本重新计时。未对账 intent 保持阻塞，丢回执先按 marker 与完整 tuple 恢复，不能盲目重复 dispatch。
+5. stable 使用 npm `latest`，从同一已测业务快照重新打包；仅允许文档明确的 `package.json.version` 元数据差异，比较实际包内容、模式和 integrity。创建或恢复时验证实际不可变 Git tag ref/commit，annotated tag 逐 OID 解引用并复查 ref 未移动；不能以 Release 的 `target_commitish` 元数据代替 tag 证明。
+6. stable registry、GitHub Release/tarball/checksum/tag 与 prod→main PR/tree 同步全部核验后，才允许 verify-close 和关闭 Issue。回滚使用上一 stable dist-tag 加正常前向 PR，不改旧 npm 版本或移动 tag。打包无额外构建，仍受 package files 白名单约束；第三方目录、用户安装及宿主重载分别验收。
 
-项目约定先 `dev → test → prod → main`，在 prod 发布点打 tag；当前工作流只校验版本，未强制标签必须来自 prod。核查时四核心分支 `protected: false`、仓库 rulesets 为空，流程约定不能误写成已经由 GitHub 强制执行的门禁。
+流程为 `dev → test → prod → main`，核心分支通过 PR。Owner 于 2026-12-01 核实四核心分支实际 PR-required 保护、六项 strict required contexts 与管理员约束；单 owner 无法自批，零审批数是刻意配置。本地验证不等于重新核验服务端设置，也不证明 signer/token 可用、真实 Node20/22 三系统矩阵、registry/canary/Windows/UI/24h 或自动化 enable 已通过。
 
-### v1.2.0 实际产物证据
+### v1.2.0 实际产物证据（2026-11-20 历史）
 
 - tag 指向 `5365e51227cff98f7b4d95629d475919e0a50b1a`；[Release 运行 44669926090](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/44669926090) 为 tag push，第 1 次运行成功，verify 与 release job 均成功。
 - [GitHub Release](https://github.com/qianxi-00/dsh-paper-workbench/releases/tag/v1.2.0) 发布于 `2026-11-20T03:47:33Z`。固定工作流产物是 [dsh-paper-workbench-1.2.0.tgz](https://github.com/qianxi-00/dsh-paper-workbench/releases/download/v1.2.0/dsh-paper-workbench-1.2.0.tgz) 与 [SHA256SUMS.txt](https://github.com/qianxi-00/dsh-paper-workbench/releases/download/v1.2.0/SHA256SUMS.txt)。后来补传的 RELEASE_VERIFICATION 文档不是工作流固定产物。
@@ -147,7 +147,7 @@ Artifact 只有在关联信息能匹配到本轮 runs 快照、且关联 run 已
 - 这些安装器不自动校验 `SHA256SUMS.txt`。需要固定发行物时先下载指定版本及 checksum，核对 SHA-256 后安装刚校验的同一份包；不要再转交会重新下载或回退源码的一行脚本。不能用已校验某份 tgz 的 hash 证明另一条下载路径实际安装的内容，也不要把“检查包名版本”表述为“已校验发行物 hash”。
 - 未锁版本的 Web 安装可调用 DSH CLI；直装会写目标 profile。[Node 安装器](../../scripts/install-agent.mjs) 面向本机桌面 profile，默认 link，可改 copy，支持 dry-run/JSON 报告；遇未注册或显式禁用会报告，不擅自启用。
 - 包发布与目录刷新不会自动更新用户机器。确认实际 profile、link/copy 及运行进程加载路径后，按宿主能力启用/重载或重启，再在现有 DSH 地址检查原生会话、上传及阅读器。
-- 本轮没有 environments/deployments，也没有安装主机的 job；正式包在 GitHub Releases/npm。本轮未安装或启用插件、未变更 profile、未触发新 Release，也未验证本机原生 UI。
+- 当前控制器声明受保护签发环境与 Windows 发布检查；服务端 secret/trust/environment 配置、真实 registry 安装及宿主 UI 仍由 Owner 分别验收，本次本地集成不触发发布、部署、profile 变更或启用。runtime 的 source 严格为 `C:/Users/15146/Job Coding/dsh-paper-workbench`：Owner 接受 combined dev PR 并检查原 checkout 干净后，正常 fast-forward 到已接受的组合提交，让 runtime/canonical helpers 一同部署；本 worker 不操作原 checkout。bot home 不开发，isolated child 使用[原生新工作区](../loop/leader.md)；两个业务 automation 保持 disabled。Owner 报告 controller-only PR65 已合 main `3cb6e0dd80090887088763fe55bb407a714e41da`、Release workflow `422191615` active，这只证明入口存在，不证明业务 1.3.0 发布或任何 phase 运行；若组合 helper 再修正，须先通过 Owner 的可信 main PR 同步使 exact-content gate 一致。
 
 ## 维护时的查询入口
 

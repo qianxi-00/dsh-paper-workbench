@@ -1,0 +1,266 @@
+// Canonical release protocol. Callers own persistence/CAS; this module never writes shared state.
+import { createHash, sign, verify } from 'node:crypto'
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
+import { spawnSync } from 'node:child_process'
+import os from 'node:os'
+import path from 'node:path'
+
+export const REPO = 'qianxi-00/dsh-paper-workbench'
+export const PROTOCOL = 'orca-release/v1'
+export const WORKFLOW = '.github/workflows/release.yml'
+export const REQUIRED_CHECKS = Object.freeze(['ubuntu-latest', 'windows-latest', 'macos-latest'].flatMap(os => ['20', '22'].map(v => `${os} / Node ${v}`)))
+export const MAX_PROBE_GAP = 135 * 60000 // two-hour Close plus at most 15 minutes runner/queue jitter
+export const FRESH_SMOKE = 5 * 60000
+const DAY = 86400000
+const sha = /^[a-f0-9]{40}$/
+const sri = /^sha512-[A-Za-z0-9+/]{86}==$/
+const fail = message => { throw new Error(message) }
+const need = (value, message) => { if (!value) fail(message) }
+export function canonical(value) {
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
+  if (value && typeof value === 'object') return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}'
+  need(value !== undefined && (typeof value !== 'number' || Number.isFinite(value)), 'invalid JSON value')
+  return JSON.stringify(value)
+}
+export const digest = value => createHash('sha256').update(typeof value === 'string' || Buffer.isBuffer(value) ? value : canonical(value)).digest('hex')
+export const envelopeDigest = envelope => digest(envelope)
+export const packageIntegrity = data => 'sha512-' + createHash('sha512').update(data).digest('base64')
+
+// Runtime persists operationId and this entire request before dispatch. The
+// native run-name binds every input; it is reconciliation data, never authority.
+export function dispatchIdentity(input) {
+  const allowed = new Set(['schemaVersion', 'protocol', 'operationId', 'phase', 'ref', 'candidate', 'qaRun', 'canaryNumber', 'operationKey', 'marker'])
+  need(input && Object.keys(input).every(k => allowed.has(k)), 'unknown dispatch operation field')
+  need(['operationId', 'phase', 'ref'].every(key => typeof input[key] === 'string') && ['candidate', 'qaRun', 'canaryNumber'].every(key => input[key] === undefined || typeof input[key] === 'string'), 'dispatch tuple fields must be strings')
+  const tuple = { operationId: input.operationId, phase: input.phase, ref: input.ref, candidate: input.candidate || '', qaRun: input.qaRun || '', canaryNumber: input.canaryNumber || '' }
+  need(/^[a-f0-9]{64}$/.test(tuple.operationId || '') && sha.test(tuple.ref), 'invalid dispatch operation/ref identity')
+  need(['qa', 'canary', 'probe', 'stable', 'verify-close', 'rollback'].includes(tuple.phase), 'invalid dispatch phase')
+  if (tuple.phase === 'qa') need(!tuple.candidate && !tuple.qaRun && !tuple.canaryNumber, 'QA dispatch inputs conflict')
+  else if (tuple.phase === 'canary') need(!tuple.candidate && /^[1-9]\d*$/.test(tuple.qaRun) && /^(0|[1-9]\d*)$/.test(tuple.canaryNumber), 'canary dispatch inputs conflict')
+  else need(/^\d+\.\d+\.\d+-canary\.(0|[1-9]\d*)$/.test(tuple.candidate) && !tuple.qaRun && !tuple.canaryNumber, 'candidate dispatch inputs conflict')
+  const operationKey = digest({ protocol: PROTOCOL, ...tuple }), marker = `${PROTOCOL}:${operationKey}`
+  need((input.schemaVersion === undefined || input.schemaVersion === 1) && (input.protocol === undefined || input.protocol === PROTOCOL) && (input.operationKey === undefined || input.operationKey === operationKey) && (input.marker === undefined || input.marker === marker), 'dispatch operation marker/input mismatch')
+  return { schemaVersion: 1, protocol: PROTOCOL, ...tuple, operationKey, marker }
+}
+
+// Shipped package code/tests must never inherit signer, registry writer or host
+// credentials. Provenance OIDC is supplied only to the controlled npm publisher.
+export function publicCommandEnv(env = process.env) {
+  const allowed = /^(?:path|pathext|systemroot|windir|comspec|temp|tmp|tmpdir|home|userprofile|appdata|localappdata|programfiles|programfiles\(x86\)|programdata|http_proxy|https_proxy|all_proxy|no_proxy|pythonutf8|pythonioencoding|lang|lc_all)$/i
+  return Object.fromEntries(Object.entries(env).filter(([name]) => allowed.test(name)))
+}
+
+// Issue #55: only the part before '+' can contain a SemVer prerelease identifier.
+export function parseVersion(value) {
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/.exec(value || '')
+  need(match && (!match[4] || match[4].split('.').every(s => !/^\d+$/.test(s) || s === '0' || !s.startsWith('0'))), 'invalid SemVer version')
+  return { version: value, core: match.slice(1, 4).join('.'), prerelease: match[4] || null, build: match[5] || null }
+}
+
+export function signEnvelope(kind, payload, { keyId, issuer, privateKey }) {
+  need(privateKey && keyId, 'missing signing credential')
+  const body = { schemaVersion: 1, protocol: PROTOCOL, kind, keyId, issuer, payload }
+  return { ...body, signature: sign(null, Buffer.from(canonical(body)), privateKey).toString('base64') }
+}
+export function verifyEnvelope(envelope, trustedKeys, kind) {
+  need(envelope?.schemaVersion === 1 && envelope.protocol === PROTOCOL && envelope.kind === kind, 'unknown release protocol/kind')
+  const key = trustedKeys?.[envelope.keyId]
+  need(key?.publicKey && key.role === (kind === 'qa' ? 'qa' : 'release'), 'unknown trusted key / 缺少可信签发者')
+  const { signature, ...body } = envelope
+  let valid = false
+  try { valid = typeof signature === 'string' && verify(null, Buffer.from(canonical(body)), key.publicKey, Buffer.from(signature, 'base64')) } catch {}
+  need(valid, 'invalid evidence signature / 签名无效')
+  const origin = envelope.issuer
+  need(origin?.repo === REPO && origin.workflow === WORKFLOW && sha.test(origin.sha) && Number.isSafeInteger(origin.runId) && origin.runId > 0 && Number.isSafeInteger(origin.runAttempt) && origin.runAttempt > 0, 'unknown evidence origin / 来源无效')
+  return envelope.payload
+}
+
+export function validateChecks(checks, prodSha, testedTree) {
+  need(checks?.repo === REPO && checks.sha === prodSha && checks.tree === testedTree && Number.isSafeInteger(checks.runId) && checks.runId > 0 && checks.workflowPath === '.github/workflows/ci.yml' && checks.status === 'completed' && checks.conclusion === 'success', 'CI origin/SHA/tree/status mismatch')
+  for (const name of REQUIRED_CHECKS) {
+    const jobs = checks.jobs?.filter(j => j.name === name)
+    need(jobs?.length === 1 && jobs[0].status === 'completed' && jobs[0].conclusion === 'success' && jobs[0].headSha === prodSha, `CI required success missing: ${name}`)
+  }
+  return checks
+}
+
+export function validatePromotion(pr, { base, head, mergeSha, headSha, testedTree }) {
+  need(['dev', 'test', 'prod', 'main'].includes(base) && (base === 'dev' ? /^(?:agent|feat|fix)\//.test(head) : head === ({ test: 'dev', prod: 'test', main: 'prod' })[base]), 'invalid PR promotion direction')
+  need(pr?.merged === true && pr.base?.repo?.full_name === REPO && pr.head?.repo?.full_name === REPO && pr.base.ref === base && pr.head.ref === head && pr.head.sha === headSha && pr.merge_commit_sha === mergeSha && pr.headTree === testedTree, 'PR merge head/SHA/tree mismatch')
+  return pr
+}
+export function validateTag(tag, expectedSha) {
+  need(tag?.object?.type === 'commit' && tag.object.sha === expectedSha, 'tag/SHA mismatch (annotated or moved tag rejected)')
+  return tag
+}
+
+function validateCandidate(candidate, context) {
+  const p = verifyEnvelope(candidate, context.trustedKeys, 'candidate')
+  const { id, ...identity } = p
+  need(id === digest(identity), 'immutable candidate identity mismatch')
+  need(p.repo === REPO && context.repo === REPO, 'candidate repository mismatch')
+  need(sha.test(p.prodSha) && sha.test(p.testedTree) && p.prodSha === context.prodSha && p.testedTree === context.testedTree, 'candidate prod SHA / merge head / tested tree mismatch')
+  const formal = parseVersion(p.formalVersion), canary = parseVersion(p.canaryVersion)
+  need(formal.version === formal.core && canary.version.startsWith(formal.core + '-canary.') && /^canary\.(0|[1-9]\d*)$/.test(canary.prerelease) && !canary.build, 'formal/canary version mismatch')
+  need(sri.test(p.packageIntegrity?.canary) && sri.test(p.packageIntegrity?.stable) && /^[a-f0-9]{64}$/.test(p.businessDigest), 'invalid package integrity/business digest')
+  need(p.canaryStartedAt === null && p.eligibleAt === null && p.health === 'unknown', 'caller cannot set candidate clock/health')
+  need(p.lastStable && !parseVersion(p.lastStable.version).prerelease && sri.test(p.lastStable.integrity) && sha.test(p.lastStable.sha), 'invalid lastStable rollback identity')
+  need(p.lastStable.version !== p.formalVersion, 'new formal version required')
+  const qa = verifyEnvelope(p.qaEvidence, context.trustedKeys, 'qa')
+  need(qa.repo === REPO && qa.prodSha === p.prodSha && qa.testedTree === p.testedTree && qa.verdict === 'PASS' && Number.isSafeInteger(qa.observedAt) && qa.observedAt <= context.now, 'QA verdict/SHA/tree/time mismatch')
+  need(qa.commands?.some(c => c.command === 'npm test' && c.exitCode === 0) && qa.commands.every(c => c.exitCode === 0), 'QA commands did not pass')
+  validateChecks(qa.checks, p.prodSha, p.testedTree)
+  validateChecks(context.checks, p.prodSha, p.testedTree)
+  return p
+}
+
+export function createCandidate(identity, signing) {
+  const payload = { ...identity, canaryStartedAt: null, eligibleAt: null, health: 'unknown' }
+  const state = { schemaVersion: 1, protocol: PROTOCOL, candidate: signEnvelope('candidate', { ...payload, id: digest(payload) }, signing), events: [] }
+  validateReleaseEnvelope(state, { ...signing, phase: 'canary', repo: identity.repo, prodSha: identity.prodSha, testedTree: identity.testedTree })
+  return state
+}
+
+export function validateReleaseEnvelope(state, context = {}) {
+  need(Number.isSafeInteger(context.now) && context.now > 0, 'trusted current time required')
+  need(['canary', 'probe', 'stable', 'close'].includes(context.phase), 'explicit release phase required')
+  need(state?.schemaVersion === 1 && state.protocol === PROTOCOL && Array.isArray(state.events), 'unknown candidate state')
+  const p = validateCandidate(state.candidate, context)
+  let previous = envelopeDigest(state.candidate), lastTime = 0, canaryStartedAt = null, health = 'unknown', stableIntent = null, stable = null, closed = null, aborted = null, rollbackIntent = null, rolledBack = null
+  for (const [index, envelope] of state.events.entries()) {
+    need(['probe', 'stable-intent', 'stable-aborted', 'stable', 'close', 'rollback-intent', 'rollback'].includes(envelope.kind), 'unknown candidate evidence')
+    const event = verifyEnvelope(envelope, context.trustedKeys, envelope.kind)
+    need(event.candidateId === p.id && event.sequence === index + 1 && event.previousEventDigest === previous, 'candidate evidence sequence/fork mismatch')
+    need(Number.isSafeInteger(event.observedAt) && event.observedAt >= lastTime && event.observedAt >= p.qaEvidence.payload.observedAt && event.observedAt <= context.now, 'evidence time / 时钟顺序无效')
+    need(!aborted && !rolledBack, 'aborted/rolled-back stable intent requires a new candidate')
+    if (envelope.kind === 'probe') {
+      need(!stable && !stableIntent, 'probe after stable/intent is invalid')
+      const good = event.status === 'healthy' && event.platform === 'win32' && event.registryIntegrity === p.packageIntegrity.canary && event.install === true && event.windowsSmoke === true
+      if (health !== 'unhealthy' && health !== 'gap') {
+        if (!good) health = event.status === 'unknown' ? 'unknown' : 'unhealthy'
+        else if (lastTime && event.observedAt - lastTime > MAX_PROBE_GAP) health = 'gap'
+        else if (health !== 'unknown' || canaryStartedAt === null) health = 'healthy'
+      }
+      if (good && canaryStartedAt === null && index === 0) canaryStartedAt = event.observedAt
+    } else if (envelope.kind === 'stable-intent') {
+      need(!stableIntent && !stable && health === 'healthy' && canaryStartedAt !== null && event.observedAt >= canaryStartedAt + DAY && event.observedAt - lastTime <= FRESH_SMOKE, 'stable intent before healthy 24h/fresh smoke')
+      need(event.operationId === digest({ candidateId: p.id, phase: 'stable' }) && event.packageIntegrity === p.packageIntegrity.stable && event.prodSha === p.prodSha && event.testedTree === p.testedTree && event.registryBefore?.formalAbsent === true && event.registryBefore.latest === p.lastStable.version, 'stable operation intent identity mismatch')
+      validateChecks(event.checks, p.prodSha, p.testedTree)
+      stableIntent = { ...event, envelopeDigest: envelopeDigest(envelope) }
+    } else if (envelope.kind === 'stable-aborted') {
+      need(stableIntent && !stable && event.formalAbsent === true && event.latest === p.lastStable.version && event.intentDigest === stableIntent.envelopeDigest, 'stable abort reconciliation missing')
+      aborted = event; health = 'unhealthy'
+    } else if (envelope.kind === 'stable') {
+      // The durable authorization survives a lost npm response and a long outage.
+      // Only reconciliation of its exact immutable effects may finish it later.
+      need(stableIntent && !stable && !closed && event.intentDigest === stableIntent.envelopeDigest, 'stable effect without matching durable intent')
+      need(event.registryIntegrity === p.packageIntegrity.stable && event.businessDigest === p.businessDigest && event.tagSha === p.prodSha && event.githubRelease === true && event.install === true && event.windowsSmoke === true, 'stable registry/tag/payload/smoke verification missing')
+      stable = event
+    } else if (envelope.kind === 'rollback-intent') {
+      need(stableIntent && !rollbackIntent && event.operationId === digest({ candidateId: p.id, phase: 'rollback' }) && event.registryIntegrity === p.packageIntegrity.stable && event.targetVersion === p.lastStable.version && [p.formalVersion, p.lastStable.version].includes(event.latest), 'rollback intent without verified stable/previous identity')
+      rollbackIntent = { ...event, envelopeDigest: envelopeDigest(envelope) }
+    } else if (envelope.kind === 'rollback') {
+      need(rollbackIntent && event.intentDigest === rollbackIntent.envelopeDigest && event.latest === p.lastStable.version && event.registryIntegrity === p.lastStable.integrity && event.tagSha === p.lastStable.sha, 'rollback effect identity mismatch')
+      rolledBack = event; health = 'unhealthy'
+    } else {
+      need(!rollbackIntent, 'close forbidden during rollback')
+      need(stable && !closed && event.registryIntegrity === p.packageIntegrity.stable && event.tagSha === p.prodSha && event.githubRelease === true && event.prodSha === p.prodSha && event.mainTree === p.testedTree && event.mainPrMerged === true, 'close forbidden until registry + release/tag + prod/main PR sync verified')
+      closed = event
+    }
+    lastTime = event.observedAt
+    previous = envelopeDigest(envelope)
+  }
+  if (health === 'healthy' && !stable && !stableIntent && context.now - lastTime > MAX_PROBE_GAP) health = 'gap'
+  const projection = { ...p, canaryStartedAt, eligibleAt: canaryStartedAt === null ? null : canaryStartedAt + DAY, health, stableIntent, aborted, stable, rollbackIntent, rolledBack, closeReady: !!closed && !rollbackIntent, lastEvidenceAt: lastTime || null }
+  if (context.phase === 'stable') need(!aborted && !rollbackIntent, 'stable intent aborted or rollback pending; new candidate required')
+  if (context.phase === 'stable' && !stable && !stableIntent) {
+    need(health === 'healthy' && canaryStartedAt !== null, `canary probe 健康门禁: ${health}`)
+    need(context.now >= canaryStartedAt + DAY, 'canary must complete 24 hours')
+    need(context.now - lastTime <= FRESH_SMOKE, 'final fresh smoke / 新鲜探针 required')
+  }
+  if (context.phase === 'close') need(closed && !rollbackIntent, 'close gate: stable registry + GitHub release/tag + prod/main sync evidence missing')
+  return projection
+}
+
+export function appendEvidence(state, evidence, context) {
+  if (state.events.some(e => envelopeDigest(e) === envelopeDigest(evidence))) {
+    validateReleaseEnvelope(state, context)
+    return state
+  }
+  const next = { ...state, events: [...state.events, evidence] }
+  validateReleaseEnvelope(next, context)
+  return next
+}
+
+// Read actual extracted tar payload without invoking tar/executing package scripts.
+// Only package.json.version is normalized; every other byte and executable mode must match.
+export function payloadManifest(tgz, { expectedVersion } = {}) {
+  const tar = gunzipSync(tgz, { maxOutputLength: 128 * 1024 * 1024 }), files = {}
+  let offset = 0, paxPath = null
+  const text = b => b.toString('utf8').replace(/\0.*$/s, '')
+  while (offset + 512 <= tar.length) {
+    const h = tar.subarray(offset, offset + 512)
+    if (h.every(v => v === 0)) break
+    const size = parseInt(text(h.subarray(124, 136)).trim() || '0', 8)
+    need(Number.isSafeInteger(size) && size >= 0 && offset + 512 + size <= tar.length, 'invalid tar size')
+    const raw = tar.subarray(offset + 512, offset + 512 + size), type = String.fromCharCode(h[156])
+    let name = [text(h.subarray(345, 500)), text(h.subarray(0, 100))].filter(Boolean).join('/')
+    offset += 512 + Math.ceil(size / 512) * 512
+    if (type === 'x') {
+      for (const line of raw.toString('utf8').split('\n')) { const m = /^\d+ path=(.*)$/.exec(line); if (m) paxPath = m[1] }
+      continue
+    }
+    if (paxPath) { name = paxPath; paxPath = null }
+    need(name.startsWith('package/') && !name.split('/').includes('..') && !name.includes('\\'), 'unsafe tar path')
+    if (type === '5') continue
+    need(type === '0' || type === '\0', 'unsupported tar entry')
+    need(!files[name], 'duplicate tar payload entry')
+    let bytes = raw
+    if (name === 'package/package.json') {
+      const pkg = JSON.parse(raw.toString('utf8'))
+      need(pkg.name === 'dsh-paper-workbench', 'wrong package name')
+      parseVersion(pkg.version)
+      need(!expectedVersion || pkg.version === expectedVersion, 'tar package version mismatch')
+      bytes = Buffer.from(canonical({ ...pkg, version: '<release-version>' }))
+    }
+    files[name] = { digest: digest(bytes), mode: parseInt(text(h.subarray(100, 108)).trim() || '0', 8) & 0o777 }
+  }
+  need(files['package/package.json'], 'tar missing package.json')
+  return files
+}
+export function comparePayloads(stable, canary) {
+  const a = payloadManifest(stable), b = payloadManifest(canary)
+  need(canonical(a) === canonical(b), 'business content drift / 业务文件发生变化')
+  return { equal: true, businessDigest: digest(a), fileCount: Object.keys(a).length, allowedMetadata: ['package.json.version'] }
+}
+
+export function publishPackage({ file, version, tag, token, run = spawnSync, env = process.env, beforePublish }) {
+  need(token, 'NPM_TOKEN missing; refusing publish')
+  const parsed = parseVersion(version)
+  need((tag === 'canary' && /^canary\.\d+$/.test(parsed.prerelease)) || (tag === 'latest' && !parsed.prerelease && !parsed.build), 'publish dist-tag/version mismatch')
+  const bytes = readFileSync(file)
+  payloadManifest(bytes, { expectedVersion: version })
+  const integrity = packageIntegrity(bytes), registry = 'https://registry.npmjs.org'
+  const view = run('npm', ['view', `dsh-paper-workbench@${version}`, 'dist.integrity', '--json', '--registry', registry], { encoding: 'utf8' })
+  need(!view.error, 'registry query process failed')
+  if (view.status === 0) {
+    let existing; try { existing = JSON.parse(view.stdout) } catch {}
+    need(existing === integrity, 'registry same-version integrity conflict')
+    return { existing: true, integrity }
+  }
+  let code
+  for (const stream of [view.stdout, view.stderr]) { try { code ||= JSON.parse(stream).error?.code } catch {} }
+  need(code === 'E404', 'registry query failed (not E404)')
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'pb-release-npm-'))
+  try {
+    // The file contains an environment placeholder, never the token value.
+    const config = path.join(dir, 'npmrc')
+    writeFileSync(config, '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n', { mode: 0o600 })
+    beforePublish?.()
+    const provenance = Object.fromEntries(Object.entries(env).filter(([name]) => /^(?:ACTIONS_ID_TOKEN_REQUEST_(?:URL|TOKEN)|GITHUB_(?:ACTIONS|REPOSITORY|REPOSITORY_ID|REPOSITORY_OWNER|REPOSITORY_OWNER_ID|REF|SHA|RUN_ID|RUN_ATTEMPT|WORKFLOW_REF|WORKFLOW_SHA|SERVER_URL|API_URL|JOB))$/.test(name)))
+    const result = run('npm', ['publish', path.resolve(file), '--ignore-scripts', '--access', 'public', '--provenance', '--tag', tag, '--registry', registry], { encoding: 'utf8', env: { ...publicCommandEnv(env), ...provenance, NODE_AUTH_TOKEN: token, NPM_CONFIG_USERCONFIG: config } })
+    need(!result.error && result.status === 0, 'npm publish failed; reconcile registry before retry')
+    return { existing: false, integrity }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+}

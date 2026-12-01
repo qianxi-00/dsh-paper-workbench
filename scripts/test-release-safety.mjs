@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 仅使用临时 DSH_HOME、真实 tar 包和本地命令桩；绝不访问网络或真实文献库。
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -120,87 +120,458 @@ try {
   }
   if (!ps) console.log('SKIP PowerShell 不可用；请在 Windows CI 运行 PowerShell 安装回归')
 
-  const workflow = readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8').replace(/\r\n/g, '\n')
-  function workflowRun(name) {
-    const start = workflow.indexOf(`      - name: ${name}`)
-    assert.ok(start >= 0, `缺少工作流步骤 ${name}`)
-    const end = workflow.indexOf('\n      - name:', start + 1)
-    const step = workflow.slice(start, end < 0 ? undefined : end)
-    const marker = '\n        run: |\n'
-    const offset = step.indexOf(marker)
-    assert.ok(offset >= 0, `工作流步骤 ${name} 缺少可执行的 run 块`)
-    return step.slice(offset + marker.length).split('\n').map(line => line.slice(10)).join('\n')
+  const candidateModule = path.join(root, 'scripts/release-candidate.mjs')
+  check('candidate: canonical gate 必须存在，未知/伪造 evidence 不能变成发布许可', () => {
+    assert.ok(existsSync(candidateModule), '缺少可执行 canonical candidate validator')
+  })
+  if (existsSync(candidateModule)) {
+    const rc = await import('./release-candidate.mjs')
+    const qa = generateKeyPairSync('ed25519')
+    const release = generateKeyPairSync('ed25519')
+    const trustedKeys = {
+      qa: { role: 'qa', publicKey: qa.publicKey.export({ type: 'spki', format: 'pem' }) },
+      release: { role: 'release', publicKey: release.publicKey.export({ type: 'spki', format: 'pem' }) },
+    }
+    const sha = 'a'.repeat(40), tree = 'b'.repeat(40)
+    const start = Date.parse('2026-01-01T00:00:00Z')
+    const issuer = { repo: 'qianxi-00/dsh-paper-workbench', workflow: '.github/workflows/release.yml', runId: 123, runAttempt: 1, sha: 'c'.repeat(40) }
+    const checks = { repo: issuer.repo, sha, tree, runId: 456, workflowPath: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', jobs: ['ubuntu-latest', 'windows-latest', 'macos-latest'].flatMap(os => ['20', '22'].map(v => ({ name: `${os} / Node ${v}`, status: 'completed', conclusion: 'success', headSha: sha }))) }
+    const sign = (kind, payload, role = 'release') => rc.signEnvelope(kind, payload, { keyId: role, issuer, privateKey: role === 'qa' ? qa.privateKey : release.privateKey })
+    const qaEvidence = () => sign('qa', { repo: issuer.repo, prodSha: sha, testedTree: tree, verdict: 'PASS', checks, commands: [{ command: 'npm test', exitCode: 0 }], observedAt: start - 1000 }, 'qa')
+    const sri = 'sha512-' + Buffer.alloc(64, 1).toString('base64')
+    const make = () => rc.createCandidate({ repo: issuer.repo, formalVersion: '1.2.3', canaryVersion: '1.2.3-canary.1', prodSha: sha, testedTree: tree, qaEvidence: qaEvidence(), packageIntegrity: { canary: sri, stable: sri }, businessDigest: 'd'.repeat(64), lastStable: { version: '1.2.2', integrity: sri, sha: 'e'.repeat(40) } }, { keyId: 'release', issuer, privateKey: release.privateKey, trustedKeys, checks, now: start })
+    const context = (phase, now) => ({ phase, repo: issuer.repo, prodSha: sha, testedTree: tree, trustedKeys, now, checks })
+    const add = (state, at, extra = {}) => rc.appendEvidence(state, sign('probe', { candidateId: state.candidate.payload.id, sequence: state.events.length + 1, previousEventDigest: rc.envelopeDigest(state.events.at(-1) || state.candidate), observedAt: at, registryIntegrity: sri, install: true, windowsSmoke: true, platform: 'win32', status: 'healthy', ...extra }), context('probe', at))
+    const mature = () => { let s = make(); for (let h = 0; h <= 24; h += 2) s = add(s, start + h * 3600000); return s }
+    check('Issue55: build metadata 连字符不是 prerelease', () => {
+      assert.equal(rc.parseVersion('1.2.3+ci-42').prerelease, null)
+      assert.equal(rc.parseVersion('1.2.0-beta.1').prerelease !== null, true)
+      assert.equal(rc.parseVersion('1.2.3-canary.2+ci-42').prerelease, 'canary.2')
+      assert.throws(() => rc.parseVersion('01.2.3'))
+    })
+    check('dispatch identity: operation marker 绑定所有输入，缺失/冲突不能复用', () => {
+      const request = { operationId: '1'.repeat(64), phase: 'stable', ref: sha, candidate: '1.2.3-canary.1', qaRun: '', canaryNumber: '' }
+      const identity = rc.dispatchIdentity(request)
+      assert.match(identity.marker, /^orca-release\/v1:[a-f0-9]{64}$/)
+      assert.deepEqual(rc.dispatchIdentity(identity), identity)
+      for (const change of [{ phase: 'probe' }, { ref: 'f'.repeat(40) }, { candidate: '1.2.3-canary.2' }, { qaRun: '9' }, { canaryNumber: '9' }]) assert.throws(() => rc.dispatchIdentity({ ...identity, ...change }), /marker|operation|dispatch/)
+      assert.throws(() => rc.dispatchIdentity({ ...request, operationId: '' }), /operation/)
+    })
+    check('candidate: signed QA 与 6 个原生 CI success 才可准入', () => {
+      assert.equal(rc.validateReleaseEnvelope(make(), context('canary', start)).prodSha, sha)
+      for (const conclusion of ['skipped', 'cancelled', 'failure', 'error', 'unknown', null]) {
+        const bad = structuredClone(checks); bad.jobs[0].conclusion = conclusion
+        assert.throws(() => rc.validateReleaseEnvelope(make(), { ...context('canary', start), checks: bad }), /CI/)
+      }
+    })
+    check('PR/tag: 拒绝 tag-SHA 不符、stale merge head 与核心分支旁路', () => {
+      assert.throws(() => rc.validateTag({ object: { type: 'commit', sha: 'f'.repeat(40) } }, sha), /tag\/SHA/)
+      const pr = { merged: true, base: { ref: 'prod', repo: { full_name: issuer.repo } }, head: { ref: 'test', sha, repo: { full_name: issuer.repo } }, merge_commit_sha: sha, headTree: tree }
+      const expected = { base: 'prod', head: 'test', mergeSha: sha, headSha: sha, testedTree: tree }
+      assert.equal(rc.validatePromotion(pr, expected).merge_commit_sha, sha)
+      assert.throws(() => rc.validatePromotion(pr, { ...expected, headSha: 'f'.repeat(40) }), /merge head/)
+      assert.throws(() => rc.validatePromotion(pr, { ...expected, head: 'agent/bypass' }), /direction/)
+    })
+    check('candidate: 伪造、未知 key、错误 issuer 与旧 QA head 拒绝', () => {
+      const forged = make(); forged.candidate.payload.prodSha = 'f'.repeat(40)
+      assert.throws(() => rc.validateReleaseEnvelope(forged, context('canary', start)), /signature|签名/)
+      assert.throws(() => rc.validateReleaseEnvelope(make(), { ...context('canary', start), trustedKeys: {} }), /trusted|可信/)
+      assert.throws(() => rc.validateReleaseEnvelope(make(), { ...context('canary', start), prodSha: 'f'.repeat(40) }), /SHA|head/)
+      const wrong = make(); wrong.candidate = rc.signEnvelope('candidate', wrong.candidate.payload, { keyId: 'release', privateKey: release.privateKey, issuer: { ...issuer, repo: 'attacker/fork' } })
+      assert.throws(() => rc.validateReleaseEnvelope(wrong, context('canary', start)), /origin|来源/)
+    })
+    check('candidate: 未满 24h、unknown、unhealthy 和 probe gap 均阻止 stable', () => {
+      assert.throws(() => rc.validateReleaseEnvelope(make(), context('stable', start + 25 * 3600000)), /probe|健康|unknown/)
+      const early = add(make(), start)
+      assert.throws(() => rc.validateReleaseEnvelope(early, context('stable', start + 23 * 3600000)), /24|probe|gap|健康/)
+      const unhealthy = add(make(), start, { status: 'unhealthy', windowsSmoke: false })
+      assert.throws(() => rc.validateReleaseEnvelope(unhealthy, context('stable', start + 25 * 3600000)), /unhealthy|健康/)
+      let gap = add(make(), start); gap = add(gap, start + 4 * 3600000)
+      assert.throws(() => rc.validateReleaseEnvelope(gap, context('stable', start + 25 * 3600000)), /gap|健康/)
+      const s = mature()
+      assert.equal(rc.validateReleaseEnvelope(s, context('stable', start + 24 * 3600000)).eligibleAt, start + 86400000)
+      assert.throws(() => rc.validateReleaseEnvelope(s, context('stable', start + 24 * 3600000 + 300001)), /fresh|新鲜/)
+    })
+    check('candidate: 恢复幂等且拒绝证据分叉与倒时钟', () => {
+      const s = add(make(), start), event = s.events[0]
+      assert.deepEqual(rc.appendEvidence(s, event, context('probe', start)), s)
+      assert.throws(() => add(s, start - 1), /time|时钟|顺序/)
+      assert.equal(rc.validateReleaseEnvelope(JSON.parse(JSON.stringify(mature())), context('stable', start + 86400000)).health, 'healthy')
+    })
+    check('close: 只有 stable registry/GitHub tag/release 与 prod-main PR 同步齐备才允许', () => {
+      let state = mature()
+      assert.throws(() => rc.validateReleaseEnvelope(state, context('close', start + 86400000)), /close/)
+      const event = (kind, fields, at) => sign(kind, { candidateId: state.candidate.payload.id, sequence: state.events.length + 1, previousEventDigest: rc.envelopeDigest(state.events.at(-1)), observedAt: at, ...fields })
+      const stable = { registryIntegrity: sri, businessDigest: 'd'.repeat(64), tagSha: sha, githubRelease: true, install: true, windowsSmoke: true }
+      state = rc.appendEvidence(state, event('stable-intent', { operationId: rc.digest({ candidateId: state.candidate.payload.id, phase: 'stable' }), registryBefore: { formalAbsent: true, latest: '1.2.2' }, packageIntegrity: sri, prodSha: sha, testedTree: tree, checks }, start + 86400001), context('probe', start + 86400001))
+      assert.throws(() => rc.appendEvidence(state, event('stable', { ...stable, tagSha: 'f'.repeat(40) }, start + 86400002), context('probe', start + 86400002)), /stable/)
+      const stableAt = start + 3 * 86400000
+      state = rc.appendEvidence(state, event('stable', { ...stable, intentDigest: rc.envelopeDigest(state.events.at(-1)) }, stableAt), context('probe', stableAt))
+      assert.throws(() => rc.validateReleaseEnvelope(state, context('close', stableAt + 1)), /close/)
+      const close = { registryIntegrity: sri, tagSha: sha, githubRelease: true, prodSha: sha, mainTree: tree, mainPrMerged: true }
+      assert.throws(() => rc.appendEvidence(state, event('close', { ...close, mainPrMerged: false }, stableAt + 1), context('probe', stableAt + 1)), /close/)
+      state = rc.appendEvidence(state, event('close', close, stableAt + 1), context('probe', stableAt + 1))
+      assert.equal(rc.validateReleaseEnvelope(state, context('close', stableAt + 1)).closeReady, true)
+    })
+    check('npm: 缺凭据、非 E404、冲突均无发布副作用', () => {
+      let publishes = 0
+      const f = fixture('candidate-registry', '1.2.3-canary.1')
+      const integrity = rc.packageIntegrity(readFileSync(f.archive))
+      const runner = mode => (cmd, args) => {
+        if (args[0] === 'view') return mode === 'same' ? { status: 0, stdout: JSON.stringify(integrity), stderr: '' } : { status: 1, stdout: JSON.stringify({ error: { code: mode } }), stderr: '' }
+        publishes++; return { status: 0, stdout: '', stderr: '' }
+      }
+      assert.throws(() => rc.publishPackage({ file: f.archive, version: '1.2.3-canary.1', tag: 'canary', token: '', run: runner('E404') }), /NPM_TOKEN/)
+      for (const code of ['E401', 'ECONNRESET']) assert.throws(() => rc.publishPackage({ file: f.archive, version: '1.2.3-canary.1', tag: 'canary', token: 'synthetic', run: runner(code) }), /registry/)
+      assert.equal(publishes, 0)
+      assert.throws(() => rc.publishPackage({ file: f.archive, version: '1.2.3', tag: 'latest', token: 'synthetic', run: runner('same') }), /version/)
+      assert.equal(rc.publishPackage({ file: f.archive, version: '1.2.3-canary.1', tag: 'canary', token: 'synthetic', run: runner('same') }).existing, true)
+      assert.equal(publishes, 0)
+      for (const value of ['"sha512-wrong"', '', 'not-json']) assert.throws(() => rc.publishPackage({ file: f.archive, version: '1.2.3-canary.1', tag: 'canary', token: 'synthetic', run: () => ({ status: 0, stdout: value, stderr: '' }) }), /integrity/)
+      const log = []
+      rc.publishPackage({ file: f.archive, version: '1.2.3-canary.1', tag: 'canary', token: 'synthetic', run: (cmd, args) => { log.push(args); return runner('E404')(cmd, args) } })
+      assert.equal(log.at(-1)[log.at(-1).indexOf('--tag') + 1], 'canary')
+      assert.equal(log.filter(args => args[0] === 'publish').length, 1)
+    })
+    check('payload: 实际 tgz 比较只允许 package.json version 差异', () => {
+      const a = fixture('payload-a', '1.2.3'), b = fixture('payload-b', '1.2.3-canary.1')
+      // 两个包使用相同的业务数据，mtime/gzip metadata 不属于业务内容。
+      writeFileSync(path.join(b.dir, 'src/package/padding.bin'), readFileSync(path.join(a.dir, 'src/package/padding.bin')))
+      assert.equal(run(bash, ['-c', 'tar -czf fixture.tgz -C src package'], b.dir).status, 0)
+      assert.equal(rc.comparePayloads(readFileSync(a.archive), readFileSync(b.archive)).equal, true)
+      writeFileSync(path.join(b.dir, 'src/package/payload.txt'), 'business drift')
+      assert.equal(run(bash, ['-c', 'tar -czf fixture.tgz -C src package'], b.dir).status, 0)
+      assert.throws(() => rc.comparePayloads(readFileSync(a.archive), readFileSync(b.archive)), /business|业务/)
+    })
+    const { createReleaseClient } = await import('./release-candidate-cli.mjs')
+    check('durable candidate: 原生草稿/内容寻址资产恢复相同投影，分叉或来源伪造拒绝', () => {
+      const state = mature()
+      const stored = { id: 77, name: `orca-rc:${state.candidate.payload.id}`, draft: true, prerelease: true, tag_name: 'v1.2.3-canary.1', body: JSON.stringify({ ...state, events: [] }) }
+      const assets = state.events.map((e, i) => ({ id: i + 1, name: `e-${String(i + 1).padStart(6, '0')}-${rc.envelopeDigest(e)}.json`, size: 1000 }))
+      let tamper = false
+      const client = createReleaseClient({ clock: () => start + 86400000, env: { GH_TOKEN: 'synthetic', RELEASE_TRUSTED_KEYS: JSON.stringify(trustedKeys) }, run: (bin, args) => {
+        const endpoint = args[1]
+        if (endpoint.includes('/git/ref/tags/')) return { status: 0, stdout: 'HTTP/2.0 200 OK\n\n' + JSON.stringify({ ref: 'refs/tags/v1.2.3-canary.1', object: { type: 'commit', sha } }) }
+        if (endpoint.includes('/releases/77/assets?')) return { status: 0, stdout: JSON.stringify(assets) }
+        const id = Number(endpoint.split('/').at(-1))
+        if (endpoint.includes('/releases/assets/')) { const e = structuredClone(state.events[id - 1]); if (tamper && id === 2) e.payload.status = 'unknown'; return { status: 0, stdout: JSON.stringify(e) } }
+        throw new Error('Unexpected external command')
+      } })
+      const identity = { repo: issuer.repo, prodSha: sha, testedTree: tree, checks }
+      assert.deepEqual(client.readCandidate(stored, identity), state)
+      assert.deepEqual(client.readCandidate(stored, identity), state)
+      tamper = true
+      assert.throws(() => client.readCandidate(stored, identity), /content identity|signature/)
+      assert.throws(() => client.readCandidate({ ...stored, draft: false }, identity), /origin/)
+    })
+    for (const mode of ['lightweight', 'annotated', 'nested', 'mismatch', 'annotated-mismatch', 'missing', 'wrong-ref', 'unknown', 'bad-sha', 'missing-object', 'annotation-mismatch', 'annotation-missing', 'annotation-error', 'unexpected-type', 'cycle', 'depth', 'moved', 'query-error']) check(`native tag identity: ${mode}`, () => {
+      const state = make(), version = state.candidate.payload.canaryVersion, ref = `refs/tags/v${version}`
+      const stored = { id: 77, name: `orca-rc:${state.candidate.payload.id}`, draft: true, prerelease: true, tag_name: `v${version}`, body: JSON.stringify(state) }
+      const first = '1'.repeat(40), second = '2'.repeat(40)
+      let object = { type: 'commit', sha }, reads = 0
+      const annotations = new Map([[first, { sha: first, object: { type: 'commit', sha } }], [second, { sha: second, object: { type: 'commit', sha } }]])
+      if (['annotated', 'nested', 'annotated-mismatch', 'annotation-mismatch', 'annotation-missing', 'annotation-error', 'unexpected-type', 'cycle', 'depth', 'moved'].includes(mode)) object = { type: 'tag', sha: first }
+      if (mode === 'nested') annotations.get(first).object = { type: 'tag', sha: second }
+      if (mode === 'mismatch') object.sha = 'f'.repeat(40)
+      if (mode === 'annotated-mismatch') annotations.get(first).object.sha = 'f'.repeat(40)
+      if (mode === 'unknown') object.type = 'tree'
+      if (mode === 'bad-sha') object.sha = 'unknown'
+      if (mode === 'missing-object') object = undefined
+      if (mode === 'annotation-mismatch') annotations.get(first).sha = second
+      if (mode === 'annotation-missing') annotations.delete(first)
+      if (mode === 'unexpected-type') annotations.get(first).object.type = 'blob'
+      if (mode === 'cycle') annotations.get(first).object = { type: 'tag', sha: first }
+      if (mode === 'depth') for (let i = 1; i <= 10; i++) annotations.set(String(i).repeat(40).slice(0, 40), { sha: String(i).repeat(40).slice(0, 40), object: { type: 'tag', sha: String(i + 1).repeat(40).slice(0, 40) } })
+      const client = createReleaseClient({ clock: () => start, env: { GH_TOKEN: 'synthetic', RELEASE_TRUSTED_KEYS: JSON.stringify(trustedKeys) }, run: (bin, args) => {
+        assert.equal(bin, 'gh'); assert.equal(args[0], 'api')
+        if (args.includes('--method')) assert.equal(args[args.indexOf('--method') + 1], 'GET', 'tag verification must never move/delete/create refs')
+        const endpoint = args[1]
+        if (endpoint === `repos/${issuer.repo}/git/ref/tags/v${version}`) {
+          reads++
+          if (mode === 'missing' || mode === 'query-error') return { status: 1, stdout: `HTTP/2.0 ${mode === 'missing' ? '404 Not Found' : '500 Unknown'}\n\n{}` }
+          return { status: 0, stdout: 'HTTP/2.0 200 OK\n\n' + JSON.stringify({ ref: mode === 'wrong-ref' ? 'refs/tags/v9.9.9' : ref, object: mode === 'moved' && reads > 1 ? { type: 'commit', sha: 'f'.repeat(40) } : object }) }
+        }
+        if (endpoint.startsWith(`repos/${issuer.repo}/git/tags/`)) {
+          if (mode === 'annotation-error') return { status: 1, stdout: '{"message":"unknown"}' }
+          return { status: 0, stdout: JSON.stringify(annotations.get(endpoint.split('/').at(-1)) || null) }
+        }
+        assert.equal(endpoint, `repos/${issuer.repo}/releases/77/assets?per_page=100&page=1`)
+        return { status: 0, stdout: '[]' }
+      } })
+      const read = () => client.readCandidate(stored, { repo: issuer.repo, prodSha: sha, testedTree: tree, checks })
+      if (['lightweight', 'annotated', 'nested'].includes(mode)) { assert.deepEqual(read(), state); assert.equal(reads, 2, 're-read exact ref after dereferencing') }
+      else assert.throws(read, /tag|GitHub|JSON/, `unknown/mismatched ${mode} tag must fail closed`)
+    })
   }
-  const metadataScript = workflowRun('Resolve release metadata')
-  function metadata(version, tag, event = 'workflow_dispatch') {
-    const dir = mkdtempSync(path.join(temp, 'metadata-'))
-    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ version }))
-    const script = path.join(dir, 'metadata.sh')
-    const output = path.join(dir, 'output.txt')
-    writeFileSync(script, metadataScript)
-    const result = run(bash, ['-e', '-o', 'pipefail', script], dir, { GITHUB_OUTPUT: output, INPUT_TAG: tag, EVENT_NAME: event, REF_TYPE: 'tag', REF_NAME: tag })
-    return { ...result, metadata: existsSync(output) ? readFileSync(output, 'utf8') : '' }
-  }
-  for (const [version, tag, event, rejected] of [
-    ['1.2.3', '', 'workflow_dispatch', false],
-    ['1.2.3-beta.1', 'v1.2.3-beta.1', 'push', false],
-    ['1.2.3', 'v9.9.9', 'workflow_dispatch', true],
-    ['1.2.3', 'v9.9.9', 'push', true],
-    ['1.2.3', '1.2.3', 'workflow_dispatch', true],
-  ]) check(`metadata: ${event} ${tag || '自动标签'} ${rejected ? '拒绝不匹配版本' : '输出正确版本'}`, () => {
-    const result = metadata(version, tag, event)
-    if (rejected) {
-      assert.equal(result.status, 1, result.output)
-      assert.match(result.output, /与 package\.json 版本 .* 不匹配/)
-      assert.equal(result.metadata, '', '失败时不得输出可供发布使用的 metadata')
-    } else {
-      assert.equal(result.status, 0, result.output)
-      assert.match(result.metadata, new RegExp(`^tag=v${version.replaceAll('.', '\\.')}\\r?$`, 'm'))
-      assert.match(result.metadata, new RegExp(`^prerelease=${version.includes('-')}\\r?$`, 'm'))
+  const cli = path.join(root, 'scripts/release-candidate-cli.mjs')
+  check('CLI: 无显式 phase/ref、凭据与可信来源必须失败', () => {
+    assert.ok(existsSync(cli), '缺少生产 CLI')
+    for (const args of [[], ['workflow'], ['workflow', '--phase', 'stable', '--ref', 'prod'], ['verify-state', '--state', path.join(temp, 'forged.json'), '--phase', 'stable', '--now', '9999999999999']]) {
+      const result = run(process.execPath, [cli, ...args], temp, { GITHUB_TOKEN: '', GH_TOKEN: '', RELEASE_TRUSTED_KEYS: '', NPM_TOKEN: '' })
+      assert.notEqual(result.status, 0)
     }
   })
-  const publishScript = workflowRun('Publish to npm with provenance (when NPM_TOKEN secret is configured)')
-    .replaceAll('${{ steps.pack.outputs.tarball }}', 'fixture.tgz')
-    .replaceAll('${{ steps.meta.outputs.version }}', '1.2.3')
-    .replaceAll('${{ steps.meta.outputs.prerelease }}', 'false')
-  function publish(mode, { prerelease = false, token = 'fixture-only-not-a-credential' } = {}) {
-    const f = fixture(`npm-${mode}-${prerelease}-${token ? 'token' : 'none'}`)
-    mkdirSync(path.join(f.dir, 'dist'))
-    writeFileSync(path.join(f.dir, 'dist/fixture.tgz'), readFileSync(f.archive))
-    const integrity = 'sha512-' + createHash('sha512').update(readFileSync(f.archive)).digest('base64')
-    stub(f.bin, 'npm', `const fs=require('node:fs'); const a=process.argv.slice(2); fs.appendFileSync(process.env.PB_LOG,JSON.stringify(a)+'\\n'); if(a[0]==='view') { if(process.env.PB_MODE==='missing') { console.log(JSON.stringify({error:{code:'E404'}})); process.exit(1) } if(process.env.PB_MODE==='auth'||process.env.PB_MODE==='network') { console.error(JSON.stringify({error:{code:process.env.PB_MODE==='auth'?'E401':'ECONNRESET',summary:'E404 appears only in explanatory text'}})); process.exit(1) } if(process.env.PB_MODE==='malformed') { console.log('not-json'); process.exit(0) } if(process.env.PB_MODE==='empty') process.exit(0); console.log(JSON.stringify(process.env.PB_MODE==='same'?process.env.PB_INTEGRITY:'sha512-wrong')); }`)
-    const preload = path.join(f.dir, 'npm-stub.cjs')
-    // Windows Node 无法直接 spawn 无扩展名的 shell 桩；将 npm 进程路由到同一个可执行 Node 桩。
-    writeFileSync(preload, `const cp=require('node:child_process'); const original=cp.spawnSync; cp.spawnSync=function(command,args,options){ if(command==='npm') return original(process.execPath,[${JSON.stringify(path.join(f.bin, 'npm.cjs'))},...args],options); return original(command,args,options) };`)
-    const script = path.join(f.dir, 'publish.sh')
-    writeFileSync(script, publishScript)
-    const result = run(bash, ['-e', '-o', 'pipefail', '-c', `export PATH=${quote(shellPath(f.bin))}:$PATH; [ "$(command -v npm)" = ${quote(shellPath(path.join(f.bin, 'npm')))} ] || exit 97; source ${quote(script)}`], f.dir, { ...f.env, NODE_OPTIONS: `--require ${JSON.stringify(preload)}`, PB_MODE: mode, PB_INTEGRITY: integrity, NPM_TOKEN: token, NODE_AUTH_TOKEN: token, RELEASE_VERSION: '1.2.3', RELEASE_PRERELEASE: String(prerelease), RELEASE_TARBALL: 'fixture.tgz' })
-    return { ...result, log: existsSync(f.log) ? readFileSync(f.log, 'utf8') : '' }
+  if (existsSync(cli)) {
+    const { createReleaseClient, commandRun } = await import('./release-candidate-cli.mjs')
+    const awaitableReleaseModule = await import('./release-candidate.mjs')
+    check('native PR chain: feature -> dev -> test -> prod 每个实际 head 均须经 PR', () => {
+      const rc = awaitableReleaseModule, repo = rc.REPO, heads = ['a', 'b', 'c', 'd'].map(s => s.repeat(40)), tree = 'e'.repeat(40)
+      const stages = ['prod', 'test', 'dev'], sources = ['test', 'dev', 'agent/fixture']
+      let mode = 'valid'
+      const client = createReleaseClient({ env: { GH_TOKEN: 'synthetic' }, run: (bin, args) => {
+        const url = args[1].split('?')[0]
+        let value
+        if (url.endsWith('/git/ref/heads/prod')) value = { object: { sha: heads[0] } }
+        else if (url.includes('/git/commits/')) value = { tree: { sha: mode === 'drift' && url.endsWith(heads[3]) ? 'f'.repeat(40) : tree } }
+        else if (url.includes('/commits/') && url.endsWith('/pulls')) { const i = heads.indexOf(url.split('/').at(-2)); value = mode === `missing-${stages[i]}` ? [] : [{ number: i + 1, base: { ref: stages[i] }, merge_commit_sha: heads[i], merged_at: '2026-01-01' }] }
+        else if (url.includes('/pulls/')) { const i = Number(url.split('/').at(-1)) - 1; value = { number: i + 1, merged: true, merge_commit_sha: heads[i], base: { ref: stages[i], repo: { full_name: repo } }, head: { ref: mode === 'wrong-source' && i === 1 ? 'main' : sources[i], sha: heads[i + 1], repo: { full_name: repo } } } }
+        else if (url.includes('/workflows/ci.yml/runs')) value = { workflow_runs: [{ id: 9, head_sha: heads[0], head_branch: 'prod', event: 'push', repository: { full_name: repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
+        else if (url.endsWith('/runs/9/jobs')) value = { jobs: rc.REQUIRED_CHECKS.map(name => ({ name, head_sha: heads[0], status: 'completed', conclusion: 'success' })) }
+        else throw new Error('unexpected native PR query')
+        return { status: 0, stdout: JSON.stringify(value) }
+      } })
+      assert.equal(client.production(heads[0]).testedTree, tree)
+      for (mode of ['missing-prod', 'missing-test', 'missing-dev', 'wrong-source', 'drift']) assert.throws(() => client.production(heads[0]), /PR|tree|direction/)
+    })
+    check('workflow: 实际 CLI phase/ref 必须匹配已持久化 dispatch tuple', () => {
+      const rc = awaitableReleaseModule, request = rc.dispatchIdentity({ operationId: '1'.repeat(64), phase: 'qa', ref: 'a'.repeat(40) })
+      const client = createReleaseClient({ env: { RELEASE_OPERATION_ID: request.operationId, RELEASE_OPERATION_KEY: request.operationKey }, run: () => { throw new Error('must reject before native query') } })
+      assert.throws(() => client.workflow({ phase: 'stable', ref: request.ref, candidate: '1.2.3-canary.1' }), /operation|dispatch/)
+    })
+    check('native dispatch recovery: 丢失回执唯一匹配；旧/未知/冲突 run 一律 UNKNOWN', () => {
+      const rc = awaitableReleaseModule, request = rc.dispatchIdentity({ operationId: '1'.repeat(64), phase: 'stable', ref: 'a'.repeat(40), candidate: '1.2.3-canary.1', qaRun: '', canaryNumber: '' }), workflowSha = 'c'.repeat(40)
+      let mode = 'unique'
+      const row = () => ({ id: 123, repository: { full_name: mode === 'foreign' ? 'other/repo' : 'qianxi-00/dsh-paper-workbench' }, path: '.github/workflows/release.yml', event: 'workflow_dispatch', head_branch: 'main', head_sha: workflowSha, display_title: mode === 'missing' ? 'Release' : mode === 'marker-conflict' ? request.marker + '-x' : request.marker, created_at: mode === 'old' ? '2025-01-01T00:00:00Z' : '2026-01-01T00:00:01Z', status: mode === 'pending' ? 'queued' : mode === 'bad-status' ? 'unknown' : 'completed', conclusion: 'success' })
+      const client = createReleaseClient({ env: { GH_TOKEN: 'synthetic' }, clock: () => Date.parse('2026-01-01T00:10:00Z'), run: (bin, args) => {
+        if (args[0] === 'api' && args[1].includes('/workflows/release.yml/runs')) return { status: 0, stdout: JSON.stringify({ workflow_runs: mode === 'unknown' ? [] : mode === 'duplicate' ? [row(), { ...row(), id: 124 }] : [row()] }) }
+        if (args[0] === 'api' && args[1].endsWith('/runs/123')) return { status: 0, stdout: JSON.stringify(row()) }
+        if (args[0] === 'api' && args[1].includes('/runs/123/jobs')) return { status: 0, stdout: JSON.stringify({ jobs: mode === 'pending' ? [] : [{ name: 'Validate explicit release request', status: 'completed', conclusion: mode === 'bad-guard' ? 'failure' : 'success' }] }) }
+        if (args[0] === 'run' && args[1] === 'download') { if (mode === 'missing-artifact') return { status: 1, stdout: '' }; const dir = args[args.indexOf('--dir') + 1]; writeFileSync(path.join(dir, 'release-request.json'), JSON.stringify(mode === 'conflict' ? { ...request, phase: 'probe' } : request)); return { status: 0, stdout: '' } }
+        throw new Error('unexpected synthetic native request')
+      } })
+      const recover = () => client.recoverDispatch({ request, workflowSha, notBefore: '2026-01-01T00:00:00Z' })
+      assert.equal(recover().status, 'CONFIRMED')
+      assert.equal(client.recoverDispatch({ request, workflowSha, notBefore: '2026-01-01T00:00:01.123Z' }).status, 'CONFIRMED')
+      mode = 'pending'; assert.deepEqual(recover(), { status: 'PENDING', runId: 123, marker: request.marker, authorized: false })
+      for (mode of ['missing', 'old', 'unknown', 'duplicate', 'conflict', 'foreign', 'marker-conflict', 'bad-status', 'bad-guard', 'missing-artifact']) assert.throws(recover, /UNKNOWN/)
+    })
+    check('npm child isolation: 缓存只写受控临时目录并在退出后清理', () => {
+      const result = commandRun('npm', ['config', 'get', 'cache'])
+      assert.equal(result.status, 0)
+      const cache = path.resolve(result.stdout.trim())
+      assert.ok(cache.startsWith(path.join(os.tmpdir(), 'pb-release-npm-cache-')))
+      assert.equal(existsSync(cache), false)
+    })
+    check('CLI native CI: 最新 run skipped/cancelled 不能由旧 success 覆盖', () => {
+      const sha = 'a'.repeat(40), tree = 'b'.repeat(40)
+      for (const conclusion of ['skipped', 'cancelled', 'failure', 'unknown']) {
+        const client = createReleaseClient({ env: { GH_TOKEN: 'synthetic' }, run: (bin, args) => ({ status: 0, stdout: JSON.stringify({ workflow_runs: [{ id: 20, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: 'qianxi-00/dsh-paper-workbench' }, path: '.github/workflows/ci.yml', status: 'completed', conclusion }, { id: 19, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: 'qianxi-00/dsh-paper-workbench' }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }) }) })
+        assert.throws(() => client.currentChecks(sha, tree), /latest exact prod CI/)
+      }
+    })
+    check('实际 npm pack 与 registry 安装路径: tar integrity + Windows shipped-package smoke', () => {
+      const dir = path.join(temp, 'real-install-smoke'); mkdirSync(dir)
+      const packed = commandRun('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', dir], { cwd: root })
+      assert.equal(packed.status, 0, packed.stderr)
+      const meta = JSON.parse(packed.stdout)[0], archive = path.join(dir, meta.filename), integrity = 'sha512-' + createHash('sha512').update(readFileSync(archive)).digest('base64')
+      const version = JSON.parse(readFileSync(path.join(root, 'package.json'))).version
+      let isolatedChild = false, pythonOutput = null
+      const client = createReleaseClient({ env: { ...process.env, RELEASE_PRIVATE_KEY: 'synthetic-signing-key', NPM_TOKEN: 'synthetic-npm-token', GH_TOKEN: 'synthetic-gh-token' }, run: (bin, args, options) => {
+        if (bin === 'npm' && args[0] === 'view') return { status: 0, stdout: JSON.stringify({ name: 'dsh-paper-workbench', version, dist: { integrity } }) }
+        if (bin === 'npm' && args[0] === 'pack') { const dest = args[args.indexOf('--pack-destination') + 1]; writeFileSync(path.join(dest, meta.filename), readFileSync(archive)); return { status: 0, stdout: JSON.stringify([{ filename: meta.filename }]) } }
+        if (args.includes('--input-type=module')) {
+          assert.equal(options.env.RELEASE_PRIVATE_KEY, undefined, 'installed package must not inherit release signer')
+          assert.equal(options.env.NPM_TOKEN, undefined, 'installed package must not inherit publisher credential')
+          assert.equal(options.env.GH_TOKEN, undefined, 'installed package must not inherit GitHub writer credential')
+          isolatedChild = true
+        }
+        if (bin === 'python') {
+          assert.equal(options.env.RELEASE_PRIVATE_KEY, undefined)
+          assert.equal(options.env.RELEASE_QA_PRIVATE_KEY, undefined)
+          assert.equal(options.env.NPM_TOKEN, undefined)
+          assert.equal(options.env.GH_TOKEN, undefined)
+          if (pythonOutput !== null) return { status: 0, stdout: pythonOutput }
+        }
+        return commandRun(bin, args, options)
+      } })
+      if (process.platform === 'win32') { assert.equal(client.smoke(version, integrity).windowsSmoke, true); assert.equal(isolatedChild, true) }
+      else assert.throws(() => client.smoke(version, integrity), /Windows/)
+      assert.throws(() => client.smoke(version, 'sha512-wrong'), /integrity|Windows/)
+      if (process.platform === 'win32') for (const output of ['not JSON', '{"ok":false,"error":"synthetic PDF failure"}', '{"ok":true}', '{"ok":true,"checks":[]}']) {
+        pythonOutput = output
+        assert.throws(() => client.smoke(version, integrity), /Python|PDF|self-test/)
+      }
+    })
+    check('staged canary: 临时真实 Git snapshot 打包，prod formal version/业务树保持不变', () => {
+      const f = fixture('stage-snapshot'), snapshot = path.join(f.dir, 'src/package')
+      for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(run('git', args, snapshot).status, 0)
+      const sha = run('git', ['rev-parse', 'HEAD'], snapshot).stdout.trim(), tree = run('git', ['rev-parse', 'HEAD^{tree}'], snapshot).stdout.trim()
+      const build = path.join(f.dir, 'build'); mkdirSync(build)
+      const client = createReleaseClient()
+      const result = client.packSnapshot(snapshot, { prodSha: sha, testedTree: tree }, '1.2.3-canary.1', build)
+      assert.equal(result.equal, true)
+      assert.equal(JSON.parse(readFileSync(path.join(snapshot, 'package.json'))).version, '1.2.3')
+      assert.equal(run('git', ['status', '--porcelain'], snapshot).stdout.trim(), '')
+      writeFileSync(path.join(snapshot, 'payload.txt'), 'drift')
+      assert.throws(() => client.packSnapshot(snapshot, { prodSha: sha, testedTree: tree }, '1.2.3-canary.1', build), /clean/)
+    })
+    if (process.platform === 'win32') check('生产 CLI/native 协议: existing tag + Release target_commitish main、stable 恢复/close 与原安全门禁', () => {
+      const rc = awaitableReleaseModule
+      function fixtureClient(mode) {
+        const dir = mkdtempSync(path.join(temp, 'workflow-')), snapshot = path.join(dir, 'snapshot'), build = path.join(dir, 'build')
+        mkdirSync(snapshot); mkdirSync(build)
+        const archive = path.join(dir, 'source.tar')
+        assert.equal(commandRun('git', ['archive', '--format=tar', '--output', archive, 'HEAD'], { cwd: root }).status, 0)
+        assert.equal(commandRun('tar', ['-xf', archive, '-C', snapshot]).status, 0)
+        for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(commandRun('git', args, { cwd: snapshot }).status, 0)
+        const sha = commandRun('git', ['rev-parse', 'HEAD'], { cwd: snapshot }).stdout.trim(), tree = commandRun('git', ['rev-parse', 'HEAD^{tree}'], { cwd: snapshot }).stdout.trim()
+        const formal = JSON.parse(readFileSync(path.join(snapshot, 'package.json'))).version, canary = `${formal}-canary.91`, start = Date.parse('2026-01-01T00:00:00Z')
+        const qa = generateKeyPairSync('ed25519'), releaseKey = generateKeyPairSync('ed25519'), issuer = { repo: 'qianxi-00/dsh-paper-workbench', workflow: '.github/workflows/release.yml', runId: 123, runAttempt: 1, sha: 'c'.repeat(40) }
+        const trustedKeys = { qa: { role: 'qa', publicKey: qa.publicKey.export({ type: 'spki', format: 'pem' }) }, release: { role: 'release', publicKey: releaseKey.publicKey.export({ type: 'spki', format: 'pem' }) } }
+        const checks = { repo: issuer.repo, sha, tree, runId: 456, workflowPath: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', jobs: ['ubuntu-latest', 'windows-latest', 'macos-latest'].flatMap(os => ['20', '22'].map(v => ({ name: `${os} / Node ${v}`, status: 'completed', conclusion: 'success', headSha: sha }))) }
+        const pack = createReleaseClient().packSnapshot(snapshot, { prodSha: sha, testedTree: tree }, canary, build)
+        const signing = { keyId: 'release', issuer, privateKey: releaseKey.privateKey }
+        const qaEvidence = rc.signEnvelope('qa', { repo: issuer.repo, prodSha: sha, testedTree: tree, verdict: 'PASS', checks, commands: [{ command: 'npm test', exitCode: 0 }], observedAt: start - 1 }, { keyId: 'qa', issuer: { ...issuer, runId: 124 }, privateKey: qa.privateKey })
+        let state = rc.createCandidate({ repo: issuer.repo, prodSha: sha, testedTree: tree, formalVersion: formal, canaryVersion: canary, qaEvidence, packageIntegrity: pack.packageIntegrity, businessDigest: pack.businessDigest, lastStable: { version: '0.0.1', sha: 'e'.repeat(40), integrity: pack.packageIntegrity.stable } }, { ...signing, trustedKeys, checks, now: start })
+        let candidate = { id: 10, tag_name: `v${canary}`, name: `orca-rc:${state.candidate.payload.id}`, target_commitish: 'main', draft: true, prerelease: true, body: JSON.stringify(state), assets: [] }
+        let now = start + 86400000 + 1000, currentProd = sha, publishes = 0, lost = mode === 'lost-receipt', crashAfterRelease = mode === 'release-crash', nextAsset = 100, nextRelease = 20, stableCreates = 0
+        const stored = new Map(), readback = new Set(), releases = [candidate], tags = new Map([[`v${canary}`, sha], ['v0.0.1', 'e'.repeat(40)]]), registry = new Map([[canary, { version: canary, name: 'dsh-paper-workbench', dist: { integrity: pack.packageIntegrity.canary } }], ['0.0.1', { version: '0.0.1', name: 'dsh-paper-workbench', dist: { integrity: pack.packageIntegrity.stable } }]])
+        let latest = '0.0.1'
+        const storeEvent = event => { const id = nextAsset++, name = `e-${String(event.payload.sequence).padStart(6, '0')}-${rc.envelopeDigest(event)}.json`, bytes = Buffer.from(JSON.stringify(event)); stored.set(id, bytes); candidate.assets.push({ id, name, size: bytes.length }) }
+        for (let h = 0; h <= 24; h += 2) {
+          const event = rc.signEnvelope('probe', { candidateId: state.candidate.payload.id, sequence: state.events.length + 1, previousEventDigest: rc.envelopeDigest(state.events.at(-1) || state.candidate), observedAt: start + h * 3600000, registryIntegrity: pack.packageIntegrity.canary, install: true, windowsSmoke: true, platform: 'win32', status: 'healthy' }, signing)
+          state = rc.appendEvidence(state, event, { phase: 'probe', repo: issuer.repo, prodSha: sha, testedTree: tree, checks, trustedKeys, now }); storeEvent(event)
+        }
+        if (mode.startsWith('fresh-canary')) { releases.length = 0; tags.delete(`v${canary}`); registry.delete(canary) }
+        if (mode === 'tag-conflict') tags.set(`v${formal}`, 'f'.repeat(40))
+        const annotated = new Map(), mainSha = '9'.repeat(40)
+        if (mode === 'annotated' || mode === 'fresh-canary-annotated') for (const [i, [name, commitSha]] of [...tags, [`v${formal}`, sha]].entries()) {
+          const id = String(i + 1).repeat(40)
+          tags.set(name, { type: 'tag', sha: id }); annotated.set(id, { sha: id, object: { type: 'commit', sha: commitSha } })
+        }
+        const env = { ...process.env, GH_TOKEN: 'synthetic', NPM_TOKEN: 'synthetic', RELEASE_TRUSTED_KEYS: JSON.stringify(trustedKeys), RELEASE_KEY_ID: 'release', RELEASE_PRIVATE_KEY: releaseKey.privateKey.export({ type: 'pkcs8', format: 'pem' }), GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: issuer.repo, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', GITHUB_WORKFLOW_REF: `${issuer.repo}/.github/workflows/release.yml@refs/heads/main`, GITHUB_SHA: issuer.sha, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1' }
+        const promotionHeads = [sha, 'a'.repeat(40), 'b'.repeat(40), 'd'.repeat(40)], promotionBases = ['prod', 'test', 'dev'], promotionSources = ['test', 'dev', 'agent/fixture']
+        let dispatchRequest
+        const selectPhase = (phase, extra = {}) => {
+          dispatchRequest = rc.dispatchIdentity({ operationId: rc.digest({ mode, phase }), phase, ref: sha, candidate: phase === 'canary' ? '' : canary, qaRun: phase === 'canary' ? '123' : '', canaryNumber: phase === 'canary' ? '92' : '', ...extra })
+          Object.assign(env, { RELEASE_OPERATION_ID: dispatchRequest.operationId, RELEASE_OPERATION_KEY: dispatchRequest.operationKey, RELEASE_PHASE: phase, RELEASE_REF: sha, RELEASE_CANDIDATE: dispatchRequest.candidate, RELEASE_QA_RUN: dispatchRequest.qaRun, RELEASE_CANARY_NUMBER: dispatchRequest.canaryNumber })
+        }
+        const nativeRun = () => ({ id: 123, repository: { full_name: issuer.repo }, path: issuer.workflow, event: 'workflow_dispatch', head_branch: 'main', head_sha: issuer.sha, run_attempt: 1, display_title: dispatchRequest.marker, created_at: '2026-01-02T00:00:00Z', status: 'in_progress', conclusion: null })
+        const client = createReleaseClient({ env, clock: () => now, run: (bin, args, options = {}) => {
+          const ok = value => ({ status: 0, stdout: Buffer.isBuffer(value) && options.encoding === null ? value : typeof value === 'string' ? value : JSON.stringify(value), stderr: '' })
+          if (bin === 'gh') {
+            if (args[0] === 'run' && args[1] === 'download') { const qaDownload = args[args.indexOf('--name') + 1] === 'release-qa'; writeFileSync(path.join(args[args.indexOf('--dir') + 1], qaDownload ? 'qa.json' : 'release-request.json'), JSON.stringify(qaDownload ? qaEvidence : dispatchRequest)); return ok('') }
+            if (args[0] === 'release' && args[1] === 'upload') {
+              const target = releases.find(r => r.tag_name === args[2]), file = args[3], bytes = readFileSync(file), id = nextAsset++, name = path.basename(file)
+              assert.ok(target); assert.ok(!target.assets.some(a => a.name === name), 'asset must not be overwritten')
+              stored.set(id, bytes); target.assets.push({ id, name, size: bytes.length })
+              if (mode === 'stale-fresh' && name.startsWith('e-') && JSON.parse(bytes).kind === 'stable-intent') now += 600001
+              return ok('')
+            }
+            assert.equal(args[0], 'api')
+            const endpoint = args[1], url = endpoint.split('?')[0], method = args.includes('--method') ? args[args.indexOf('--method') + 1] : 'GET', body = options.input ? JSON.parse(options.input) : null
+            let value
+            if (url.endsWith('/git/ref/heads/prod')) value = { object: { sha: currentProd } }
+            else if (url.endsWith('/git/ref/heads/main')) value = { object: { sha: mainSha } }
+            else if (url.includes('/git/commits/')) value = { tree: { sha: tree } }
+            else if (url.endsWith(`/commits/${mainSha}/pulls`)) value = [{ number: 10, base: { ref: 'main' }, merge_commit_sha: mainSha, merged_at: '2026-01-02' }]
+            else if (url.includes('/commits/') && url.endsWith('/pulls')) { const i = promotionHeads.indexOf(url.split('/').at(-2)); value = [{ number: 7 + i, base: { ref: promotionBases[i] }, merge_commit_sha: promotionHeads[i], merged_at: '2026-01-01' }] }
+            else if (url.endsWith('/pulls/10')) value = { number: 10, merged: true, merge_commit_sha: mainSha, base: { ref: 'main', repo: { full_name: issuer.repo } }, head: { ref: 'prod', sha, repo: { full_name: issuer.repo } } }
+            else if (/\/pulls\/[789]$/.test(url)) { const i = Number(url.split('/').at(-1)) - 7; value = { number: 7 + i, merged: true, merge_commit_sha: promotionHeads[i], base: { ref: promotionBases[i], repo: { full_name: issuer.repo } }, head: { ref: promotionSources[i], sha: promotionHeads[i + 1], repo: { full_name: issuer.repo } } } }
+            else if (url.includes('/actions/workflows/ci.yml/runs')) value = { workflow_runs: [{ id: 456, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: issuer.repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
+            else if (url.includes('/actions/workflows/release.yml/runs')) value = { workflow_runs: [nativeRun()] }
+            else if (url.endsWith('/actions/runs/456/jobs')) value = { jobs: checks.jobs.map(j => ({ ...j, head_sha: sha })) }
+            else if (url.endsWith('/actions/runs/123/jobs')) value = { jobs: [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }] }
+            else if (url.endsWith('/actions/runs/123')) value = nativeRun()
+            else if (url.endsWith('/actions/runs/124')) value = { ...nativeRun(), id: 124, status: 'completed', conclusion: 'success' }
+            else if (url.includes('/git/ref/tags/')) { const name = url.split('/tags/')[1], tagged = tags.get(name); value = tagged ? { ref: `refs/tags/${name}`, object: typeof tagged === 'string' ? { type: 'commit', sha: tagged } : tagged } : null }
+            else if (url.includes('/git/tags/')) value = annotated.get(url.split('/').at(-1)) || null
+            else if (url.endsWith('/git/refs') && method === 'POST') { const name = body.ref.replace('refs/tags/', ''); assert.ok(!tags.has(name)); tags.set(name, body.sha); value = { object: { type: 'commit', sha: body.sha } } }
+            else if (url.includes('/releases/assets/')) { const id = Number(url.split('/').at(-1)), bytes = stored.get(id); readback.add(id); return ok(options.encoding === null ? bytes : bytes.toString('utf8')) }
+            else if (/\/releases\/\d+\/assets$/.test(url)) value = releases.find(r => r.id === Number(url.split('/').at(-2))).assets
+            else if (url.includes('/releases/tags/')) { value = releases.find(r => r.tag_name === url.split('/tags/')[1]) || null; if (value && !value.prerelease && crashAfterRelease) { crashAfterRelease = false; throw new Error('synthetic crash after stable release creation') } }
+            else if (url.endsWith('/releases') && method === 'POST') {
+              assert.equal(body.draft, true, 'assets must stage before publication')
+              assert.ok(tags.has(body.tag_name), 'faithful native semantics: tag exists BEFORE Release POST')
+              assert.equal(body.target_commitish, sha, 'controller requests exact SHA but GitHub ignores it for existing tag')
+              value = { ...body, target_commitish: 'main', id: nextRelease++, assets: [] }; releases.push(value)
+              if (body.prerelease) candidate = value; else stableCreates++
+            }
+            else if (/\/releases\/\d+$/.test(url) && method === 'PATCH') { value = releases.find(r => r.id === Number(url.split('/').at(-1))); assert.equal(value.assets.length, 2); assert.ok(value.assets.every(a => readback.has(a.id)), 'assets must be downloaded and verified before draft becomes public'); Object.assign(value, body) }
+            else if (url.endsWith('/releases')) value = releases
+            else throw new Error(`Unexpected synthetic GitHub endpoint ${endpoint}`)
+            if (args.includes('--include')) return value === null ? { status: 1, stdout: 'HTTP/2.0 404 Not Found\n\n{}' } : ok('HTTP/2.0 200 OK\n\n' + JSON.stringify(value))
+            return ok(value)
+          }
+          if (bin === 'npm') {
+            if (args[0] === 'dist-tag') { assert.deepEqual(args.slice(0, 4), ['dist-tag', 'add', 'dsh-paper-workbench@0.0.1', 'latest']); latest = '0.0.1'; return ok('') }
+            if (args[0] === 'view') {
+              if (args.includes('dist-tags')) return ok({ latest, canary })
+              const version = args[1].split('@')[1], meta = registry.get(version)
+              return !meta ? { status: 1, stdout: '{"error":{"code":"E404"}}', stderr: '' } : ok(args.includes('dist.integrity') ? JSON.stringify(meta.dist.integrity) : meta)
+            }
+            if (args[0] === 'publish') {
+              if (args[args.indexOf('--tag') + 1] === 'canary') { assert.equal(JSON.parse(candidate.body).events.length, 0); assert.equal(latest, '0.0.1'); assert.equal(packageIntegrityForTest(readFileSync(args[1])), pack.packageIntegrity.canary); publishes++; registry.set(canary, { name: 'dsh-paper-workbench', version: canary, dist: { integrity: pack.packageIntegrity.canary } }); return ok('') }
+              assert.ok(candidate.assets.some(a => JSON.parse(stored.get(a.id)).kind === 'stable-intent'), 'durable intent must precede npm latest')
+              assert.equal(packageIntegrityForTest(readFileSync(args[1])), pack.packageIntegrity.stable)
+              publishes++; latest = formal; registry.set(formal, { name: 'dsh-paper-workbench', version: formal, dist: { integrity: pack.packageIntegrity.stable } })
+              if (lost) { lost = false; return { status: 1, stdout: '', stderr: 'synthetic lost acknowledgement' } }
+              return ok('')
+            }
+            if (args[0] === 'pack' && args[1]?.startsWith('dsh-paper-workbench@')) {
+              const version = args[1].split('@')[1], src = version === formal ? pack.files.stable : pack.files.canary, dest = args[args.indexOf('--pack-destination') + 1]
+              writeFileSync(path.join(dest, path.basename(src)), readFileSync(src)); return ok([{ filename: path.basename(src) }])
+            }
+            if (args[0] === 'pack' && mode === 'moved-head') currentProd = 'f'.repeat(40)
+          }
+          return commandRun(bin, args, options)
+        } })
+        return { execute: () => { selectPhase('stable'); return client.workflow({ phase: 'stable', ref: sha, candidate: canary, snapshot }) }, newCanary: () => { selectPhase('canary', { canaryNumber: '91', qaRun: '124' }); return client.workflow({ phase: 'canary', ref: sha, snapshot, canaryNumber: '91', qaRun: '124' }) }, another: () => { selectPhase('canary'); return client.workflow({ phase: 'canary', ref: sha, snapshot, canaryNumber: '92', qaRun: '123' }) }, rollback: () => { selectPhase('rollback'); return client.workflow({ phase: 'rollback', ref: sha, candidate: canary, snapshot }) }, close: () => { selectPhase('verify-close'); return client.workflow({ phase: 'verify-close', ref: sha, candidate: canary, snapshot }) }, verifyClose: (state, phase = 'close') => client.verifyState(state, phase), conflict: () => tags.set(`v${formal}`, 'f'.repeat(40)), get publishes() { return publishes }, get stableCreates() { return stableCreates }, advance: () => { now += 3 * 86400000 }, get latest() { return latest }, formal }
+      }
+      const packageIntegrityForTest = bytes => 'sha512-' + createHash('sha512').update(bytes).digest('base64')
+      if (process.platform === 'win32') {
+        const baseline = fixtureClient('fresh-canary'), first = baseline.newCanary()
+        assert.equal(first.projection.health, 'healthy'); assert.equal(first.projection.eligibleAt - first.projection.canaryStartedAt, 86400000)
+        assert.equal(baseline.latest, '0.0.1'); assert.equal(baseline.publishes, 1)
+        assert.equal(baseline.newCanary().projection.canaryStartedAt, first.projection.canaryStartedAt, 'resume must preserve clock and immutable candidate')
+        assert.equal(baseline.publishes, 1)
+        assert.throws(() => baseline.execute(), /24 hours/)
+        const annotatedBaseline = fixtureClient('fresh-canary-annotated').newCanary()
+        assert.equal(annotatedBaseline.projection.lastStable.sha, 'e'.repeat(40), 'candidate records dereferenced previous stable commit, never annotated tag OID')
+        const crash = fixtureClient('lost-receipt')
+        assert.throws(() => crash.another(), /another pending/)
+        assert.equal(crash.publishes, 0)
+        assert.throws(() => crash.execute(), /publish failed|reconcile/)
+        assert.equal(crash.publishes, 1)
+        crash.advance()
+        assert.equal(crash.execute().projection.stable.githubRelease, true)
+        assert.equal(crash.publishes, 1, 'recovery must not publish same version again')
+        assert.equal(crash.rollback().projection.rolledBack.latest, '0.0.1')
+        assert.equal(crash.latest, '0.0.1')
+        assert.equal(crash.publishes, 1, 'rollback must only restore a dist-tag')
+        for (const mode of ['moved-head', 'stale-fresh', 'tag-conflict']) { const gate = fixtureClient(mode); assert.throws(() => gate.execute(), /head|fresh|新鲜|gap|expired|tag/); assert.equal(gate.publishes, 0) }
+        for (const mode of ['lightweight', 'annotated', 'release-crash']) {
+          const gate = fixtureClient(mode)
+          if (mode === 'release-crash') { assert.throws(() => gate.execute(), /synthetic crash after stable release creation/); assert.equal(gate.publishes, 1); assert.equal(gate.stableCreates, 1); gate.advance() }
+          assert.equal(gate.execute().projection.stable.githubRelease, true)
+          assert.equal(gate.stableCreates, 1, 'recovery must reuse the exact existing Release, even when target_commitish is main')
+          assert.equal(gate.publishes, 1, 'recovery must never republish stable')
+          const closed = gate.close()
+          assert.equal(closed.projection.closeReady, true)
+          assert.equal(gate.verifyClose(closed.state).closeReady, true)
+          assert.equal(gate.close().state.events.length, closed.state.events.length, 'close verification is idempotent')
+          gate.conflict()
+          assert.throws(() => gate.close(), /tag\/SHA/)
+          assert.throws(() => gate.verifyClose(closed.state), /tag\/SHA/)
+          assert.throws(() => gate.verifyClose(closed.state, 'stable'), /tag\/SHA/, 'verify-state stable must reconcile a completed stable effect')
+          assert.throws(() => gate.execute(), /tag\/SHA/, 'completed stable recovery must still reconcile actual tag identity')
+          assert.equal(gate.publishes, 1)
+          if (mode === 'annotated') assert.equal(gate.rollback().projection.rolledBack.latest, '0.0.1', 'rollback validates annotated lastStable ref through the same resolver')
+        }
+      }
+    })
+    else console.log('SKIP 生产 CLI/native installed-package end-to-end: requires Windows; pure gates and Windows rejection remain tested on this platform')
   }
-  for (const prerelease of [false, true]) check(`npm: E404 才发布，${prerelease ? '预发布 next' : '稳定版 latest'}`, () => {
-    const result = publish('missing', { prerelease })
-    assert.equal(result.status, 0, result.output)
-    const args = result.log.trim().split('\n').map(JSON.parse).find(a => a[0] === 'publish')
-    assert.ok(args, result.log)
-    assert.equal(args[args.indexOf('--tag') + 1], prerelease ? 'next' : 'latest')
-  })
-  check('npm: 已存在且 integrity 相同才跳过发布', () => {
-    const result = publish('same')
-    assert.equal(result.status, 0, result.output)
-    assert.doesNotMatch(result.log, /"publish"/)
-  })
-  for (const mode of ['different', 'auth', 'network', 'malformed', 'empty']) check(`npm: ${mode} 必须失败且不发布`, () => {
-    const result = publish(mode)
-    assert.notEqual(result.status, 0, result.output)
-    assert.doesNotMatch(result.log, /"publish"/)
-  })
-  check('npm: token 缺失明确说明跳过，且不运行 npm', () => {
-    const result = publish('missing', { token: '' })
-    assert.equal(result.status, 0, result.output)
-    assert.match(result.output, /NPM_TOKEN/)
-    assert.match(result.output, /跳过|skip/i)
-    assert.equal(result.log, '')
-  })
 } finally {
   rmSync(temp, { recursive: true, force: true })
 }
