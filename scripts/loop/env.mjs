@@ -52,13 +52,14 @@ function git(cwd, args) {
 }
 export function validateProject(cwd, registration) {
   need(registration.project === PROJECT && registration.repoId === REPO_ID, 'Wrong registered project')
-  const real = fs.realpathSync(cwd)
+  // Native realpath expands Windows 8.3 short names so the comparison matches Git's long-form toplevel.
+  const real = fs.realpathSync.native(cwd)
   const root = git(real, ['rev-parse', '--show-toplevel'])
   need(same(real, root), 'Command cwd must be registered worktree root')
-  need(registration.registered?.some(w => w.repoId === REPO_ID && w.projectId === PROJECT && w.hostId === 'local' && same(fs.realpathSync(w.path), real)), 'Unregistered project worktree')
+  need(registration.registered?.some(w => w.repoId === REPO_ID && w.projectId === PROJECT && w.hostId === 'local' && same(fs.realpathSync.native(w.path), real)), 'Unregistered project worktree')
   const origin = git(real, ['remote', 'get-url', 'origin'])
   need([`https://github.com/${REPO}.git`, `https://github.com/${REPO}`, `git@github.com:${REPO}.git`].includes(origin), 'Origin mismatch')
-  const source = fs.realpathSync(registration.source)
+  const source = fs.realpathSync.native(registration.source)
   need(same(git(real, ['rev-parse', '--path-format=absolute', '--git-common-dir']), git(source, ['rev-parse', '--path-format=absolute', '--git-common-dir'])), 'Worktree not rooted in registered source repository')
   return real
 }

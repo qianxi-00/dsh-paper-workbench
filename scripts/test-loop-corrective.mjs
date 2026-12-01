@@ -138,7 +138,8 @@ function dispatchFixture() {
     worker: { dispatchId: 'ctx-fixture-child', state: 'ready', stage: 'input_accepted', agentTerminalHandle: 'structworker-fixture-child', worktreeId: `${REPO_ID}::${cwd.replace(/\\/g, '/').replace(/\/$/, '')}`, lastError: null }, handedOnTo: null,
   }
   let messages = []
-  const ctx = { cwd, reg: { ...config, registered: [{ repoId: REPO_ID, projectId: PROJECT, hostId: 'local', path: cwd }] },
+  // The fixture checkout stands in for the registered source so the test does not depend on the owner host's source path.
+  const ctx = { cwd, reg: { ...config, source: cwd, registered: [{ repoId: REPO_ID, projectId: PROJECT, hostId: 'local', path: cwd }] },
     botList: () => Object.values(ROLE_BOTS), botChats: () => chats,
     chatHistory: () => ({ orcaSessionId: leader, kind: 'chat', limited: false, state: 'working', entries: [{ kind: 'message', role: 'user', text: launchText }] }),
     automation: () => leaderAutomation, automationRuns: queried => queried === AUTOMATIONS.Close ? [automationRun] : [],
