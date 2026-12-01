@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { initial, transition, transaction, operationGate, issueCreationPayload, ROLE_SEND_SETTLE_MS } from './loop/state.mjs'
 import { reconcileObservation, botAnswerReceipt, botTaskAssignment, verifyLeaderChat } from './loop/native.mjs'
 import * as native from './loop/native.mjs'
-import { gitHubWriteArgs, runControlled, writeGitHub } from './loop/env.mjs'
+import { gitHubWriteArgs, runControlled, writeGitHub, LIBRARY, ORCA } from './loop/env.mjs'
 import { PROJECT, REPO, REPO_ID, ROLE_BOTS, AUTOMATIONS, REQUIRED_CHECKS, CLAIM_ELIGIBILITY_QUERY, digest } from './loop/protocol.mjs'
 import { main } from './loop/runtime.mjs'
 
@@ -429,9 +429,19 @@ test('issue intent accepts exactly 65536 final characters and rejects one more a
     const before = JSON.stringify(tooBig)
     fs.writeFileSync(path.join(dir, 'state.json'), before)
     assert.throws(() => transaction(dir, tooBig.revision, 'intent', create), /65537.*65536/)
+    // Caller marker is replaced by the final operation marker; measure the persisted body, not that placeholder.
+    assert.throws(() => transaction(dir, tooBig.revision, 'intent', { ...create, marker: 'x' }), /65537.*65536/)
     assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before)
     assert.equal(tooBig.intents[create.id], undefined)
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+test('feature PR preparation checks the final marker and rejects oversized bodies before persistence', () => {
+  const state = closeState(), markerLength = `<!-- orca-loop:${'a'.repeat(64)} -->`.length
+  const input = { id: 'feature-body-limit', kind: 'feature-pr', roundId: 'round-close', body: 'x'.repeat(65536 - 2 - markerLength), marker: 'x' }
+  const op = transition(state, 'intent', input).intents[input.id]
+  assert.equal(`${op.body}\n\n${op.marker}`.length, 65536)
+  assert.throws(() => transition(state, 'intent', { ...input, body: `${input.body}x` }), /65537.*65536/)
+  assert.equal(state.intents[input.id], undefined)
 })
 test('oversized persisted issue is rejected by gate and execute before RUNNING or native queries', async () => {
   const state = openState([finding('limit', 'Limit fixture', ['x'.repeat(70000)])], [])
@@ -498,6 +508,68 @@ test('reconcile refreshes only an absent never-started PREPARED issue in one CAS
     assert.throws(() => transition(done, 'intent', { ...create, id: 'second-after-done' }), /One combined/)
     assert.throws(() => transition(done, 'reconcile', request), /PREPARED|started/)
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+test('public reconcile and execute recover once after the original leader completed an answer, without relaunching the chat', async () => {
+  const cwd = mkdtempSync(path.join(os.tmpdir(), 'loop-late-leader-'))
+  const realSpawnSync = childProcess.spawnSync, realReadFileSync = fs.readFileSync
+  try {
+    execFileSync('git', ['init', '--quiet', cwd])
+    execFileSync('git', ['-C', cwd, 'remote', 'add', 'origin', `https://github.com/${REPO}.git`])
+    const state = legacyIssueState(), request = refreshInput(state), old = state.intents[request.id]
+    state.config.source = cwd // disposable registered checkout, never the owner's real source or sidecar
+    const r = state.rounds[old.roundId], completedChat = { id: r.leaderSessionId, home: false, closed: false, lastSaid: 'Prior completed leader answer' }
+    assert.equal(verifyLeaderChat({ botList: () => Object.values(ROLE_BOTS), botChats: () => [completedChat], chatHistory: () => { throw new Error('bound chat must not re-read launch history') } }, state.config, r.leaderSessionId, state, r.roundId), completedChat)
+    const file = path.join(cwd, 'state.json'), before = JSON.stringify(state)
+    fs.writeFileSync(file, before)
+    let unavailable = true, issues = [{ number: 900005, state: 'closed', body: old.marker, html_url: `https://github.com/${REPO}/issues/900005` }], creates = 0
+    const calls = []
+    fs.readFileSync = (file, ...args) => String(file) === LIBRARY ? JSON.stringify({ env: [{ name: 'GH_TOKEN', value: 'fixture-token-not-real' }] }) : realReadFileSync(file, ...args)
+    childProcess.spawnSync = (command, args, options) => {
+      assert.equal(path.resolve(options.cwd), path.resolve(cwd))
+      if (command === 'git') return realSpawnSync(command, args, options)
+      calls.push([command, args])
+      if (command === ORCA) {
+        // No agent read, chat freshness, role send or launch operation is allowed on this continuation path.
+        assert.deepEqual(args, ['worktree', 'list', '--repo', `id:${REPO_ID}`, '--json'])
+        return { status: 0, stdout: JSON.stringify({ ok: true, result: { worktrees: [{ repoId: REPO_ID, projectId: PROJECT, hostId: 'local', path: cwd }] } }) }
+      }
+      assert.equal(command, 'gh')
+      if (args[0] === 'api') {
+        assert.deepEqual(args, ['api', `repos/${REPO}/issues?state=all&per_page=100`, '--paginate', '--slurp'])
+        return unavailable ? { status: 1, stdout: '' } : { status: 0, stdout: JSON.stringify([issues]) }
+      }
+      assert.deepEqual(args.slice(0, 3), ['issue', 'create', '--repo'])
+      assert.deepEqual(args.slice(-2), ['--body-file', '-'])
+      assert.equal(options.input.endsWith(`<!-- orca-loop:${JSON.parse(realReadFileSync(file, 'utf8')).intents[old.id].key} -->`), true)
+      creates++
+      issues = [{ number: 900006, state: 'open', body: options.input, html_url: `https://github.com/${REPO}/issues/900006` }]
+      return { status: 0, stdout: issues[0].html_url }
+    }
+    syncBuiltinESMExports()
+    const run = (command, input, revision) => main([command, '--dir', cwd, '--input', writeInput(cwd, input), '--expect', String(revision)])
+    await assert.rejects(() => run('reconcile', request, state.revision), /Controlled command failed/)
+    assert.equal(realReadFileSync(file, 'utf8'), before)
+    unavailable = false
+    await assert.rejects(() => run('reconcile', request, state.revision), /ABSENT/)
+    assert.equal(realReadFileSync(file, 'utf8'), before)
+    issues = []
+    // A caller-supplied proof is ignored; native pages remain authoritative.
+    const refreshed = await run('reconcile', { ...request, observation: { status: 'PRESENT' } }, state.revision)
+    assert.equal(refreshed.intents[old.id].preparedRefresh.observation.status, 'ABSENT')
+    assert.equal(refreshed.rounds[r.roundId].leaderObservation.messageDigest, r.leaderObservation.messageDigest)
+    const callCount = calls.length
+    assert.deepEqual(await run('reconcile', request, refreshed.revision), refreshed)
+    assert.equal(calls.length, callCount, 'exact replay needs neither credentials nor native I/O')
+    const done = await run('execute', { id: old.id }, refreshed.revision)
+    assert.equal(done.intents[old.id].status, 'DONE')
+    assert.equal(done.rounds[r.roundId].issueCreated, 900006)
+    await assert.rejects(() => run('execute', { id: old.id }, done.revision), /already created/)
+    assert.equal(creates, 1)
+  } finally {
+    childProcess.spawnSync = realSpawnSync; fs.readFileSync = realReadFileSync
+    syncBuiltinESMExports()
+    rmSync(cwd, { recursive: true, force: true })
+  }
 })
 test('prepared issue refresh rejects started, uncertain, done, present, incomplete, changed-key and second-slot cases', () => {
   const state = legacyIssueState(), op = state.intents[create.id], request = refreshInput(state)

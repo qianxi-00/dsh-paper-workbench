@@ -333,7 +333,9 @@ export function transition(previous, command, input = {}) {
     }
     const key = operationKey(input)
     need(!Object.values(state.intents).some(o => o.key === key), 'Duplicate operation key')
-    state.intents[input.id] = { ...input, key, marker: `<!-- orca-loop:${key} -->`, ownerRunId: r.runId, status: 'PREPARED', ...(input.kind === 'role-question' ? { preparedAt: new Date().toISOString() } : {}) }
+    const prepared = { ...input, key, marker: `<!-- orca-loop:${key} -->`, ownerRunId: r.runId, status: 'PREPARED', ...(input.kind === 'role-question' ? { preparedAt: new Date().toISOString() } : {}) }
+    if (input.kind === 'issue-create' || input.kind === 'feature-pr' || PROMOTION_PRS[input.kind]) assertGitHubBody(prepared)
+    state.intents[input.id] = prepared
   } else if (command === 'start-operation') {
     const op = state.intents[input.id]
     need(op?.status === 'PREPARED' && (op.kind === 'release' || op.reconciledAbsent === true), 'Must query external side effect before execution')
