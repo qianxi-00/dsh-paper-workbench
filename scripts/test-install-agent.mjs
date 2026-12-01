@@ -456,26 +456,33 @@ try {
     }
   })
 
-  await check('.github/workflows/release.yml 语法合法且包含测试门禁、打包、校验与 Release', () => {
+  await check('.github/workflows/release.yml 语法合法且接入显式阶段与受信发布门禁', () => {
     ok(existsSync(RELEASE_YML), '缺少 .github/workflows/release.yml')
     validateWorkflowYaml(RELEASE_YML)
     const yml = readFileSync(RELEASE_YML, 'utf8')
     for (const token of [
-      'v*',
       'workflow_dispatch',
+      'phase:',
+      'ref:',
+      'operation_id:',
+      'operation_key:',
+      'run-name: orca-release/v1:',
+      'dispatch-marker',
+      'release-request.json',
+      'required: true',
       'pymupdf',
       'npm test',
-      'npm pack',
-      'SHA256SUMS.txt',
+      'scripts/release-candidate-cli.mjs',
       'NPM_TOKEN',
-      'npm publish',
-      '--provenance',
+      'RELEASE_TRUSTED_KEYS',
+      'RELEASE_QA_PRIVATE_KEY',
+      'RELEASE_PRIVATE_KEY',
+      'environment: release-qa',
+      'environment: release',
+      'cancel-in-progress: false',
       'id-token: write',
-      'softprops/action-gh-release@v2',
-      'install.ps1',
-      'install.sh',
-      'install-agent.mjs',
-      'SKILL.md',
+      'windows-latest',
+      'release-qa',
     ]) {
       ok(yml.includes(token), 'release.yml 缺少要素：' + token)
     }

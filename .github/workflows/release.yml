@@ -1,260 +1,223 @@
 name: Release
+run-name: orca-release/v1:${{ inputs.operation_key }}
 
+# Explicit dispatch only: GITHUB_TOKEN-created tags cannot trigger another workflow.
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
-      tag:
-        description: 'Release tag (e.g. v0.8.1); leave empty to use v<package.json version>'
+      operation_id:
+        description: '64-hex runtime intent identity, persisted before dispatch'
+        required: true
+        type: string
+      operation_key:
+        description: 'Canonical hash of operation_id and every dispatch input'
+        required: true
+        type: string
+      phase:
+        description: 'Explicit phase; baseline QA precedes the first canary'
+        required: true
+        type: choice
+        options: [qa, canary, probe, stable, verify-close, rollback]
+      ref:
+        description: 'Full 40-character SHA of current prod PR merge commit'
+        required: true
+        type: string
+      candidate:
+        description: 'Existing X.Y.Z-canary.N for later phases'
+        required: false
+        type: string
+      qa_run:
+        description: 'Successful signed QA workflow run ID (new canary only)'
+        required: false
+        type: string
+      canary_number:
+        description: 'Explicit unused canary number (canary phase only)'
         required: false
         type: string
 
 permissions:
   contents: read
+  actions: read
+
+env:
+  RELEASE_OPERATION_ID: ${{ inputs.operation_id }}
+  RELEASE_OPERATION_KEY: ${{ inputs.operation_key }}
+  RELEASE_PHASE: ${{ inputs.phase }}
+  RELEASE_REF: ${{ inputs.ref }}
+  RELEASE_CANDIDATE: ${{ inputs.candidate }}
+  RELEASE_QA_RUN: ${{ inputs.qa_run }}
+  RELEASE_CANARY_NUMBER: ${{ inputs.canary_number }}
+
+concurrency:
+  group: immutable-release-candidate
+  cancel-in-progress: false
 
 jobs:
-  verify:
-    name: Release Gate (Ubuntu / Node 22)
-    runs-on: ubuntu-latest
+  dispatch:
+    name: Validate explicit release request
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Reject ambiguous phase, ref or untrusted workflow branch
+        shell: pwsh
+        env:
+          RELEASE_PHASE: ${{ inputs.phase }}
+          RELEASE_REF: ${{ inputs.ref }}
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Release must dispatch the trusted main workflow' }
+          if ($env:RELEASE_REF -cnotmatch '^[a-f0-9]{40}$') { throw 'Explicit full prod SHA required' }
+          if ($env:RELEASE_PHASE -notin @('qa','canary','probe','stable','verify-close','rollback')) { throw 'Explicit valid phase required' }
+          if ($env:RELEASE_OPERATION_ID -cnotmatch '^[a-f0-9]{64}$' -or $env:RELEASE_OPERATION_KEY -cnotmatch '^[a-f0-9]{64}$') { throw 'Persisted operation identity/key required' }
+          $markerArgs = @('scripts/release-candidate-cli.mjs','dispatch-marker','--phase',$env:RELEASE_PHASE,'--ref',$env:RELEASE_REF,'--operation-id',$env:RELEASE_OPERATION_ID,'--operation-key',$env:RELEASE_OPERATION_KEY,'--out','release-request.json')
+          if ($env:RELEASE_CANDIDATE) { $markerArgs += @('--candidate',$env:RELEASE_CANDIDATE) }
+          if ($env:RELEASE_QA_RUN) { $markerArgs += @('--qa-run',$env:RELEASE_QA_RUN) }
+          if ($env:RELEASE_CANARY_NUMBER) { $markerArgs += @('--canary-number',$env:RELEASE_CANARY_NUMBER) }
+          & node @markerArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-request
+          path: release-request.json
+          retention-days: 30
+  qa:
+    name: Independent baseline / candidate QA
+    needs: dispatch
+    if: github.event.inputs.phase == 'qa' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
     env:
       PYTHONUTF8: '1'
       PB_CI: '1'
-
+      PB_FORCE_SYNTH_SAMPLE: '1'
+      PADDLE_OCR_TOKEN: ''
     steps:
-      - name: Checkout repository
+      - name: Checkout trusted controller
         uses: actions/checkout@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        with:
+          ref: ${{ github.sha }}
+          path: controller
+          persist-credentials: false
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
-      - name: Configure isolated test data directory
-        env:
-          RUNNER_TEMP_DIR: ${{ runner.temp }}
-        run: |
-          node -e "const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path'); const dir = path.join(process.env.RUNNER_TEMP_DIR || os.tmpdir(), 'pb-release-ci-' + Date.now()); fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(process.env.GITHUB_ENV, 'DSH_PAPER_WORKBENCH_DATA=' + dir + '\n');"
-
-      - name: Setup Python 3.12
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-
-      - name: Install Python dependencies (PyMuPDF)
-        run: python -m pip install --upgrade pip pymupdf
-
-      - name: Syntax check (node --check)
-        run: |
-          node -e "
-          const fs = require('node:fs');
-          const path = require('node:path');
-          const { execFileSync } = require('node:child_process');
-          function walk(dir, ext, out = []) {
-            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-              const full = path.join(dir, entry.name);
-              if (entry.isDirectory()) walk(full, ext, out);
-              else if (full.endsWith(ext)) out.push(full);
-            }
-            return out;
-          }
-          const targets = [
-            ...walk('lib', '.js'),
-            ...walk('scripts', '.mjs'),
-            'assets/app/app.js'
-          ];
-          for (const file of targets) {
-            execFileSync(process.execPath, ['--check', file], { stdio: 'inherit' });
-          }
-          "
-
-      - name: Run full test suite
+      - name: Install Python bridge
+        run: python -m pip install pymupdf
+      - name: Validate exact prod source and all six native CI jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REF: ${{ inputs.ref }}
+        run: node --input-type=module -e "import {createReleaseClient} from './controller/scripts/release-candidate-cli.mjs'; createReleaseClient().production(process.env.RELEASE_REF)"
+      - name: Checkout exact QA snapshot
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          path: snapshot
+          persist-credentials: false
+      - name: Isolate test data
+        shell: pwsh
+        run: Add-Content -LiteralPath $env:GITHUB_ENV -Value "DSH_PAPER_WORKBENCH_DATA=$env:RUNNER_TEMP/qa-data"
+      - name: Full independent candidate tests
+        working-directory: snapshot
         run: npm test
-
-      - name: Run agent installer regression tests
-        run: node scripts/test-install-agent.mjs
-
-      - name: Run release safety regression tests
-        run: node scripts/test-release-safety.mjs
-
-      - name: Run JSON fallback DB engine regression
+      - name: Installer and JSON fallback regression
+        working-directory: snapshot
         env:
           PB_DB_ENGINE: json
-        run: node scripts/test-db.mjs
+        run: |
+          node scripts/test-install-agent.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/test-db.mjs
 
-  release:
-    name: Build Tarball & Publish GitHub Release
-    needs: verify
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write
-    env:
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-
+  qa-evidence:
+    name: Sign native QA evidence
+    needs: qa
+    if: github.event.inputs.phase == 'qa' && github.ref == 'refs/heads/main'
+    environment: release-qa
+    runs-on: windows-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
-      - name: Resolve release metadata
-        id: meta
+      - name: Sign only completed independent native QA
         env:
-          INPUT_TAG: ${{ github.event.inputs.tag }}
-          EVENT_NAME: ${{ github.event_name }}
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          VERSION=$(node -p "require('./package.json').version")
-          if [ "${EVENT_NAME}" = "push" ] && [ "${REF_TYPE}" = "tag" ]; then
-            TAG="${REF_NAME}"
-          elif [ -n "${INPUT_TAG}" ]; then
-            TAG="${INPUT_TAG}"
-          else
-            TAG="v${VERSION}"
-          fi
-          if [ "$TAG" != "v${VERSION}" ]; then
-            echo "发布标签 ${TAG} 与 package.json 版本 ${VERSION} 不匹配；请使用 v${VERSION}。" >&2
-            exit 1
-          fi
-          case "$TAG" in
-            *-*) PRERELEASE="true" ;;
-            *) PRERELEASE="false" ;;
-          esac
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
-
-      - name: Pack release tarball & generate SHA256SUMS.txt
-        id: pack
-        run: |
-          mkdir -p dist
-          TARBALL=$(npm pack --pack-destination dist | tail -n 1 | tr -d '\r')
-          echo "tarball=${TARBALL}" >> "$GITHUB_OUTPUT"
-          (cd dist && sha256sum "${TARBALL}" > SHA256SUMS.txt)
-          cat dist/SHA256SUMS.txt
-
-      - name: Publish to npm with provenance (when NPM_TOKEN secret is configured)
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
-          RELEASE_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
-          RELEASE_TARBALL: ${{ steps.pack.outputs.tarball }}
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const os = require('node:os');
-          const path = require('node:path');
-          const { createHash } = require('node:crypto');
-          const { spawnSync } = require('node:child_process');
-          if (!process.env.NPM_TOKEN) {
-            console.log('未配置 NPM_TOKEN，跳过 npm 发布；GitHub Release 将继续。');
-            process.exit(0);
-          }
-          const registry = 'https://registry.npmjs.org';
-          const tarball = path.resolve('dist', process.env.RELEASE_TARBALL);
-          const integrity = 'sha512-' + createHash('sha512').update(fs.readFileSync(tarball)).digest('base64');
-          const view = spawnSync('npm', ['view', `dsh-paper-workbench@${process.env.RELEASE_VERSION}`, 'dist.integrity', '--json', '--registry', registry], { encoding: 'utf8' });
-          if (view.error) throw view.error;
-          if (view.status === 0) {
-            if (JSON.parse(view.stdout) !== integrity) throw new Error('npm 上已有同版本，但 dist.integrity 与本地 tgz 不一致；请核对发布产物。');
-            console.log('npm 上已有相同版本和完整性，安全跳过重复发布。');
-            process.exit(0);
-          }
-          let registryError;
-          for (const text of [view.stdout, view.stderr]) {
-            try { registryError = JSON.parse(text).error; } catch {}
-            if (registryError) break;
-          }
-          if (registryError?.code !== 'E404') {
-            throw new Error('查询 npm 版本失败，停止发布：' + (view.stderr || view.stdout || `exit ${view.status}`));
-          }
-          // npm publish 仅在 registry 明确返回 E404 后执行，不修改用户级 npm 配置。
-          const configDir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'pb-npm-'));
-          const userconfig = path.join(configDir, 'npmrc');
-          try {
-            fs.writeFileSync(userconfig, '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n', { mode: 0o600 });
-            const published = spawnSync('npm', ['publish', tarball, '--access', 'public', '--provenance', '--tag', process.env.RELEASE_PRERELEASE === 'true' ? 'next' : 'latest', '--registry', registry], {
-              stdio: 'inherit', env: { ...process.env, NPM_CONFIG_USERCONFIG: userconfig },
-            });
-            if (published.error) throw published.error;
-            if (published.status !== 0) throw new Error(`npm 发布失败（退出码 ${published.status}），请检查日志后重试。`);
-          } finally {
-            fs.rmSync(configDir, { recursive: true, force: true });
-          }
-          NODE
-
-      - name: Generate bilingual release notes
-        env:
-          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
-          RELEASE_TARBALL: ${{ steps.pack.outputs.tarball }}
-        run: |
-          node -e '
-          const fs = require("node:fs");
-          const tag = process.env.RELEASE_TAG;
-          const tarball = process.env.RELEASE_TARBALL;
-          const lines = [
-            `## dsh-paper-workbench ${tag}`,
-            "",
-            "### Artifacts / 发布产物",
-            `- Package tarball: \`${tarball}\``,
-            "- Integrity checksum: `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS.txt`)",
-            "",
-            "---",
-            "",
-            "### 一行命令快速安装（免 git clone · 中文）",
-            "",
-            "- **Windows PowerShell 5.1+ / pwsh 7**（自动适配 DSH 桌面端与 Web 端）：",
-            "  ```powershell",
-            "  irm https://raw.githubusercontent.com/qianxi-00/dsh-paper-workbench/main/scripts/install.ps1 | iex",
-            "  ```",
-            "- **macOS / Linux / Git Bash**：",
-            "  ```bash",
-            "  curl -fsSL https://raw.githubusercontent.com/qianxi-00/dsh-paper-workbench/main/scripts/install.sh | bash",
-            "  ```",
-            "- **DSH Web CLI / 插件管理页**：",
-            "  ```bash",
-            "  dsh plugin --profile web add github:qianxi-00/dsh-paper-workbench",
-            "  ```",
-            "- **AI Coding Agent 本地/自动化安装**（Claude Code / Codex / Antigravity / DSH）：",
-            "  可执行上面的一行安装脚本，或在仓库目录运行 `node scripts/install-agent.mjs --dry-run --json`、`node scripts/install-agent.mjs --json` 与 `npm run doctor`（详见 `skills/install-dsh-paper-workbench/SKILL.md`）。装完重启/重载 DSH 即可生效，并在「⚙ 设置」按需配置网络代理（如 `127.0.0.1:7897`）、PaddleOCR Token、可选 PostgreSQL/MySQL 与 Obsidian Vault。",
-            "",
-            "---",
-            "",
-            "### One-Line Zero-Clone Install (English)",
-            "",
-            "- **Windows PowerShell 5.1+ / pwsh 7** (auto-detects DSH Desktop & Web):",
-            "  ```powershell",
-            "  irm https://raw.githubusercontent.com/qianxi-00/dsh-paper-workbench/main/scripts/install.ps1 | iex",
-            "  ```",
-            "- **macOS / Linux / Git Bash**:",
-            "  ```bash",
-            "  curl -fsSL https://raw.githubusercontent.com/qianxi-00/dsh-paper-workbench/main/scripts/install.sh | bash",
-            "  ```",
-            "- **DSH Web CLI / Plugin Manager**:",
-            "  ```bash",
-            "  dsh plugin --profile web add github:qianxi-00/dsh-paper-workbench",
-            "  ```",
-            "- **AI Coding Agent Install** (Claude Code, Codex, Antigravity, DSH):",
-            "  Run the 1-line installer above or follow `skills/install-dsh-paper-workbench/SKILL.md` (`node scripts/install-agent.mjs --dry-run --json` -> `node scripts/install-agent.mjs --json` -> `npm run doctor`). Reload/restart DSH after install; optional settings include Network Proxy, PaddleOCR Token, PostgreSQL/MySQL, and Obsidian Vault.",
-          ];
-          fs.writeFileSync("dist/RELEASE_NOTES.md", lines.join("\n") + "\n", "utf8");
-          '
-
-      - name: Create or update GitHub Release
-        uses: softprops/action-gh-release@v2
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TRUSTED_KEYS: ${{ vars.RELEASE_TRUSTED_KEYS }}
+          RELEASE_QA_KEY_ID: ${{ vars.RELEASE_QA_KEY_ID }}
+          RELEASE_QA_PRIVATE_KEY: ${{ secrets.RELEASE_QA_PRIVATE_KEY }}
+          RELEASE_QA_TESTS_PASSED: 'true'
+          RELEASE_REF: ${{ inputs.ref }}
+        run: node scripts/release-candidate-cli.mjs workflow --phase qa --ref "$env:RELEASE_REF" --out qa.json
+      - uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: dsh-paper-workbench ${{ steps.meta.outputs.tag }}
-          body_path: dist/RELEASE_NOTES.md
-          draft: false
-          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
-          generate_release_notes: true
-          files: |
-            dist/${{ steps.pack.outputs.tarball }}
-            dist/SHA256SUMS.txt
+          name: release-qa
+          path: qa.json
+          retention-days: 30
+
+  release:
+    name: Immutable canary / stable gate
+    needs: dispatch
+    if: github.event.inputs.phase != 'qa' && github.ref == 'refs/heads/main'
+    environment: release
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    steps:
+      - name: Checkout trusted release controller
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: controller
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          path: snapshot
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Python bridge for installed-package smoke
+        run: python -m pip install pymupdf
+      - name: Fail closed and resume signed durable candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          RELEASE_TRUSTED_KEYS: ${{ vars.RELEASE_TRUSTED_KEYS }}
+          RELEASE_KEY_ID: ${{ vars.RELEASE_KEY_ID }}
+          RELEASE_PRIVATE_KEY: ${{ secrets.RELEASE_PRIVATE_KEY }}
+          RELEASE_PHASE: ${{ inputs.phase }}
+          RELEASE_REF: ${{ inputs.ref }}
+          RELEASE_CANDIDATE: ${{ inputs.candidate }}
+          RELEASE_QA_RUN: ${{ inputs.qa_run }}
+          RELEASE_CANARY_NUMBER: ${{ inputs.canary_number }}
+        shell: pwsh
+        run: |
+          $releaseArgs = @('scripts/release-candidate-cli.mjs', 'workflow', '--phase', $env:RELEASE_PHASE, '--ref', $env:RELEASE_REF, '--snapshot', '../snapshot')
+          if ($env:RELEASE_CANDIDATE) { $releaseArgs += @('--candidate', $env:RELEASE_CANDIDATE) }
+          if ($env:RELEASE_QA_RUN) { $releaseArgs += @('--qa-run', $env:RELEASE_QA_RUN) }
+          if ($env:RELEASE_CANARY_NUMBER) { $releaseArgs += @('--canary-number', $env:RELEASE_CANARY_NUMBER) }
+          Push-Location controller
+          try { & node @releaseArgs; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } finally { Pop-Location }
+
+# The canonical CLI performs npm pack, extracted payload comparison, npm publish
+# --provenance, actual registry download/install and Windows smoke. SHA256SUMS.txt
+# and the verified tarball are uploaded before the stable release becomes public.
+# Signed candidate/clock/probe evidence survives Actions artifact/run cleanup.
+# Two-hour Close invocations resume/probe; this workflow creates no schedule.
