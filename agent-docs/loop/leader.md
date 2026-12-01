@@ -6,14 +6,29 @@ leader 是唯一维护 round、验证双 Open 结果和创建组合 issue 的角
 
 Open A/B 的 question 必须来自本轮 leader fresh chat，两个 task 使用相同 snapshot；收到后分别校验 task/chat/bot/attempt 和结构化报告。两个 verdict 都 PASS 后，LEADER 仅提交 `issue-create` 的 id/roundId/actor，runtime 从已持久化且通过 native receipt 核验的两份报告确定性合并。相同 normalized fingerprint 或 title 的 findings 合为一项，保留所有不同 evidence、原始 finding、report/receipt/digest；互不相同的发现全部保留。已有 open issue 关联或标题冲突仍拒绝。生成的 snapshot/inventory digest、正文、来源和 marker 不接受 caller 缩减或替换；每轮最多一个 issue-create intent。执行前完整分页查询 marker，PREPARED 且 ABSENT 才可首次写入；RUNNING/UNKNOWN 不因后来 ABSENT 而重发。
 
-Close 只 claim 现有 backlog issue；Open 没有结果也不阻止 Close。Close 的 role question 依次交给 close-dev、close-qa、close-release，具体 stage 由 state gate 判定。`questionTaskId/botId/chatId/attempt` 关联原角色提问，报告的 `taskId/dispatchId/workerId` 必须来自实际委派子 worker 的 native receipt，不能复用提问 ID 或 bot ID。收到 `worker_done` 后再检查 report digest；worker 完成与 QA PASS 分开记录。
+Close 只 claim 现有 backlog issue；Open 没有结果也不阻止 Close。Close 的 role question 依次交给 close-dev、close-qa、close-release，具体 stage 由 state gate 判定。`questionTaskId/botId/chatId/attempt` 关联原角色提问，报告的 `taskId/dispatchId/workerId/nativeRunId` 必须来自实际委派子 worker 的 native receipt，不能复用提问 ID、bot ID 或逻辑 loop runId。每个 worker 可属于不同 native Run；runtime 在 assign 时核对 dispatch 并持久化 nativeBinding，后续只查该 assignment 的 native Run inbox。收到 `worker_done` 后再检查 report digest；worker 完成与 QA PASS 分开记录。
 
-建议的 native worker dispatch 形状（参数来自已安装 Orca help）如下：
+native worker dispatch 必须新建隔离的登记 worktree。下面的 `$questionIntentId` 和 `$roleSpecFile` 分别来自刚 execute/reconcile 的真实 role-question intent 与结构化工具写成的角色任务文件；不是 automation 宏。先按原 checkout 部署前提运行 runtime，再从实际 state 选择该任务的基线：
 
 ```powershell
-orca orchestration worker-start --from orca_session_id:LEADER --spec "具体任务与固定 SHA/tree" --worktree current --agent codex --json
-orca orchestration send --from orca_session_id:LEADER --to bot:ROLE --chat new --type question --subject "round/task" --body-file question.txt --task-id TASK --dispatch-id DISPATCH
+$state = node scripts/loop/runtime.mjs show | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'runtime show failed' }
+$question = $state.intents.$questionIntentId
+if ($question.kind -ne 'role-question' -or $question.status -ne 'DONE') { throw 'exact native question required' }
+$work = if ($question.baseline) { $state.baseline } else { $state.issues.([string]$question.issue) }
+$baseSha = switch ($work.stage) {
+  'FEATURE_QA' { $work.feature.sha }
+  'CANDIDATE_QA' { $work.test.sha }
+  'BASELINE_QA' { $work.prod.sha }
+  'PROD_READY' { $work.prod.sha }
+  default { $state.rounds.($question.roundId).snapshot.sha }
+}
+if ($baseSha -notmatch '^[a-f0-9]{40}$') { throw 'state-pinned base SHA required' }
+$name = 'loop-' + $question.role + '-' + [guid]::NewGuid().ToString('N')
+orca orchestration worker-start --environment local --from ('orca_session_id:' + $question.observation.chatId) --spec-file $roleSpecFile --worktree new-top-level --repo id:0fb1cf81-9fa3-4b3a-b6f3-caf6af841f6f --name $name --base-branch $baseSha --setup skip --agent codex --model xingchiapi/gpt-6.1-sol --effort xhigh --json --full
 ```
+
+角色 bot 读取上面真实 start 回执后，按 [操作契约](operations.md#逻辑轮次原生-worker-run-与完成回执) 提交 assign；不要再另发一条脱离持久 intent 的 role question。上述仅为已安装 help 支持的命令，本文不代表实际 dispatch 已执行。
 
 runtime 只接受 native 查询到的真实结果，不接受 caller 自带 receipt 冒充 `worker_done`。leader 的最终结果是 state/outbox 中的结构化 verdict 与下一步；不能把邮件收到、task completed 或 `CONFIRMED/PENDING` dispatch 对账当成 QA PASS 或发布授权。
 

@@ -57,15 +57,17 @@ export function releaseDispatchIdentity(input) {
 }
 export function validateReport(report, assignment, receipt) {
   need(report?.protocolVersion === 1, 'Unknown role protocol')
-  for (const key of ['runId', 'taskId', 'dispatchId', 'workerId', 'chatId', 'role', 'attempt', 'testedSha', 'testedTree']) {
+  for (const key of ['runId', 'roundId', 'taskId', 'dispatchId', 'workerId', 'chatId', 'botId', 'role', 'attempt', 'testedSha', 'testedTree']) {
     need(report[key] === assignment[key], `Report identity mismatch: ${key}`)
   }
   if (!report.role.startsWith('open-')) need(report.questionTaskId === assignment.questionTaskId, 'Close report question task mismatch')
   if (report.role.startsWith('open-')) {
     need(receipt?.type === 'bot-answer' && receipt.chatId === assignment.chatId && receipt.taskId === assignment.taskId && receipt.dispatchId === assignment.dispatchId && receipt.from === assignment.workerId, 'Exact role bot chat answer required')
   } else {
+    validateNativeBinding(assignment)
+    need(report.nativeRunId === assignment.nativeRunId, 'Report native Run mismatch')
     need(receipt?.type === 'worker_done' && receipt.outcome === 'succeeded', 'Native worker_done required; completion is not QA PASS')
-    for (const key of ['runId', 'taskId', 'dispatchId']) need(receipt[key] === assignment[key], `worker_done identity mismatch: ${key}`)
+    for (const key of ['runId', 'nativeRunId', 'taskId', 'dispatchId']) need(receipt[key] === assignment[key], `worker_done identity mismatch: ${key}`)
     need(receipt.from === assignment.workerId, 'worker_done sender mismatch')
   }
   identity(receipt.messageId)
@@ -80,6 +82,12 @@ export function validateReport(report, assignment, receipt) {
     need(Array.isArray(report.findings), 'Open report findings array required')
     for (const item of report.findings) need(typeof item.fingerprint === 'string' && item.fingerprint && typeof item.title === 'string' && Array.isArray(item.evidence) && item.evidence.length, 'Finding needs unique fingerprint, title and evidence')
   }
+}
+export function validateNativeBinding(assignment) {
+  const binding = assignment.nativeBinding
+  identity(assignment.nativeRunId, 'native orchestration Run')
+  need(binding && ['runId', 'nativeRunId', 'roundId', 'taskId', 'dispatchId', 'workerId', 'questionTaskId', 'botId', 'chatId', 'role', 'attempt', 'testedSha', 'testedTree'].every(key => binding[key] === assignment[key]), 'Verified native assignment binding mismatch')
+  need(typeof binding.worktreeId === 'string' && binding.worktreeId.startsWith(`${REPO_ID}::`) && [binding.assigneePaneKey, binding.processIncarnation].some(value => typeof value === 'string' && value.length > 0), 'Native worktree/pane identity missing')
 }
 export function validateCI(observation, expectedSha, expectedTree, required = REQUIRED_CHECKS) {
   need(observation?.repo === REPO && observation.sha === expectedSha && observation.tree === expectedTree, 'CI identity mismatch')

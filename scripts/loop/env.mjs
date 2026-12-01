@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { PROJECT, REPO, REPO_ID, CLAIM_ELIGIBILITY_QUERY, PROMOTION_PRS, need } from './protocol.mjs'
+import { PROJECT, REPO, REPO_ID, AUTOMATIONS, CLAIM_ELIGIBILITY_QUERY, PROMOTION_PRS, need } from './protocol.mjs'
 
 export const LIBRARY = path.join(os.homedir(), '.config/magpie/library.json')
 export const ORCA = 'C:/ProGramApp/Orca/resources/bin/orca.exe'
@@ -89,6 +89,8 @@ export function runControlled({ cwd, registration: reg, values, command, args })
       (args.length === 3 && args[0] === 'bot' && args[1] === 'list' && args[2] === '--json') ||
       (args.length === 6 && args[0] === 'bot' && args[1] === 'chats' && args[2] === '--bot' && /^[a-z0-9-]+$/.test(args[3]) && args[4] === '--all' && args[5] === '--json') ||
       (args.length === 6 && args[0] === 'agent' && args[1] === 'read' && /^orca_session_id:[a-zA-Z0-9-]{1,100}$/.test(args[2]) && args[3] === '--limit' && args[4] === '100' && args[5] === '--json')
+    allowed ||= args.length === 4 && args[0] === 'automations' && args[1] === 'show' && Object.values(AUTOMATIONS).includes(args[2]) && args[3] === '--json'
+    allowed ||= [7, 9].includes(args.length) && args[0] === 'automations' && args[1] === 'runs' && args[2] === '--id' && Object.values(AUTOMATIONS).includes(args[3]) && args[4] === '--limit' && args[5] === '100' && (args.length === 7 ? args[6] === '--json' : args[6] === '--cursor' && /^\d+$/.test(args[7]) && args[8] === '--json')
   }
   need(allowed, 'Command/argv not in controlled allowed set')
   return call(command, args, root, values, command === 'gh' ? ['GH_TOKEN'] : [])

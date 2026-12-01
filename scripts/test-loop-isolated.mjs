@@ -22,7 +22,7 @@ try {
   const result = spawnSync(process.execPath, args, { env, ...(full ? { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 } : { stdio: 'inherit' }), shell: false, windowsHide: true })
   if (full) {
     const output = `${result.stdout || ''}\n${result.stderr || ''}`
-    for (const line of output.split(/\r?\n/)) if (/skip|passed|pass |fail|error|posttest|^>|✅|❌|✗|⚠/i.test(line)) console.log(line)
+    for (const line of output.split(/\r?\n/)) if (/^\s*ISOLATED regression\b|\bSKIP(?:PED)?\b|\bFAIL(?:ED)?\b|❌|✖|ℹ\s+(?:tests|suites|pass|fail|cancelled|skipped|todo|duration)\b|>\s+.*(?:npm test|posttest)/i.test(line)) console.log(line)
     if (result.status !== 0) console.error(output.slice(-16000))
     console.log(`ISOLATED npm test including posttest exit=${result.status}`)
   }

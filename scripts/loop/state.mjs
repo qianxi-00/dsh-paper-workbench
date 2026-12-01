@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { PROJECT, REPO, REPO_ID, ROLES, ROLE_BOTS, AUTOMATIONS, PROMOTION_PRS, REQUIRED_CHECKS, need, identity, sha, digest, fixesIssue, validateCI, validateReport, releaseDispatchIdentity } from './protocol.mjs'
+import { PROJECT, REPO, REPO_ID, ROLES, ROLE_BOTS, AUTOMATIONS, PROMOTION_PRS, REQUIRED_CHECKS, need, identity, sha, digest, fixesIssue, validateCI, validateReport, validateNativeBinding, releaseDispatchIdentity } from './protocol.mjs'
 
 export const DEFAULT_DIR = 'C:/Users/15146/loop/dsh-paper-workbench/runtime'
 export function initial(config) {
@@ -199,6 +199,11 @@ export function transition(previous, command, input = {}) {
     need(!Object.values(state.rounds).some(r => r.leaderSessionId === input.leaderSessionId), 'Leader fresh chat already used by another round')
     const launch = input.leaderObservation
     need(launch?.chatId === input.leaderSessionId && launch.botId === state.config.roles.leader.id && launch.type === input.type && launch.automationId === input.automationId && /^[a-f0-9]{64}$/.test(launch.messageDigest || '') && launch.marker === `orca-loop/launch/v1:${input.automationId}:${input.type}`, 'Native fresh leader launch binding required')
+    const proof = launch.historyProof, native = launch.automationLaunch
+    need(proof && typeof proof.limited === 'boolean' && Number.isSafeInteger(proof.entryCount) && proof.entryCount > 0 && proof.entryCount < 100 && Number.isSafeInteger(proof.shortenedTools) && proof.shortenedTools >= 0 && proof.shortenedTools < proof.entryCount && (proof.limited ? proof.shortenedTools > 0 : proof.shortenedTools === 0), 'Native initial history completeness proof required')
+    identity(native?.executionId, 'automation execution')
+    const outputValid = native.outputComplete === true && native.outputPending === false || native.outputComplete === false && native.outputPending === true && ['dispatched', 'running'].includes(native.status)
+    need(native.automationId === input.automationId && native.chatId === input.leaderSessionId && native.botId === launch.botId && native.marker === launch.marker && ['manual', 'scheduled'].includes(native.trigger) && ['dispatched', 'running', 'completed'].includes(native.status) && outputValid && /^[a-f0-9]{64}$/.test(native.promptDigest || '') && native.createdAt > 0 && native.startedAt >= native.createdAt && native.dispatchedAt >= native.startedAt && native.launchedAt >= native.dispatchedAt, 'Native automation execution/launch binding mismatch')
     need(input.eventId === input.leaderSessionId && input.runId === `run-${input.leaderSessionId}` && input.roundId === `round-${input.leaderSessionId}`, 'Event/run/round must derive from the exact native fresh chat')
     sha(input.snapshot?.sha); sha(input.snapshot?.tree)
     need(Array.isArray(input.snapshot.inventory?.issues) && Array.isArray(input.snapshot.inventory?.prs), 'Pinned issue/PR inventory required')
@@ -253,6 +258,7 @@ export function transition(previous, command, input = {}) {
       const target = w.stage === 'FEATURE_QA' ? w.feature : w.stage === 'BASELINE_QA' ? w.prod : w.test
       need(input.testedSha === target.sha && input.testedTree === target.tree, 'QA target mismatch')
     }
+    if (!open) validateNativeBinding(input)
     w.attempts[input.role] = input.attempt
     w.assignments[assignmentKey(input)] = { ...input, status: 'RUNNING' }
   } else if (command === 'report') {

@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { REPO, REPO_ID, CLAIM_ELIGIBILITY_QUERY, PROMOTION_PRS, need, sha, digest, fixesIssue, validateCI, releaseDispatchIdentity } from './protocol.mjs'
+import { REPO, REPO_ID, CLAIM_ELIGIBILITY_QUERY, PROMOTION_PRS, need, sha, digest, fixesIssue, validateCI, validateReport, validateNativeBinding, releaseDispatchIdentity } from './protocol.mjs'
 import { operationGate } from './state.mjs'
 import { ORCA, runControlled, childEnvironment, validateProject } from './env.mjs'
 
@@ -15,7 +15,21 @@ export function nativeContext(config, reg, values, cwd = config.source) {
   const botList = () => { const result = run(ORCA, ['bot', 'list', '--json']); need(result.ok, 'Native bot list unavailable'); return result.result.bots }
   const botChats = name => { const result = run(ORCA, ['bot', 'chats', '--bot', name, '--all', '--json']); need(result.ok && Array.isArray(result.result.chats), 'Native bot chat inventory unavailable'); return result.result.chats }
   const chatHistory = id => { const result = run(ORCA, ['agent', 'read', `orca_session_id:${id}`, '--limit', '100', '--json']); need(result.ok, 'Native leader chat history unavailable'); return result.result }
-  return { cwd, reg, values, gh, pages, graphql, orca, botList, botChats, chatHistory }
+  const automation = id => { const result = run(ORCA, ['automations', 'show', id, '--json']); need(result.ok && result.result?.automation, 'Native automation configuration unavailable'); return result.result.automation }
+  const automationRuns = id => {
+    const runs = [], cursors = new Set()
+    let cursor
+    do {
+      const result = run(ORCA, ['automations', 'runs', '--id', id, '--limit', '100', ...(cursor === undefined ? [] : ['--cursor', String(cursor)]), '--json'])
+      need(result.ok && Array.isArray(result.result?.runs) && Object.hasOwn(result.result, 'nextCursor'), 'Native automation run history incomplete')
+      runs.push(...result.result.runs)
+      cursor = result.result.nextCursor
+      if (cursor === null) return runs
+      need(Number.isSafeInteger(cursor) && cursor >= 0 && !cursors.has(cursor), 'Native automation run pagination unknown')
+      cursors.add(cursor)
+    } while (true)
+  }
+  return { cwd, reg, values, gh, pages, graphql, orca, botList, botChats, chatHistory, automation, automationRuns }
 }
 function releaseCli(ctx, args, required = []) {
   const root = validateProject(ctx.cwd, ctx.reg)
@@ -76,6 +90,30 @@ function assertBot(ctx, config, role) {
   need(expected && ctx.botList().some(b => b.id === expected.id && b.name === expected.name && b.paused !== true), `Configured ${role} bot missing or paused`)
   return expected
 }
+function automationLaunch(ctx, config, type, sessionId, first, marker) {
+  need(typeof ctx.automation === 'function' && typeof ctx.automationRuns === 'function', 'Native automation launch binding unavailable for shortened tools')
+  const id = config.automations[type], automation = ctx.automation(id)
+  need(automation?.id === id && automation.bot?.botId === config.roles.leader.id && automation.bot.runsIn === 'new' && automation.reuseSession === false && automation.executionTargetType === 'local' && automation.executionTargetId === 'local', 'Native automation is not a fresh local leader launch')
+  need(typeof automation.prompt === 'string' && automation.prompt === first.text && automation.prompt.includes(marker), 'Native automation complete initial prompt/marker mismatch')
+  const all = [], ids = new Set()
+  for (const automationId of Object.values(config.automations)) {
+    const runs = ctx.automationRuns(automationId)
+    need(Array.isArray(runs), 'Native automation run inventory incomplete')
+    for (const run of runs) {
+      need(typeof run?.id === 'string' && run.id && !ids.has(run.id) && run.automationId === automationId, 'Duplicate/mismatched native automation run inventory')
+      ids.add(run.id); all.push(run)
+    }
+  }
+  const matches = all.filter(run => run.chatSessionId === sessionId)
+  need(matches.length === 1, 'Unique native automation/chat launch binding required')
+  const run = matches[0]
+  // Automation execution completion is distinct from chat turn completion; the
+  // fresh chat's working/no-answer history remains the liveness authority.
+  const outputPending = run.outputSnapshot === null && ['dispatched', 'running'].includes(run.status)
+  const outputComplete = run.outputSnapshot?.truncated === false
+  need(run.automationId === id && run.sessionKind === 'chat' && ['manual', 'scheduled'].includes(run.trigger) && ['dispatched', 'running', 'completed'].includes(run.status) && !run.error && (outputPending || outputComplete) && Number.isSafeInteger(run.createdAt) && run.createdAt > 0 && Number.isSafeInteger(run.startedAt) && run.startedAt >= run.createdAt && Number.isSafeInteger(run.dispatchedAt) && run.dispatchedAt >= run.startedAt && Number.isSafeInteger(run.launchedAt) && run.launchedAt >= run.dispatchedAt, 'Native automation launch unknown/stale/mismatched')
+  return { executionId: run.id, automationId: id, chatId: sessionId, botId: automation.bot.botId, trigger: run.trigger, status: run.status, outputComplete, outputPending, createdAt: run.createdAt, startedAt: run.startedAt, dispatchedAt: run.dispatchedAt, launchedAt: run.launchedAt, promptDigest: digest(automation.prompt), marker }
+}
 export function verifyLeaderChat(ctx, config, sessionId, state, roundId, type) {
   const expected = assertBot(ctx, config, 'leader')
   const chat = ctx.botChats(expected.name).find(c => c.id === sessionId)
@@ -85,17 +123,25 @@ export function verifyLeaderChat(ctx, config, sessionId, state, roundId, type) {
   if (bound) { need(bound.leaderSessionId === sessionId && bound.leaderObservation?.chatId === sessionId, 'Stored native leader launch binding missing'); return chat }
   need(['Open', 'Close'].includes(type) && typeof ctx.chatHistory === 'function', 'Native fresh leader launch history unavailable')
   const history = ctx.chatHistory(sessionId)
-  need(history?.orcaSessionId === sessionId && history.kind === 'chat' && history.limited === false && Array.isArray(history.entries), 'Native fresh leader launch history incomplete')
+  need(history?.orcaSessionId === sessionId && history.kind === 'chat' && typeof history.limited === 'boolean' && Array.isArray(history.entries) && history.entries.length > 0 && history.entries.length < 100, 'Native fresh leader launch history incomplete')
   const messages = history.entries.filter(e => e.kind === 'message' && ['user', 'assistant'].includes(e.role))
   const marker = `orca-loop/launch/v1:${config.automations[type]}:${type}`
-  need(history.state === 'working' && messages.filter(m => m.role === 'user').length === 1 && messages[0]?.role === 'user' && typeof messages[0].text === 'string' && messages[0].text.includes(marker) && !chat.lastSaid, 'Leader chat contains prior conversation or lacks the native initial launch marker')
+  need(history.entries[0] === messages[0] && history.entries.every(e => e.kind === 'tool' || (e.kind === 'message' && ['user', 'assistant'].includes(e.role) && !e.shortened && !e.truncated)) && history.state === 'working' && messages.filter(m => m.role === 'user').length === 1 && messages[0]?.role === 'user' && typeof messages[0].text === 'string' && messages[0].text.includes(marker) && !chat.lastSaid, 'Leader chat contains prior/truncated conversation or lacks the native initial launch marker')
   chat.launch = { chatId: sessionId, botId: expected.id, type, automationId: config.automations[type], messageDigest: digest(messages[0]), marker }
+  const shortenedTools = history.entries.filter(e => e.kind === 'tool' && e.shortened === true).length
+  need(history.limited ? shortenedTools > 0 : shortenedTools === 0, 'Native limited/shortened history flags disagree')
+  chat.launch.automationLaunch = automationLaunch(ctx, config, type, sessionId, messages[0], marker)
+  chat.launch.historyProof = { limited: history.limited, entryCount: history.entries.length, shortenedTools }
   return chat
 }
 export function leaderLaunch(ctx, state, input) {
   const chat = verifyLeaderChat(ctx, state.config, input.leaderSessionId, state, `round-${input.leaderSessionId}`, input.type)
   const existing = state.rounds[`round-${input.leaderSessionId}`]
   return { ...input, eventId: input.leaderSessionId, runId: `run-${input.leaderSessionId}`, roundId: `round-${input.leaderSessionId}`, leaderObservation: existing?.leaderObservation || chat.launch }
+}
+export function triggerObservation(ctx, state, input) {
+  const launch = leaderLaunch(ctx, state, input)
+  return { ...launch, snapshot: state.rounds[launch.roundId]?.snapshot || sourceSnapshot(ctx) }
 }
 export function buildRolePrompt(ctx, state, op, bot = state.config.roles[op.role]) {
   const role = op.role
@@ -106,13 +152,13 @@ export function buildRolePrompt(ctx, state, op, bot = state.config.roles[op.role
   const target = r.type === 'Open' ? { type: 'snapshot', snapshot: r.snapshot } : { type: op.baseline ? 'baseline' : 'issue', issue: op.issue, stage: work?.stage, testedSha: tested?.sha, testedTree: tested?.tree }
   const identityInstructions = role.startsWith('open-')
     ? `Open bot-answer identity: taskId=${taskId}; dispatchId=${dispatchId}; workerId=${bot.id}; role=${role}; attempt=${op.attempt}.`
-    : `Close question identity: questionTaskId=${taskId}; botId=${bot.id}; chatId=this fresh role bot question chat, resolved after native send; role=${role}; attempt=${op.attempt}. Dispatch a child worker with native Orca worker-start and copy taskId, dispatchId and workerId only from its actual Orca dispatch receipt. Keep this question's chatId, botId and attempt in the structured report; link questionTaskId=${taskId}. Never fabricate worker_done, worker identity, task/dispatch IDs, or replace the child identity with the role bot.`
+    : `Close question identity: questionTaskId=${taskId}; botId=${bot.id}; chatId=this fresh role bot question chat, resolved after native send; role=${role}; attempt=${op.attempt}. Dispatch a child worker in a new registered project worktree with native Orca worker-start and copy nativeRunId=dispatch.runId, taskId, dispatchId and workerId only from its actual Orca dispatch receipt. runId=${r.runId} remains the logical loop Run, not the native orchestration Run. Keep this question's chatId, botId and attempt and both Run IDs in the structured report; link questionTaskId=${taskId}. The child must send actual worker_done with --outcome succeeded and --payload containing protocolVersion:1, explicit verdict and reportDigest of the exact report; completion alone never supplies PASS. Never fabricate worker_done, worker identity, task/dispatch IDs, or replace the child identity with the role bot.`
   return [
     `Loop v3 task role: ${role}; run=${r.runId}; round=${r.roundId}; ${role.startsWith('open-') ? `task=${taskId}; dispatch=${dispatchId}; ` : ''}attempt=${op.attempt}.`,
     `Operation marker ${op.marker}; include this exact marker in your JSON response.`,
     identityInstructions,
     `Report the exact tested SHA/tree; for this target use testedSha=${target.testedSha || r.snapshot?.sha || ''}; testedTree=${target.testedTree || r.snapshot?.tree || ''}.`,
-    'Use only the following fixed snapshot and cite supplied issue/PR links as evidence. Do not create/modify/close GitHub issues or PRs. Return exactly one JSON object: {protocolVersion:1,runId,roundId,taskId,dispatchId,workerId,chatId,botId,role,attempt,questionTaskId,testedSha,testedTree,verdict:"PASS"|"FAIL"|"BLOCKED",checks:[{name,status,evidence}],evidence:[...],notRun:[...],nextAction,findings:[{fingerprint,title,evidence:[...],relatedIssueNumbers:[]}]} .',
+    'Use only the following fixed snapshot and cite supplied issue/PR links as evidence. Do not create/modify/close GitHub issues or PRs. Return exactly one JSON object: {protocolVersion:1,runId,nativeRunId,roundId,taskId,dispatchId,workerId,chatId,botId,role,attempt,questionTaskId,testedSha,testedTree,verdict:"PASS"|"FAIL"|"BLOCKED",checks:[{name,status,evidence}],evidence:[...],notRun:[...],nextAction,findings:[{fingerprint,title,evidence:[...],relatedIssueNumbers:[]}]} . Open bot answers omit nativeRunId; they have no child dispatch.',
     JSON.stringify({ snapshot: r.snapshot, issue: r.issue ? ctx.gh(`issues/${r.issue}`) : null, target }),
   ].join('\n')
 }
@@ -151,7 +197,7 @@ export function botTaskAssignment(ctx, state, assignment) {
   const work = assignment.role.startsWith('open-') ? r : assignment.baseline ? state.baseline : state.issues[String(assignment.issue)]
   const bot = assertBot(ctx, state.config, assignment.role)
   const task = work?.roleTasks?.[`${assignment.role}:${assignment.attempt}`]
-  need(task && task.taskId === assignment.taskId && task.chatId === assignment.chatId && task.botId === assignment.botId && bot.id === assignment.botId, 'Role question assignment mismatch')
+  need(task && task.taskId === (assignment.role.startsWith('open-') ? assignment.taskId : assignment.questionTaskId) && task.chatId === assignment.chatId && task.botId === assignment.botId && bot.id === assignment.botId, 'Role question assignment mismatch')
   const chats = ctx.botChats(bot.name).filter(c => c.id === task.chatId && !c.home && !c.closed && c.lastAsked?.includes(task.marker))
   need(chats.length === 1, 'Fresh role chat marker not found')
 }
@@ -176,34 +222,51 @@ export function gitIdentity(ctx, commit) {
   need(result.status === 0, 'Commit/tree unavailable; fetch exact ref first')
   return { sha: commit, tree: sha(result.stdout.trim()) }
 }
-export function assignmentObservation(ctx, assignment, config) {
+function dispatchObservation(ctx, assignment, config, settled) {
   const result = ctx.orca(['worker-show', '--dispatch', assignment.dispatchId])
   const dispatch = result.dispatch, worker = result.worker
-  need(dispatch?.id === assignment.dispatchId && dispatch.runId === assignment.runId && dispatch.taskId === assignment.taskId && !dispatch.capabilityRevokedAt, 'Native dispatch identity mismatch')
+  need(dispatch?.id === assignment.dispatchId && dispatch.taskId === assignment.taskId && (dispatch.task_id === undefined || dispatch.task_id === assignment.taskId) && dispatch.contractVersion === 1 && typeof dispatch.runId === 'string' && (!assignment.nativeRunId || dispatch.runId === assignment.nativeRunId), 'Native dispatch identity mismatch')
+  need(!dispatch.retryOfDispatchId && !result.handedOnTo && !dispatch.terminationReason && dispatch.hostScope?.kind === 'local' && dispatch.hostScope.hostId === 'local', 'Native dispatch retried/stopped/replaced or outside local host')
+  if (settled) need(dispatch.status === 'completed' && worker?.state === 'succeeded' && worker.stage === 'settled', 'Native dispatch has not successfully completed')
+  else need(dispatch.status === 'dispatched' && !dispatch.capabilityRevokedAt && ['ready', 'working'].includes(worker?.state) && !worker.lastError, 'Native dispatch is not active or capability was revoked')
   need(worker?.worktreeId?.startsWith(`${REPO_ID}::`), 'Worker outside registered project')
+  validateProject(worker.worktreeId.slice(REPO_ID.length + 2), ctx.reg)
+  need(worker.dispatchId === dispatch.id && worker.agentTerminalHandle === dispatch.assigneeHandle, 'Native worker dispatch/worktree identity mismatch')
   const bot = assertBot(ctx, config, assignment.role)
+  need(bot.id === assignment.botId, 'Native role bot mismatch')
   const roleChats = ctx.botChats(bot.name).filter(c => c.id === assignment.chatId && !c.home && !c.closed)
   need(roleChats.length === 1, 'Role task must use its fresh, active bot chat')
-  need(dispatch.assigneeHandle === assignment.workerId || `orca_session_id:${dispatch.assigneeOrcaSessionId}` === assignment.workerId, 'Native worker identity mismatch')
+  need(dispatch.assigneeHandle === assignment.workerId, 'Native worker identity mismatch')
   const target = gitIdentity(ctx, assignment.testedSha)
   need(target.tree === assignment.testedTree, 'Assignment Git tree mismatch')
-  return result
+  const binding = Object.fromEntries(['runId', 'roundId', 'taskId', 'dispatchId', 'workerId', 'questionTaskId', 'botId', 'chatId', 'role', 'attempt', 'testedSha', 'testedTree'].map(key => [key, assignment[key]]))
+  Object.assign(binding, { nativeRunId: dispatch.runId, worktreeId: worker.worktreeId, assigneePaneKey: dispatch.assigneePaneKey || null, processIncarnation: dispatch.processIncarnation || null, retryOfDispatchId: dispatch.retryOfDispatchId || null })
+  validateNativeBinding({ ...assignment, nativeRunId: dispatch.runId, nativeBinding: binding })
+  return { ...result, binding }
 }
+export function assignmentObservation(ctx, assignment, config) { return dispatchObservation(ctx, assignment, config, false) }
 export function reportReceipt(ctx, report, messageId, state) {
-  const result = assignmentObservation(ctx, report, state.config)
-  need(result.dispatch.status === 'completed', 'Dispatched task has not completed')
-  const messages = ctx.orca(['inbox', '--run', report.runId, '--limit', '1000']).messages
+  const r = state.rounds[report.roundId], w = report.role.startsWith('open-') ? r : report.baseline ? state.baseline : state.issues[String(report.issue)]
+  const assignment = w?.assignments[`${report.role}:${report.attempt}`]
+  need(assignment && r?.runId === report.runId, 'Unknown assignment or logical Run mismatch')
+  validateNativeBinding(assignment)
+  const result = dispatchObservation(ctx, assignment, state.config, true)
+  need(digest(result.binding) === digest(assignment.nativeBinding), 'Completed native dispatch binding changed')
+  botTaskAssignment(ctx, state, assignment)
+  const messages = ctx.orca(['inbox', '--run', assignment.nativeRunId, '--limit', '1000']).messages
   need(Array.isArray(messages), 'Unsupported native inbox shape')
   const message = messages.find(m => m.id === messageId)
-  need(message?.type === 'worker_done' && message.run_id === report.runId && message.from_handle === report.workerId, 'Exact native worker_done missing')
+  need(message?.type === 'worker_done' && message.run_id === assignment.nativeRunId && message.from_handle === assignment.workerId, 'Exact native worker_done missing')
   const payload = typeof message.payload === 'string' ? JSON.parse(message.payload) : message.payload
   // Exact sender pane + completed native dispatch prove worker_done; if the host
   // exposes payload IDs, they must agree as an additional boundary.
-  need(message.sender_pane_key === result.dispatch.assigneePaneKey || message.pointer_process_incarnation === result.dispatch.processIncarnation, 'worker_done pane/incarnation mismatch')
+  need((typeof result.dispatch.assigneePaneKey === 'string' && result.dispatch.assigneePaneKey.length > 0 && message.sender_pane_key === result.dispatch.assigneePaneKey) || (typeof result.dispatch.processIncarnation === 'string' && result.dispatch.processIncarnation.length > 0 && message.pointer_process_incarnation === result.dispatch.processIncarnation), 'worker_done pane/incarnation mismatch')
   need(payload?.taskId === report.taskId, 'worker_done task mismatch')
   need(payload?.dispatchId === report.dispatchId, 'worker_done dispatch mismatch')
-  need(payload?.protocolVersion === 1 && payload.verdict === report.verdict && payload.reportDigest === digest(report), 'Structured report digest missing or mismatched')
-  return { type: 'worker_done', runId: report.runId, taskId: report.taskId, dispatchId: report.dispatchId, from: report.workerId, outcome: 'succeeded', messageId }
+  need(payload?.outcome === 'succeeded' && payload.protocolVersion === 1 && payload.verdict === report.verdict && payload.reportDigest === digest(report), 'Successful structured report digest missing or mismatched')
+  const receipt = { type: 'worker_done', runId: report.runId, nativeRunId: assignment.nativeRunId, taskId: report.taskId, dispatchId: report.dispatchId, from: assignment.workerId, outcome: 'succeeded', messageId }
+  validateReport(report, assignment, receipt)
+  return receipt
 }
 export function ciObservation(ctx, commit) {
   const info = ctx.gh(`commits/${sha(commit)}`)

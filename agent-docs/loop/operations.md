@@ -18,7 +18,9 @@ orca-loop/launch/v1:829dcef9-488b-4e54-95d4-63b7e03112a7:Close
 
 prompt 其余部分要求 leader 在本次 native fresh chat 调用 trigger、处理该轮并结束。没有动态 UUID 宏、第三个 launcher 或额外定时器。调用 trigger 的 JSON 只需 type、对应 automationId、实际 leaderSessionId。runtime 会覆盖 eventId=chatId、runId=`run-`+chatId、roundId=`round-`+chatId，并读取固定 snapshot。
 
-native `bot chats --all --json` 实际仅暴露 id/title/lastActivityAt/lastAsked/lastSaid/home/self/closed，没有 createdAt/event/launch ID；fresh 判定不使用 TTL。首次 trigger 另读 `orca agent read orca_session_id:实际ID --limit 100 --json`，要求 exact session/kind=chat、limited=false、state=working、仅一个初始 user launch message、正确静态标记及无已完成 lastSaid。允许本轮 assistant 进度和 tool 初始化条目；旧对话第二条 user、已有回答、缺/截断历史均拒绝。已持久化的同轮后续操作使用该 launch digest 绑定与 active chat 检查，精确 event 重放复用原 snapshot。
+native `bot chats --all --json` 实际仅暴露 id/title/lastActivityAt/lastAsked/lastSaid/home/self/closed，没有 createdAt/event/launch ID；fresh 判定不使用 TTL。首次 trigger 另读 `orca agent read orca_session_id:实际ID --limit 100 --json`，要求 exact session/kind=chat、state=working、完整首条 user launch message、仅一个 user、正确静态标记及无已完成 lastSaid。允许本轮 assistant 进度和 tool 初始化条目；旧对话第二条 user、已有回答、shortened/truncated message、缺失初始消息或达到 100 条窗口均拒绝。
+
+所有首次 trigger 都只读 `orca automations show 实际ID --json` 与两个入口完整分页的 `orca automations runs --id 实际ID --limit 100 [--cursor 原生nextCursor] --json`：配置必须为本地 leader、bot.runsIn=new、reuseSession=false，保存 prompt 必须等于完整首条 user text，所有记录中必须唯一命中同一 automation/chat 的真实 execution ID、launch times 且没有 launch error。Owner 真机证明活动 execution 可为 `status=dispatched` 且 `outputSnapshot=null`；只在 dispatched/running 状态接受 null，已结束记录则必须明确 `truncated=false`，未知或截断状态拒绝。top-level limited=true 也可能仅表示 tool 内容 shortened，而非消息缺失；此时还要求至少一个可见 shortened tool、没有 shortened/truncated 的消息，且窗口小于 100 项。limited=false 时不能藏有 shortened tool。只有这些独立原生证据和未耗尽窗口同时成立才接受；不凭 count<100 单独放行。execution ID、时间、prompt digest 与 historyProof 持久化到本轮 launch binding。automation execution 状态不是聊天 liveness 或 QA 结论；即使记录 completed，聊天仍必须 working 且没有已完成 lastSaid。未知/冲突/不完整分页拒绝。已持久化的同轮后续操作使用该 immutable launch binding 与 active chat 检查，精确 event 重放复用原 snapshot；结束的 drill chat 不可再次充作 fresh 正例。
 
 ## init 配置
 
@@ -44,7 +46,17 @@ native `bot chats --all --json` 实际仅暴露 id/title/lastActivityAt/lastAske
 }
 ```
 
-配置不含密钥；凭证从既有 env helper 读取，canonical signer trust 由 parent operator 注入。source 必须与已登记的本机 checkout 一致，不能用嵌套同名旧项目替代。
+配置不含密钥；凭证从既有 env helper 读取，canonical signer trust 由 parent operator 注入。source 的精确 guard 仍只允许 `C:/Users/15146/Job Coding/dsh-paper-workbench`。部署前提是 Owner 审核 combined dev PR、确认原 checkout 干净后，正常 fast-forward 到已接受的 combined dev commit，使 runtime 与 canonical helpers 同时存在；本 worker 不修改或部署原 checkout。不能以另一个 worktree、嵌套同名旧项目或放宽 guard 代替此步骤。`RELEASE_TRUSTED_KEYS` 仍是 parent 交给项目 child invocation 的 pinned public map，不进入 magpie credential whitelist、不改全局 Orca env。
+
+## 逻辑轮次、原生 worker Run 与完成回执
+
+三类身份分别保存：逻辑 `runId=run-<leaderChatId>`/roundId 绑定本轮；automation `executionId` 绑定启动记录；Close assignment/report 的 `nativeRunId` 来自该子 worker 的真实 dispatch.runId。不要向 native run-create 提交自选逻辑 ID。不同角色子 worker 可以有不同 nativeRunId；Open A/B 仍只用 bot question/chat answer，没有虚构的 orchestration worker。
+
+execute/reconcile question → 按 leader runbook 在 new-top-level project worktree 启动 child → 从真实回执填写 assign 的逻辑 runId、roundId、issue 或 baseline、role、attempt、questionTaskId、botId、chatId，以及 child 的 taskId/dispatchId/workerId/nativeRunId、testedSha/testedTree → `Invoke-Loop assign assignment.json`。runtime 会重新读取 worker-show，验证 active、未撤权、精确项目 worktree/Git 与 question marker，并覆盖保存 nativeBinding；caller 不能指定另一 native Run。
+
+child 完成报告必须保留两个 Run ID 和上述所有精确身份。报告 digest 使用 `scripts/loop/protocol.mjs` 的 `digest(report)`，不是普通 JSON.stringify 的未规范化 hash。由该 child 的实际 pane 通过固定 Orca exe 的原生 argv 发送 `orchestration send --type worker_done --task-id 实际childTask --dispatch-id 实际childDispatch --outcome succeeded --payload JSON --body-file 实际报告文件`；JSON 是 `{protocolVersion:1,verdict:report.verdict,reportDigest:digest(report)}`，作为单一 argv 参数传入（shell:false），不得手填 PASS 或伪造 completion。安装版 send --help 已确认 --payload 可与 Task/Dispatch/outcome flags 组合。
+
+leader 再以 `{report:完整原对象,messageId:真实worker_done消息ID}` 调用 `Invoke-Loop report report-input.json`。runtime 先查已持久 assignment，再查它的 nativeRunId inbox，要求 exact completed/succeeded dispatch、未被 stopped/replaced、同一 native binding、sender、非空 pane 或 process incarnation、payload task/dispatch/outcome/protocol/verdict/digest 全部一致。正常 completed 的 capabilityRevokedAt 只撤销后续写入权，不会阻止读取真实完成回执；active assign 仍拒绝撤权 dispatch。完成回执本身不产生 QA PASS，FAIL/BLOCKED 继续按结构化报告处理；错 Run/attempt/question/SHA/tree、旧轮或冲突重放均拒绝。
 
 ## CLI 顺序
 

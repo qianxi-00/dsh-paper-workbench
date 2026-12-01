@@ -2,6 +2,8 @@
 
 close-release 只能处理 state 已通过 independent QA、exact SHA/tree 和必需 CI gate 的候选。它不自证 QA、不绕过 runtime CAS，也不能在 bot home 改代码；workflow dispatch 由持久 operation intent 派生唯一 tuple、operationKey 和 `orca-release/v1:<operationKey>` marker。
 
+角色 child 的 nativeRunId、逻辑 loop runId、automation execution ID 和 GitHub workflow runId 各自独立。角色 worker 的真实 completed receipt 规则见 [操作契约](operations.md#逻辑轮次原生-worker-run-与完成回执)；它不会取代下列 canonical release gate。
+
 执行前使用 canonical helper：
 
 ```powershell

@@ -89,7 +89,7 @@ assert.match(closePrompt, /Keep this question's chatId, botId and attempt/)
 assert.doesNotMatch(closePrompt, /workerId=a322e28f-d6c6-4f60-b2ed-ca4d9dc70b2a/)
 assert.doesNotMatch(closePrompt, /taskId=qa-question-task-2; dispatch=qa-question-task-2/)
 console.log('PASS Close QA retry prompt separates question identity from actual worker dispatch')
-const trigger = (id, type = 'Close') => ({ eventId: id, automationId: AUTOMATIONS[type], runId: `run-${id}`, roundId: `round-${id}`, type, leaderSessionId: id, leaderObservation: { chatId: id, botId: ROLE_BOTS.leader.id, type, automationId: AUTOMATIONS[type], messageDigest: digest({ fixture: id }), marker: `orca-loop/launch/v1:${AUTOMATIONS[type]}:${type}` }, snapshot: { sha, tree, inventory: { issues: [], prs: [] } } })
+const trigger = (id, type = 'Close') => { const automationId = AUTOMATIONS[type], marker = `orca-loop/launch/v1:${automationId}:${type}`; return { eventId: id, automationId, runId: `run-${id}`, roundId: `round-${id}`, type, leaderSessionId: id, leaderObservation: { chatId: id, botId: ROLE_BOTS.leader.id, type, automationId, messageDigest: digest({ fixture: id }), marker, historyProof: { limited: false, entryCount: 1, shortenedTools: 0 }, automationLaunch: { executionId: `execution-${id}`, automationId, chatId: id, botId: ROLE_BOTS.leader.id, marker, trigger: 'manual', status: 'completed', outputComplete: true, outputPending: false, createdAt: 1, startedAt: 2, dispatchedAt: 3, launchedAt: 4, promptDigest: digest({ prompt: marker }) } }, snapshot: { sha, tree, inventory: { issues: [], prs: [] } } } }
 function nativeClaim(state, issue, roundId = 'round-one') {
   const ctx = { pages: () => [[]], graphql: () => ({ data: { repository: { nameWithOwner: 'qianxi-00/dsh-paper-workbench', issue: { number: issue, state: 'OPEN', url: `https://github.com/qianxi-00/dsh-paper-workbench/issues/${issue}`, labels: { nodes: [], totalCount: 0, pageInfo: { hasNextPage: false } }, closedByPullRequestsReferences: { nodes: [], totalCount: 0, pageInfo: { hasNextPage: false } } } } } }) }
   return reconcileObservation(ctx, { kind: 'claim', issue, roundId }, state)
@@ -143,17 +143,20 @@ try {
   const report = { protocolVersion: 1, ...assignment('close-dev'), verdict: 'PASS', checks: [{ name: 'unit', status: 'success', evidence: 'fixture:unit' }], evidence: ['fixture:unit'], notRun: [], nextAction: 'independent QA' }
   const devQuestion = state.issues['7'].roleTasks['close-dev:1']
   Object.assign(report, { taskId: 'native-dev-task', dispatchId: 'native-dev-dispatch', questionTaskId: devQuestion.taskId, botId: config.roles['close-dev'].id, chatId: devQuestion.chatId })
-  const receipt = { type: 'worker_done', runId: report.runId, taskId: report.taskId, dispatchId: report.dispatchId, from: report.workerId, outcome: 'succeeded', messageId: 'msg-dev' }
+  report.nativeRunId = 'run-native-dev'
+  report.nativeBinding = { ...report, worktreeId: `${config.repoId}::fixture-dev`, assigneePaneKey: 'fixture:dev' }
+  const receipt = { type: 'worker_done', runId: report.runId, nativeRunId: report.nativeRunId, taskId: report.taskId, dispatchId: report.dispatchId, from: report.workerId, outcome: 'succeeded', messageId: 'msg-dev' }
   state = transactionFor(state, 'assign', report)
   state = transition(state, 'report', { report, receipt })
   assert.equal(state.issues['7'].stage, 'FEATURE_QA')
   state = issueQuestion(state, 'close-qa')
   const qaQuestion = state.issues['7'].roleTasks['close-qa:1']
-  const qaAssignment = { ...assignment('close-qa'), taskId: 'native-qa-task', dispatchId: 'native-qa-dispatch', questionTaskId: qaQuestion.taskId, botId: config.roles['close-qa'].id, chatId: qaQuestion.chatId, testedSha: sha, testedTree: tree }
+  const qaAssignment = { ...assignment('close-qa'), nativeRunId: 'run-native-qa', taskId: 'native-qa-task', dispatchId: 'native-qa-dispatch', questionTaskId: qaQuestion.taskId, botId: config.roles['close-qa'].id, chatId: qaQuestion.chatId, testedSha: sha, testedTree: tree }
+  qaAssignment.nativeBinding = { ...qaAssignment, worktreeId: `${config.repoId}::fixture-qa`, assigneePaneKey: 'fixture:qa' }
   assert.throws(() => transactionFor(state, 'assign', { ...qaAssignment, workerId: 'worker-close-dev' }), /independent/i)
   const qa = { ...report, ...qaAssignment, verdict: 'FAIL' }
   state = transactionFor(state, 'assign', qa)
-  const qr = { ...receipt, taskId: qa.taskId, dispatchId: qa.dispatchId, from: qa.workerId, messageId: 'msg-qa' }
+  const qr = { ...receipt, nativeRunId: qa.nativeRunId, taskId: qa.taskId, dispatchId: qa.dispatchId, from: qa.workerId, messageId: 'msg-qa' }
   assert.throws(() => transactionFor(state, 'report', { report: { ...qa, attempt: 2 }, receipt: qr }), /identity|attempt|assignment/i)
   assert.throws(() => transactionFor(state, 'report', { report: { ...qa, testedTree: 'c'.repeat(40) }, receipt: qr }), /identity|tree/i)
   assert.throws(() => transactionFor(state, 'report', { report: { ...qa, questionTaskId: 'wrong-question' }, receipt: qr }), /question task mismatch/i)

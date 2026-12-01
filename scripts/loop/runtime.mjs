@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { DEFAULT_DIR, read, transaction, recover, operationGate } from './state.mjs'
 import { need, digest, releaseGate, REPO, PROMOTION_PRS } from './protocol.mjs'
 import { loadLibrary, diagnostics, registration, writeGitHub, childEnvironment, validateProject } from './env.mjs'
-import { nativeContext, assignmentObservation, botTaskAssignment, botAnswerReceipt, chatQuestion, leaderLaunch, promotionPRIntent, reportReceipt, ciObservation, reconcileObservation, sourceSnapshot, assertReleaseController, makeReleaseDispatch, dispatchRelease, recoverReleaseDispatch } from './native.mjs'
+import { nativeContext, assignmentObservation, botTaskAssignment, botAnswerReceipt, chatQuestion, triggerObservation, promotionPRIntent, reportReceipt, ciObservation, reconcileObservation, sourceSnapshot, assertReleaseController, makeReleaseDispatch, dispatchRelease, recoverReleaseDispatch } from './native.mjs'
 
 const help = `Orca Loop v3 (no scheduler). All mutations require --expect REV, except init/recover.
 node scripts/loop/runtime.mjs COMMAND --dir DIR --input FILE --expect REV
@@ -16,6 +16,7 @@ init: project/repoId/source/roles/trustedKeys config; no credentials.
 trigger: {type:Open|Close,automationId,leaderSessionId}; native fresh launch derives event/run/round and pinned snapshot.
 intent: promote-test-pr|promote-prod-pr|promote-main-pr creates a pinned PR; promote-test|promote-prod|promote-main binds creationIntentId.
 report: {report, messageId}; fetches native exact worker_done, never accepts a receipt file.
+assign: Close runId stays logical; nativeRunId and nativeBinding are verified from the exact native dispatch.
 candidate[-gate]: {envelope, issue|baseline, phase}; canonical signed release validator required.
 execute: {id}; queries external effects, validates gate, journals RUNNING before command.
 UNKNOWN/RUNNING effects are reconciled only, never blindly retried. No schedule is created.`
@@ -45,9 +46,7 @@ export async function main(argv) {
   if (command === 'snapshot') return sourceSnapshot(ctx)
   if (command === 'trigger') {
     need(input.leaderSessionId && input.automationId === state.config.automations[input.type], 'Native two-hour trigger identity required')
-    input = leaderLaunch(ctx, state, input)
-    const existing = state.rounds[input.roundId]
-    input.snapshot = existing?.snapshot || sourceSnapshot(ctx)
+    input = triggerObservation(ctx, state, input)
   }
   if (command === 'claim') input = { ...input, nativeIssue: reconcileObservation(ctx, { kind: 'claim', issue: input.issue, roundId: input.roundId }, state) }
   if (command === 'baseline') {
@@ -56,8 +55,11 @@ export async function main(argv) {
     input = { ...input, sha: identity, tree: checks.tree }
   }
   if (command === 'assign') {
-    if (input.role.startsWith('open-')) botTaskAssignment(ctx, state, input)
-    else assignmentObservation(ctx, input, state.config)
+    botTaskAssignment(ctx, state, input)
+    if (!input.role.startsWith('open-')) {
+      const observed = assignmentObservation(ctx, input, state.config)
+      input = { ...input, nativeRunId: observed.dispatch.runId, nativeBinding: observed.binding }
+    }
   }
   if (command === 'report') input = { report: input.report, receipt: input.report.role.startsWith('open-') ? botAnswerReceipt(ctx, state, input.report) : reportReceipt(ctx, input.report, input.messageId, state) }
   if (command === 'intent' && input.kind === 'promote-main-pr') {
