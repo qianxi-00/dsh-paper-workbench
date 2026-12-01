@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { DEFAULT_DIR, read, transaction, recover, operationGate } from './state.mjs'
 import { need, digest, releaseGate, REPO, PROMOTION_PRS } from './protocol.mjs'
 import { loadLibrary, diagnostics, registration, writeGitHub, childEnvironment, validateProject } from './env.mjs'
-import { nativeContext, assignmentObservation, botTaskAssignment, botAnswerReceipt, chatQuestion, triggerObservation, promotionPRIntent, reportReceipt, ciObservation, reconcileObservation, sourceSnapshot, assertReleaseController, makeReleaseDispatch, dispatchRelease, recoverReleaseDispatch } from './native.mjs'
+import { nativeContext, assignmentObservation, botTaskAssignment, botAnswerReceipt, chatQuestion, roleSendIdentity, triggerObservation, promotionPRIntent, reportReceipt, ciObservation, reconcileObservation, sourceSnapshot, assertReleaseController, makeReleaseDispatch, dispatchRelease, recoverReleaseDispatch } from './native.mjs'
 
 const help = `Orca Loop v3 (no scheduler). All mutations require --expect REV, except init/recover.
 node scripts/loop/runtime.mjs COMMAND --dir DIR --input FILE --expect REV
@@ -151,12 +151,22 @@ export async function main(argv) {
     const observation = reconcileObservation(ctx, op, state)
     const observed = transaction(dir, expected, 'reconcile', { id: op.id, observation })
     if (observation.status !== 'ABSENT') return observed
-    if (op.status !== 'PREPARED') throw new Error('Operation result uncertain; no blind retry')
+    if (op.status !== 'PREPARED') {
+      if (observed.intents[op.id].status === 'ABSENT') return observed
+      throw new Error('Operation result uncertain; no blind retry')
+    }
     if (op.kind === 'role-question') {
+      roleSendIdentity(op)
       const running = transaction(dir, observed.revision, 'start-operation', { id: op.id })
       try { chatQuestion(ctx, running, running.intents[op.id]) }
-      catch { return transaction(dir, running.revision, 'reconcile', { id: op.id, observation: { key: op.key, status: 'UNKNOWN', evidence: 'Orca send result uncertain; query bot chats manually' } }) }
-      return transaction(dir, running.revision, 'reconcile', { id: op.id, observation: reconcileObservation(ctx, running.intents[op.id], running) })
+      catch { return transaction(dir, running.revision, 'reconcile', { id: op.id, observation: { key: op.key, status: 'UNKNOWN', evidence: 'Orca send result uncertain; reconcile role chat mailboxes' } }) }
+      // The fresh role chat can appear a moment after send returns; look briefly before recording UNKNOWN.
+      let observation = reconcileObservation(ctx, running.intents[op.id], running)
+      for (let i = 0; i < 10 && observation.status === 'ABSENT'; i++) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000)
+        observation = reconcileObservation(ctx, running.intents[op.id], running)
+      }
+      return transaction(dir, running.revision, 'reconcile', { id: op.id, observation })
     }
     if (['merge-feature', 'promote-test', 'promote-prod', 'promote-main'].includes(op.kind) || PROMOTION_PRS[op.kind]) ciObservation(ctx, op.headSha)
     const running = transaction(dir, observed.revision, 'start-operation', { id: op.id })

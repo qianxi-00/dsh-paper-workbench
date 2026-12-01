@@ -29,7 +29,9 @@ export function nativeContext(config, reg, values, cwd = config.source) {
       cursors.add(cursor)
     } while (true)
   }
-  return { cwd, reg, values, gh, pages, graphql, orca, botList, botChats, chatHistory, automation, automationRuns }
+  // Mail addressed to one chat, in full. `bot chats` cuts lastAsked/lastSaid to 200 characters, so markers and reports are read from here.
+  const mailbox = id => { const result = orca(['inbox', '--terminal', `orca_session_id:${id}`, '--limit', '100']); need(Array.isArray(result?.messages) && result.messages.length < 100, 'Native chat mailbox unavailable or incomplete'); return result.messages }
+  return { cwd, reg, values, gh, pages, graphql, orca, botList, botChats, chatHistory, automation, automationRuns, mailbox }
 }
 function releaseCli(ctx, args, required = []) {
   const root = validateProject(ctx.cwd, ctx.reg)
@@ -152,12 +154,15 @@ export function buildRolePrompt(ctx, state, op, bot = state.config.roles[op.role
   const target = r.type === 'Open' ? { type: 'snapshot', snapshot: r.snapshot } : { type: op.baseline ? 'baseline' : 'issue', issue: op.issue, stage: work?.stage, testedSha: tested?.sha, testedTree: tested?.tree }
   const identityInstructions = role.startsWith('open-')
     ? `Open bot-answer identity: taskId=${taskId}; dispatchId=${dispatchId}; workerId=${bot.id}; role=${role}; attempt=${op.attempt}.`
-    : `Close question identity: questionTaskId=${taskId}; botId=${bot.id}; chatId=this fresh role bot question chat, resolved after native send; role=${role}; attempt=${op.attempt}. Dispatch a child worker in a new registered project worktree with native Orca worker-start and copy nativeRunId=dispatch.runId, taskId, dispatchId and workerId only from its actual Orca dispatch receipt. runId=${r.runId} remains the logical loop Run, not the native orchestration Run. Keep this question's chatId, botId and attempt and both Run IDs in the structured report; link questionTaskId=${taskId}. The child must send actual worker_done with --outcome succeeded and --payload containing protocolVersion:1, explicit verdict and reportDigest of the exact report; completion alone never supplies PASS. Never fabricate worker_done, worker identity, task/dispatch IDs, or replace the child identity with the role bot.`
+    : `Close question identity: questionTaskId=${taskId}; botId=${bot.id}; chatId=this fresh role bot question chat, resolved after native send; role=${role}; attempt=${op.attempt}. Dispatch a child worker in a new registered project worktree with native Orca worker-start (run it from this chat's own shell without --from; Orca identifies this chat by its session environment) and copy nativeRunId=dispatch.runId, taskId, dispatchId and workerId only from its actual Orca dispatch receipt. runId=${r.runId} remains the logical loop Run, not the native orchestration Run. Keep this question's chatId, botId and attempt and both Run IDs in the structured report; link questionTaskId=${taskId}. The child must send actual worker_done with --outcome succeeded and --payload containing protocolVersion:1, explicit verdict and reportDigest of the exact report; completion alone never supplies PASS. Never fabricate worker_done, worker identity, task/dispatch IDs, or replace the child identity with the role bot.`
   return [
     `Loop v3 task role: ${role}; run=${r.runId}; round=${r.roundId}; ${role.startsWith('open-') ? `task=${taskId}; dispatch=${dispatchId}; ` : ''}attempt=${op.attempt}.`,
     `Operation marker ${op.marker}; include this exact marker in your JSON response.`,
     identityInstructions,
     `Report the exact tested SHA/tree; for this target use testedSha=${target.testedSha || r.snapshot?.sha || ''}; testedTree=${target.testedTree || r.snapshot?.tree || ''}.`,
+    role.startsWith('open-')
+      ? 'Answer with one native Orca reply to this question (orca orchestration reply --id <this question message id> --body-file <file>) whose entire body is exactly the JSON object below: no prose and no code fence.'
+      : 'After the child worker is started, answer with one native Orca reply to this question (orca orchestration reply --id <this question message id> --body-file <file>) whose body is a JSON object with the child identity {nativeRunId,taskId,dispatchId,workerId,chatId,botId,role,attempt,questionTaskId}; the verdict report comes only from the child worker_done.',
     'Use only the following fixed snapshot and cite supplied issue/PR links as evidence. Do not create/modify/close GitHub issues or PRs. Return exactly one JSON object: {protocolVersion:1,runId,nativeRunId,roundId,taskId,dispatchId,workerId,chatId,botId,role,attempt,questionTaskId,testedSha,testedTree,verdict:"PASS"|"FAIL"|"BLOCKED",checks:[{name,status,evidence}],evidence:[...],notRun:[...],nextAction,findings:[{fingerprint,title,evidence:[...],relatedIssueNumbers:[]}]} . Open bot answers omit nativeRunId; they have no child dispatch.',
     JSON.stringify({ snapshot: r.snapshot, issue: r.issue ? ctx.gh(`issues/${r.issue}`) : null, target }),
   ].join('\n')
@@ -170,25 +175,53 @@ export function chatQuestion(ctx, state, op) {
   const file = path.join(temp, 'question.txt')
   try {
     fs.writeFileSync(file, prompt, { mode: 0o600 })
-    const result = spawnSync(ORCA, ['orchestration', 'send', '--from', `orca_session_id:${op.fromSessionId}`, '--to', `bot:${bot.name}`, '--chat', 'new', '--type', 'question', '--subject', `[${role}] ${op.roundId} ${op.marker}`, '--body-file', file, '--json'], { cwd: ctx.cwd, env: childEnvironment(ctx.values), shell: false, windowsHide: true, encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024 })
-    need(!result.error && result.status === 0, 'Bot question send failed; reconcile native chats before retry')
-    return true
+    const result = spawnSync(ORCA, ['orchestration', 'send', '--to', `bot:${bot.name}`, '--chat', 'new', '--type', 'question', '--subject', `[${role}] ${op.roundId} ${op.marker}`, '--body-file', file, '--json'], { cwd: ctx.cwd, env: { ...childEnvironment(ctx.values), ...roleSendIdentity(op) }, shell: false, windowsHide: true, encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024 })
+    let sent
+    try { sent = JSON.parse(result.stdout) } catch { sent = null }
+    need(!result.error && result.status === 0 && sent?.ok === true && /^msg_[\w-]+$/.test(sent.result?.messageId || ''), 'Bot question send failed; reconcile native chats before retry')
+    return sent.result.messageId
   } finally { fs.rmSync(temp, { recursive: true, force: true }) }
 }
+// Orca identifies a bot chat caller only by the chat's own session environment; `--from orca_session_id:` is
+// refused for chats, and childEnvironment strips ORCA_*. Pass exactly the leader chat identity, never another one.
+export function roleSendIdentity(op, env = process.env) {
+  need(env.ORCA_AGENT_SESSION_ID && env.ORCA_AGENT_SESSION_ID === op.fromSessionId && typeof env.ORCA_BOT_TOOLS_TOKEN === 'string' && env.ORCA_BOT_TOOLS_TOKEN, 'Role questions must be sent from the round leader chat shell; Orca chat identity unavailable')
+  return { ORCA_AGENT_SESSION_ID: env.ORCA_AGENT_SESSION_ID, ORCA_BOT_TOOLS_TOKEN: env.ORCA_BOT_TOOLS_TOKEN }
+}
+// A question sent with --chat new opens its chat, so only chats active since shortly before the send can hold it.
+const ROLE_CHAT_WINDOW_MS = 10 * 60 * 1000
+const handle = id => `orca_session_id:${id}`
 function roleChat(ctx, state, op) {
   const bot = assertBot(ctx, state.config, op.role)
-  const matches = ctx.botChats(bot.name).filter(c => !c.home && c.lastAsked?.includes(op.marker))
+  const start = Date.parse(op.startedAt || op.preparedAt || '')
+  const since = Number.isFinite(start) ? start - ROLE_CHAT_WINDOW_MS : null
+  const chats = ctx.botChats(bot.name).filter(c => !c.home && !(since !== null && Number.isSafeInteger(c.lastActivityAt) && c.lastActivityAt < since))
+  const matches = []
+  for (const chat of chats) for (const m of ctx.mailbox(chat.id)) if (m.type === 'question' && m.to_handle === handle(chat.id) && String(m.subject).includes(op.marker)) matches.push({ chat, m })
+  need(matches.every(({ m }) => m.from_handle === handle(op.fromSessionId)), 'Role question marker sent by another caller; manual reconciliation required')
   need(matches.length <= 1, 'Duplicate role question marker; manual reconciliation required')
-  return matches[0] ? { key: op.key, status: 'PRESENT', evidence: `orca bot chats ${bot.name}`, chatId: matches[0].id, botId: bot.id, closed: matches[0].closed === true } : { key: op.key, status: 'ABSENT', evidence: `orca bot chats ${bot.name}` }
+  const evidence = `orca bot chats ${bot.name}; orchestration inbox --terminal for ${chats.length} chat(s)`
+  if (!matches[0]) return { key: op.key, status: 'ABSENT', evidence, complete: true, since: since === null ? null : new Date(since).toISOString(), observedAt: new Date().toISOString() }
+  const { chat, m } = matches[0]
+  return { key: op.key, status: 'PRESENT', evidence, chatId: chat.id, botId: bot.id, closed: chat.closed === true, messageId: m.id }
+}
+function roleReport(body) {
+  const text = String(body || '').trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n?```$/, '$1')
+  try { const value = JSON.parse(text); return value && typeof value === 'object' && !Array.isArray(value) ? value : undefined } catch { return undefined }
+}
+function answeredBy(message) {
+  try { return JSON.parse(message.payload)?.botAnswer?.from } catch { return undefined }
 }
 export function botAnswerReceipt(ctx, state, report) {
   const r = state.rounds[report.roundId], bot = assertBot(ctx, state.config, report.role)
   const task = r.roleTasks[`${report.role}:${report.attempt}`]
   need(task && report.taskId === task.taskId && report.dispatchId === task.dispatchId && report.workerId === bot.id && report.chatId === task.chatId, 'Bot answer task/chat identity mismatch')
-  const chats = ctx.botChats(bot.name).filter(c => c.id === task.chatId && !c.closed)
-  need(chats.length === 1, 'Fresh role chat unavailable')
-  let observed
-  try { observed = JSON.parse(chats[0].lastSaid) } catch { throw new Error('Role bot has not returned the required JSON report') }
+  need(!task.absent && task.messageId, 'Native role question message missing; reconcile the role question first')
+  const answers = ctx.mailbox(r.leaderSessionId).filter(m => m.from_handle === handle(task.chatId) && m.to_handle === handle(r.leaderSessionId) && m.thread_id === task.messageId && answeredBy(m) === bot.name)
+  const reports = answers.map(m => roleReport(m.body)).filter(Boolean)
+  need(reports.length > 0, 'Role bot has not returned the required JSON report')
+  need(new Set(reports.map(digest)).size === 1, 'Role bot returned conflicting JSON reports; manual reconciliation required')
+  const observed = reports[0]
   need(digest(observed) === digest(report), 'Caller report differs from native role bot answer')
   return { type: 'bot-answer', messageId: `bot-answer:${digest({ taskId: task.taskId, dispatchId: task.dispatchId, from: bot.id, chatId: task.chatId, report: observed })}`, taskId: task.taskId, dispatchId: task.dispatchId, from: bot.id, chatId: task.chatId }
 }
@@ -198,8 +231,10 @@ export function botTaskAssignment(ctx, state, assignment) {
   const bot = assertBot(ctx, state.config, assignment.role)
   const task = work?.roleTasks?.[`${assignment.role}:${assignment.attempt}`]
   need(task && task.taskId === (assignment.role.startsWith('open-') ? assignment.taskId : assignment.questionTaskId) && task.chatId === assignment.chatId && task.botId === assignment.botId && bot.id === assignment.botId, 'Role question assignment mismatch')
-  const chats = ctx.botChats(bot.name).filter(c => c.id === task.chatId && !c.home && !c.closed && c.lastAsked?.includes(task.marker))
-  need(chats.length === 1, 'Fresh role chat marker not found')
+  need(!task.absent && task.messageId, 'Role question was never delivered; ask a new attempt')
+  const chats = ctx.botChats(bot.name).filter(c => c.id === task.chatId && !c.home && !c.closed)
+  const asked = chats.length === 1 && ctx.mailbox(task.chatId).some(m => m.id === task.messageId && m.type === 'question' && m.to_handle === handle(task.chatId) && String(m.subject).includes(task.marker))
+  need(asked, 'Fresh role chat marker not found')
 }
 export function inventory(ctx) {
   const issues = ctx.pages('issues?state=all&per_page=100').flat().filter(i => !i.pull_request)

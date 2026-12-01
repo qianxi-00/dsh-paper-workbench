@@ -73,6 +73,8 @@ function Invoke-Loop($Command, $InputFile) {
 
 初始顺序：init → trigger → claim（Close）或 role-question intents（Open）→ execute role question → assign → report。Open 两报告均 PASS 后，issue-create 输入只有 `{id,kind:"issue-create",roundId,actor:"leader"}`，正文/findings/provenance 由 state 生成；再 execute。Close 每个 role question 输入需 actor=leader/fromSessionId=本轮实际 leader chat/role/attempt/roundId/issue；所有 worker assignment/report 身份来自真实 dispatch。closed question 的恢复命令仍是 `reconcile`，输入 `{id:原questionIntentId}`，然后新 question 的 attempt 严格加一。
 
+role question 必须在本轮 leader chat 自己的 shell 里 execute。runtime 只把该 chat 的 `ORCA_AGENT_SESSION_ID`（必须等于 fromSessionId）和 `ORCA_BOT_TOOLS_TOKEN` 交给 `orca orchestration send`，不带 `--from`：Orca 不接受用 `--from orca_session_id:` 声明 chat 身份，而受控子进程环境会去掉其余 ORCA_* 变量。投递确认和 Open 回答都读原生邮箱 `orca orchestration inbox --terminal orca_session_id:<chat> --limit 100 --json --full`，`bot chats` 的 lastAsked/lastSaid 只是 200 字截断预览，不作证据。问题必须是发往该 role chat、来自本轮 leader chat、subject 含 marker 的 question；Open 回答必须是该 role chat 回给 leader chat 的 reply，thread_id 等于问题 messageId，payload.botAnswer.from 等于角色名，正文就是完整 JSON 报告。发送结果不确定时记 UNKNOWN；开始 30 分钟后 reconcile 在所有候选 role chat 邮箱中仍完整查无该 marker，才记为终态 ABSENT 并消耗该 attempt，下一次提问 attempt 加一；ABSENT 不能再被确认为已投递。
+
 feature/dev PR 的现有 intent/execute → merge-feature/execute 完成且 stage=DEV_MERGED 后，按下列真实生产命令次序继续。每个 JSON 的 id 由 leader 生成唯一值；roundId/issue 保持原 owner，不能另起 Close round 偷换所有权。
 
 1. `promote-test-create.json`：`{id,kind:"promote-test-pr",roundId,issue}`。`Invoke-Loop intent promote-test-create.json`；再以返回的同一 id 创建 `{id}` 的执行文件，`Invoke-Loop execute promote-test-execute.json`。runtime 读取真实 dev/test heads 与 trees、独立 feature QA tree、六项 exact CI，持久化 marker 后才创建 dev→test PR。

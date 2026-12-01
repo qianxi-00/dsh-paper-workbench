@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { initial, transition, transaction, operationGate } from './loop/state.mjs'
+import { initial, transition, transaction, operationGate, ROLE_SEND_SETTLE_MS } from './loop/state.mjs'
 import { reconcileObservation, botAnswerReceipt, botTaskAssignment, verifyLeaderChat } from './loop/native.mjs'
 import * as native from './loop/native.mjs'
 import { gitHubWriteArgs } from './loop/env.mjs'
@@ -17,6 +17,10 @@ const config = { project: PROJECT, repoId: REPO_ID, source: 'C:/Users/15146/Job 
 const trigger = (id, type = 'Close', inventory = { issues: [], prs: [] }) => { const automationId = AUTOMATIONS[type], marker = `orca-loop/launch/v1:${automationId}:${type}`; return { type, eventId: id, roundId: `round-${id}`, runId: `run-${id}`, automationId, leaderSessionId: id, leaderObservation: { chatId: id, botId: ROLE_BOTS.leader.id, type, automationId, messageDigest: digest({ fixture: id }), marker, historyProof: { limited: false, entryCount: 1, shortenedTools: 0 }, automationLaunch: { executionId: `execution-${id}`, automationId, chatId: id, botId: ROLE_BOTS.leader.id, marker, trigger: 'manual', status: 'completed', outputComplete: true, outputPending: false, createdAt: 1, startedAt: 2, dispatchedAt: 3, launchedAt: 4, promptDigest: digest({ prompt: marker }) } }, snapshot: { sha, tree, inventory } } }
 const closeState = () => transition(initial(config), 'trigger', trigger('close'))
 const claim = { kind: 'claim', issue, roundId: 'round-close' }
+// Native Orca mail rows as `orchestration inbox --terminal orca_session_id:<chat> --limit 100 --json --full` returns them.
+const handleOf = id => `orca_session_id:${id}`
+const questionMail = (op, chatId, from = op.fromSessionId, id = `msg-q-${chatId}`) => ({ id, type: 'question', from_handle: handleOf(from), to_handle: handleOf(chatId), subject: `[${op.role}] ${op.roundId} ${op.marker}`, body: 'question', payload: '{}' })
+const answerMail = (botName, chatId, leaderId, questionId, body, id = `msg-a-${chatId}`) => ({ id, type: 'status', from_handle: handleOf(chatId), to_handle: handleOf(leaderId), thread_id: questionId, subject: 'Re: question', body, payload: JSON.stringify({ requestId: questionId, botAnswer: { from: botName } }) })
 function nativeFixture({ labels = [], prs = [], connection = {}, issueOverrides = {}, errors } = {}) {
   const calls = []
   const item = { number: issue, state: 'open', html_url: `https://github.com/${REPO}/issues/${issue}`, labels: labels.map(name => ({ name })) }
@@ -111,11 +115,11 @@ function openState(aFindings, bFindings, inventory) {
   for (const [role, findings] of [['open-a', aFindings], ['open-b', bFindings]]) {
     const bot = config.roles[role], question = { id: `question-${role}`, kind: 'role-question', role, attempt: 1, roundId: 'round-open', actor: 'leader', fromSessionId: 'open' }
     state = transition(state, 'intent', question)
-    state = transition(state, 'reconcile', { id: question.id, observation: { key: state.intents[question.id].key, status: 'PRESENT', evidence: 'fixture:native-chat', botId: bot.id, chatId: `chat-${role}` } })
+    state = transition(state, 'reconcile', { id: question.id, observation: { key: state.intents[question.id].key, status: 'PRESENT', evidence: 'fixture:native-chat', botId: bot.id, chatId: `chat-${role}`, messageId: `msg-q-chat-${role}` } })
     const assignment = { protocolVersion: 1, role, roundId: 'round-open', runId: 'run-open', attempt: 1, taskId: question.id, dispatchId: question.id, workerId: bot.id, botId: bot.id, chatId: `chat-${role}`, testedSha: sha, testedTree: tree }
     state = transition(state, 'assign', assignment)
     const report = { ...assignment, verdict: 'PASS', checks: [{ name: 'native snapshot review', status: 'success', evidence: `fixture:${role}` }], evidence: [`fixture:report-${role}`], notRun: [], nextAction: 'leader merge', findings }
-    const ctx = { botList: () => [{ ...bot, paused: false }], botChats: () => [{ id: report.chatId, home: false, closed: false, lastSaid: JSON.stringify(report) }] }
+    const ctx = { botList: () => [{ ...bot, paused: false }], botChats: () => [{ id: report.chatId, home: false, closed: false }], mailbox: id => id === 'open' ? [answerMail(bot.name, report.chatId, 'open', `msg-q-chat-${role}`, JSON.stringify(report))] : [] }
     const receipt = botAnswerReceipt(ctx, state, report)
     state = transition(state, 'report', { report, receipt })
   }
@@ -129,7 +133,7 @@ function dispatchFixture() {
   const testedSha = git('HEAD'), testedTree = git('HEAD^{tree}'), nativeRunId = 'run_66c993a7129e'
   const leader = 'receipt-leader', role = 'close-dev', bot = ROLE_BOTS[role]
   const launchText = `orca-loop/launch/v1:${AUTOMATIONS.Close}:Close`
-  const chats = [{ id: leader, home: false, closed: false, lastSaid: '' }]
+  const chats = [{ id: leader, home: false, closed: false, lastSaid: '' }], mail = {}
   const calls = []
   const leaderAutomation = { id: AUTOMATIONS.Close, prompt: launchText, bot: { botId: ROLE_BOTS.leader.id, runsIn: 'new' }, reuseSession: false, executionTargetType: 'local', executionTargetId: 'local' }
   const automationRun = { id: 'automation-execution-fixture', automationId: AUTOMATIONS.Close, chatSessionId: leader, sessionKind: 'chat', status: 'completed', trigger: 'manual', createdAt: 1, startedAt: 2, dispatchedAt: 3, launchedAt: 4, outputSnapshot: { truncated: false }, error: null }
@@ -140,7 +144,7 @@ function dispatchFixture() {
   let messages = []
   // The fixture checkout stands in for the registered source so the test does not depend on the owner host's source path.
   const ctx = { cwd, reg: { ...config, source: cwd, registered: [{ repoId: REPO_ID, projectId: PROJECT, hostId: 'local', path: cwd }] },
-    botList: () => Object.values(ROLE_BOTS), botChats: () => chats,
+    botList: () => Object.values(ROLE_BOTS), botChats: () => chats, mailbox: id => structuredClone(mail[id] || []),
     chatHistory: () => ({ orcaSessionId: leader, kind: 'chat', limited: false, state: 'working', entries: [{ kind: 'message', role: 'user', text: launchText }] }),
     automation: () => leaderAutomation, automationRuns: queried => queried === AUTOMATIONS.Close ? [automationRun] : [],
     orca(args) { calls.push(args); if (args[0] === 'worker-show') return structuredClone(result); assert.equal(args[0], 'inbox'); assert.equal(args[2], result.dispatch.runId); return { messages: structuredClone(messages) } },
@@ -152,7 +156,8 @@ function dispatchFixture() {
   state = transition(state, 'claim', { ...claimInput, nativeIssue: reconcileObservation(nativeFixture(), claimInput, state) })
   const question = { id: 'question-native-child', kind: 'role-question', role, roundId: launch.roundId, issue, attempt: 1, actor: 'leader', fromSessionId: leader }
   state = transition(state, 'intent', question)
-  chats.push({ id: 'role-child-chat', home: false, closed: false, lastAsked: state.intents[question.id].marker })
+  chats.push({ id: 'role-child-chat', home: false, closed: false })
+  mail['role-child-chat'] = [questionMail(state.intents[question.id], 'role-child-chat')]
   state = transition(state, 'reconcile', { id: question.id, observation: reconcileObservation(ctx, state.intents[question.id], state) })
   const assignment = { runId: launch.runId, nativeRunId, roundId: launch.roundId, issue, role, attempt: 1, taskId: result.dispatch.taskId, dispatchId: result.dispatch.id, workerId: result.dispatch.assigneeHandle, questionTaskId: question.id, chatId: 'role-child-chat', botId: bot.id, testedSha, testedTree }
   function complete(report, outcome = 'succeeded', messageId = 'msg-native-child') {
@@ -162,7 +167,7 @@ function dispatchFixture() {
     return messages[0]
   }
   const reportFor = value => ({ ...value, protocolVersion: 1, verdict: 'PASS', checks: [{ name: 'fixture native child', status: 'success', evidence: 'fixture:unit' }], evidence: ['fixture:unit'], notRun: [], nextAction: 'independent QA' })
-  return { ctx, state, assignment, result, calls, complete, reportFor, chats }
+  return { ctx, state, assignment, result, calls, complete, reportFor, chats, mail }
 }
 test('settled native receipt accepts normal completed capability revocation without authorizing an active assignment', () => {
   const f = dispatchFixture(), assignment = { ...f.assignment, runId: f.assignment.nativeRunId }
@@ -255,7 +260,8 @@ test('successive Close workers bind different native Runs while retaining the sa
   let state = transition(f.state, 'report', { report: f.report, receipt: firstReceipt })
   const question = { id: 'question-native-qa', kind: 'role-question', role: 'close-qa', attempt: 1, roundId: f.assignment.roundId, issue, actor: 'leader', fromSessionId: 'receipt-leader' }
   state = transition(state, 'intent', question)
-  f.chats.push({ id: 'qa-chat', home: false, closed: false, lastAsked: state.intents[question.id].marker })
+  f.chats.push({ id: 'qa-chat', home: false, closed: false })
+  f.mail['qa-chat'] = [questionMail(state.intents[question.id], 'qa-chat')]
   state = transition(state, 'reconcile', { id: question.id, observation: reconcileObservation(f.ctx, state.intents[question.id], state) })
   Object.assign(f.result.dispatch, { id: 'ctx-qa-child', taskId: 'task-qa-child', task_id: 'task-qa-child', runId: 'run_native_qa_separate', assigneeHandle: 'structworker-qa', assigneePaneKey: 'qa:pane', processIncarnation: 'structured:qa', status: 'dispatched', capabilityRevokedAt: null })
   Object.assign(f.result.worker, { dispatchId: 'ctx-qa-child', agentTerminalHandle: 'structworker-qa', state: 'ready', stage: 'input_accepted' })
@@ -436,8 +442,8 @@ test('closed native role chat consumes only its question attempt and permits exa
   const question = { id: 'question-expired', kind: 'role-question', role, attempt: 1, roundId: 'round-retry', actor: 'leader', fromSessionId: 'retry' }
   state = transition(state, 'intent', question)
   const op = state.intents[question.id]
-  const ctx = { botList: () => [{ ...bot, paused: false }], botChats: () => [{ id: 'expired-chat', home: false, closed: true, lastAsked: op.marker }] }
-  const initialActive = { ...ctx, botChats: () => [{ id: 'expired-chat', home: false, closed: false, lastAsked: op.marker }] }
+  const ctx = { botList: () => [{ ...bot, paused: false }], botChats: () => [{ id: 'expired-chat', home: false, closed: true }], mailbox: id => id === 'expired-chat' ? [questionMail(op, 'expired-chat')] : [] }
+  const initialActive = { ...ctx, botChats: () => [{ id: 'expired-chat', home: false, closed: false }] }
   state = transition(state, 'reconcile', { id: op.id, observation: reconcileObservation(initialActive, op, state) })
   assert.throws(() => transition(state, 'intent', { ...question, id: 'premature-fresh', attempt: 2 }), /unassigned|settled/i)
   const observation = reconcileObservation(ctx, op, state)
@@ -449,7 +455,7 @@ test('closed native role chat consumes only its question attempt and permits exa
   const retry = { ...question, id: 'question-fresh', attempt: 2 }
   state = transition(state, 'intent', retry)
   const next = state.intents[retry.id]
-  const live = { ...ctx, botChats: () => [{ id: 'fresh-chat', home: false, closed: false, lastAsked: next.marker }] }
+  const live = { ...ctx, botChats: () => [{ id: 'fresh-chat', home: false, closed: false }], mailbox: id => id === 'fresh-chat' ? [questionMail(next, 'fresh-chat')] : [] }
   state = transition(state, 'reconcile', { id: next.id, observation: reconcileObservation(live, next, state) })
   const freshAssignment = { ...assignment, taskId: next.id, dispatchId: next.id, attempt: 2, chatId: 'fresh-chat' }
   botTaskAssignment(live, state, freshAssignment)
@@ -461,6 +467,74 @@ test('closed native role chat consumes only its question attempt and permits exa
   const unknown = transition(transition(initial(config), 'trigger', trigger('retry', 'Open')), 'intent', question)
   const fenced = transition(unknown, 'reconcile', { id: question.id, observation: { key: unknown.intents[question.id].key, status: 'UNKNOWN', evidence: 'fixture uncertain send' } })
   assert.throws(() => transition(fenced, 'intent', { ...question, id: 'skip-unknown', attempt: 2 }), /attempt|question/i)
+})
+test('role send uses only the round leader chat identity', () => {
+  const op = { fromSessionId: 'leader-chat' }
+  assert.deepEqual(native.roleSendIdentity(op, { ORCA_AGENT_SESSION_ID: 'leader-chat', ORCA_BOT_TOOLS_TOKEN: 'token', ORCA_MCP_TOKEN: 'other' }), { ORCA_AGENT_SESSION_ID: 'leader-chat', ORCA_BOT_TOOLS_TOKEN: 'token' })
+  for (const env of [{}, { ORCA_AGENT_SESSION_ID: 'other-chat', ORCA_BOT_TOOLS_TOKEN: 'token' }, { ORCA_AGENT_SESSION_ID: 'leader-chat' }, { ORCA_AGENT_SESSION_ID: 'leader-chat', ORCA_BOT_TOOLS_TOKEN: '' }])
+    assert.throws(() => native.roleSendIdentity(op, env), /leader chat/i)
+})
+test('role question discovery reads native chat mailboxes and fails closed on foreign or duplicate markers', () => {
+  let state = transition(initial(config), 'trigger', trigger('mail', 'Open'))
+  const role = 'open-b', bot = config.roles[role]
+  state = transition(state, 'intent', { id: 'question-mail', kind: 'role-question', role, attempt: 1, roundId: 'round-mail', actor: 'leader', fromSessionId: 'mail' })
+  const op = state.intents['question-mail']
+  const fixture = (chats, mail) => ({ botList: () => [{ ...bot, paused: false }], botChats: () => chats, mailbox: id => mail[id] || [] })
+  const stale = Date.parse(op.preparedAt) - 11 * 60 * 1000
+  const absent = reconcileObservation(fixture([{ id: 'home', home: true }, { id: 'stale', home: false, closed: false, lastActivityAt: stale }, { id: 'other', home: false, closed: false }], { home: [questionMail(op, 'home')], stale: [questionMail(op, 'stale')], other: [] }), op, state)
+  assert.equal(absent.status, 'ABSENT')
+  assert.equal(absent.complete, true)
+  const present = reconcileObservation(fixture([{ id: 'fresh', home: false, closed: false }], { fresh: [questionMail(op, 'fresh')] }), op, state)
+  assert.deepEqual([present.status, present.chatId, present.messageId, present.botId], ['PRESENT', 'fresh', 'msg-q-fresh', bot.id])
+  assert.throws(() => reconcileObservation(fixture([{ id: 'fresh', home: false, closed: false }], { fresh: [questionMail(op, 'fresh', 'someone-else')] }), op, state), /another caller/i)
+  assert.throws(() => reconcileObservation(fixture([{ id: 'one', home: false, closed: false }, { id: 'two', home: false, closed: false }], { one: [questionMail(op, 'one')], two: [questionMail(op, 'two')] }), op, state), /duplicate/i)
+  assert.throws(() => transition(state, 'reconcile', { id: op.id, observation: { ...present, messageId: undefined } }), /message id/i)
+})
+test('proven-undelivered role question consumes only its attempt after the settle window and is terminal', () => {
+  let state = transition(initial(config), 'trigger', trigger('lost', 'Open'))
+  const role = 'open-a', bot = config.roles[role]
+  const question = { id: 'question-lost', kind: 'role-question', role, attempt: 1, roundId: 'round-lost', actor: 'leader', fromSessionId: 'lost' }
+  state = transition(state, 'intent', question)
+  const op = state.intents[question.id]
+  const absent = (since = null, complete = true) => ({ key: op.key, status: 'ABSENT', evidence: 'fixture mailbox', complete, since, observedAt: new Date().toISOString() })
+  state = transition(state, 'reconcile', { id: op.id, observation: absent() })
+  state = transition(state, 'start-operation', { id: op.id })
+  state = transition(state, 'reconcile', { id: op.id, observation: { key: op.key, status: 'UNKNOWN', evidence: 'fixture uncertain send' } })
+  const early = transition(state, 'reconcile', { id: op.id, observation: absent() })
+  assert.equal(early.intents[op.id].status, 'UNKNOWN')
+  assert.throws(() => transition(early, 'intent', { ...question, id: 'question-lost-early', attempt: 2 }), /attempt|question|settled|unassigned/i)
+  const aged = structuredClone(state)
+  aged.intents[op.id].startedAt = new Date(Date.now() - ROLE_SEND_SETTLE_MS - 1000).toISOString()
+  const window = new Date(Date.parse(aged.intents[op.id].startedAt) - 10 * 60 * 1000).toISOString()
+  assert.equal(transition(aged, 'reconcile', { id: op.id, observation: absent(window, false) }).intents[op.id].status, 'UNKNOWN')
+  assert.equal(transition(aged, 'reconcile', { id: op.id, observation: absent(new Date().toISOString()) }).intents[op.id].status, 'UNKNOWN')
+  const settled = transition(aged, 'reconcile', { id: op.id, observation: absent(window) })
+  assert.equal(settled.intents[op.id].status, 'ABSENT')
+  assert.equal(settled.rounds['round-lost'].roleTasks['open-a:1'].absent, true)
+  assert.throws(() => transition(settled, 'reconcile', { id: op.id, observation: { key: op.key, status: 'PRESENT', evidence: 'late', botId: bot.id, chatId: 'late-chat', messageId: 'msg-late', closed: false } }), /terminal/i)
+  const assignment = { role, roundId: 'round-lost', runId: 'run-lost', attempt: 1, taskId: op.id, dispatchId: op.id, workerId: bot.id, botId: bot.id, chatId: null, testedSha: sha, testedTree: tree }
+  assert.throws(() => botTaskAssignment({ botList: () => [{ ...bot, paused: false }] }, settled, assignment), /never delivered/i)
+  const retried = transition(settled, 'intent', { ...question, id: 'question-lost-2', attempt: 2 })
+  assert.equal(retried.intents['question-lost-2'].status, 'PREPARED')
+  assert.throws(() => transition(retried, 'intent', { ...question, id: 'question-lost-3', attempt: 3 }), /attempt|question|settled|unassigned/i)
+})
+test('Open bot answer comes only from the native reply threaded to the exact question', () => {
+  let state = transition(initial(config), 'trigger', trigger('answer', 'Open'))
+  const role = 'open-a', bot = config.roles[role]
+  const question = { id: 'question-answer', kind: 'role-question', role, attempt: 1, roundId: 'round-answer', actor: 'leader', fromSessionId: 'answer' }
+  state = transition(state, 'intent', question)
+  state = transition(state, 'reconcile', { id: question.id, observation: { key: state.intents[question.id].key, status: 'PRESENT', evidence: 'fixture', botId: bot.id, chatId: 'answer-chat', messageId: 'msg-q-answer', closed: false } })
+  const assignment = { protocolVersion: 1, role, roundId: 'round-answer', runId: 'run-answer', attempt: 1, taskId: question.id, dispatchId: question.id, workerId: bot.id, botId: bot.id, chatId: 'answer-chat', testedSha: sha, testedTree: tree }
+  state = transition(state, 'assign', assignment)
+  const report = { ...assignment, verdict: 'PASS', checks: [{ name: 'review', status: 'success', evidence: 'fixture' }], evidence: ['fixture'], notRun: [], nextAction: 'leader merge', findings: [] }
+  const ctxWith = mail => ({ botList: () => [{ ...bot, paused: false }], botChats: () => [], mailbox: id => id === 'answer' ? mail : [] })
+  const good = answerMail(bot.name, 'answer-chat', 'answer', 'msg-q-answer', JSON.stringify(report))
+  assert.match(botAnswerReceipt(ctxWith([good]), state, report).messageId, /^bot-answer:/)
+  assert.match(botAnswerReceipt(ctxWith([{ ...good, body: '```json\n' + JSON.stringify(report) + '\n```' }]), state, report).messageId, /^bot-answer:/)
+  for (const wrong of [{ thread_id: 'msg-other' }, { from_handle: handleOf('other-chat') }, { to_handle: handleOf('other-leader') }, { payload: JSON.stringify({ botAnswer: { from: 'open-b' } }) }, { body: 'PASS, see above' }])
+    assert.throws(() => botAnswerReceipt(ctxWith([{ ...good, ...wrong }]), state, report), /not returned/i)
+  assert.throws(() => botAnswerReceipt(ctxWith([good, { ...good, id: 'msg-a-second', body: JSON.stringify({ ...report, nextAction: 'other' }) }]), state, report), /conflicting/i)
+  assert.throws(() => botAnswerReceipt(ctxWith([good]), state, { ...report, nextAction: 'tampered' }), /differs from native/i)
 })
 function promotionFixture(target) {
   const headRef = { test: 'dev', prod: 'test', main: 'prod' }[target], baseRef = target

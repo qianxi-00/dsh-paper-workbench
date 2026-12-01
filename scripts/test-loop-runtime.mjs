@@ -45,8 +45,8 @@ assert.match(prompt, /workerId=f933d449-c7ac-4dea-9a15-13f5fa76f682/)
 console.log('PASS role prompt carries persisted task/dispatch and exact retry attempt')
 const openReport = { protocolVersion: 1, runId: 'open-run', roundId: 'open-prompt', taskId: 'open-task', dispatchId: 'open-dispatch', workerId: config.roles['open-a'].id, chatId: 'open-chat', role: 'open-a', attempt: 1, testedSha: sha, testedTree: tree, verdict: 'PASS', checks: [{ name: 'inventory', status: 'success', evidence: 'fixture:inventory' }], evidence: ['fixture:inventory'], notRun: [], nextAction: 'leader dedupe', findings: [{ fingerprint: 'finding-one', title: 'Fixture finding', evidence: ['fixture:evidence'], relatedIssueNumbers: [] }] }
 const openState = initial(config)
-openState.rounds['open-prompt'] = { roundId: 'open-prompt', type: 'Open', runId: 'open-run', snapshot: { sha, tree, inventory: { issues: [], prs: [] } }, results: {}, assignments: { 'open-a:1': { ...openReport, status: 'RUNNING' } }, roleTasks: { 'open-a:1': { taskId: 'open-task', dispatchId: 'open-dispatch', botId: config.roles['open-a'].id, chatId: 'open-chat', attempt: 1 } }, attempts: { 'open-a': 1 } }
-const openCtx = { botList: () => [{ id: config.roles['open-a'].id, name: 'open-a', paused: false }], botChats: () => [{ id: 'open-chat', closed: false, lastSaid: JSON.stringify(openReport) }] }
+openState.rounds['open-prompt'] = { roundId: 'open-prompt', type: 'Open', runId: 'open-run', leaderSessionId: 'open-leader', snapshot: { sha, tree, inventory: { issues: [], prs: [] } }, results: {}, assignments: { 'open-a:1': { ...openReport, status: 'RUNNING' } }, roleTasks: { 'open-a:1': { taskId: 'open-task', dispatchId: 'open-dispatch', botId: config.roles['open-a'].id, chatId: 'open-chat', messageId: 'msg-open-question', attempt: 1 } }, attempts: { 'open-a': 1 } }
+const openCtx = { botList: () => [{ id: config.roles['open-a'].id, name: 'open-a', paused: false }], botChats: () => [{ id: 'open-chat', closed: false }], mailbox: id => id === 'open-leader' ? [{ id: 'msg-open-answer', type: 'status', from_handle: 'orca_session_id:open-chat', to_handle: 'orca_session_id:open-leader', thread_id: 'msg-open-question', body: JSON.stringify(openReport), payload: JSON.stringify({ requestId: 'msg-open-question', botAnswer: { from: 'open-a' } }) }] : [] }
 const openReceipt = botAnswerReceipt(openCtx, openState, openReport)
 validateReport(openReport, openState.rounds['open-prompt'].assignments['open-a:1'], openReceipt)
 assert.match(openReceipt.messageId, /^bot-answer:/)
@@ -100,7 +100,7 @@ function issueQuestion(state, role, attempt = 1, issue = 7) {
   const op = { id, kind: 'role-question', roundId: 'round-one', issue, role, attempt, actor: 'leader', fromSessionId: 'one' }
   state = transactionFor(state, 'intent', op)
   const stored = state.intents[id]
-  return transactionFor(state, 'reconcile', { id, observation: { key: stored.key, status: 'PRESENT', evidence: 'synthetic native chat fixture', botId: config.roles[role].id, chatId: `chat-${role}-${attempt}` } })
+  return transactionFor(state, 'reconcile', { id, observation: { key: stored.key, status: 'PRESENT', evidence: 'synthetic native chat fixture', botId: config.roles[role].id, chatId: `chat-${role}-${attempt}`, messageId: `msg-${role}-${attempt}` } })
 }
 function transactionFor(state, name, value) { return transition(state, name, value) }
 try {
