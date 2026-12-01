@@ -526,7 +526,9 @@ test('public reconcile and execute recover once after the original leader comple
     fs.readFileSync = (file, ...args) => String(file) === LIBRARY ? JSON.stringify({ env: [{ name: 'GH_TOKEN', value: 'fixture-token-not-real' }] }) : realReadFileSync(file, ...args)
     childProcess.spawnSync = (command, args, options) => {
       // macOS /private aliases and Windows 8.3 names can spell the same temp path differently.
-      assert.equal(fs.realpathSync(options.cwd), fs.realpathSync(cwd))
+      const actualStat = fs.statSync(options.cwd), expectedStat = fs.statSync(cwd)
+      assert.equal(actualStat.dev, expectedStat.dev)
+      assert.equal(actualStat.ino, expectedStat.ino)
       if (command === 'git') return realSpawnSync(command, args, options)
       calls.push([command, args])
       if (command === ORCA) {
