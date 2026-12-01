@@ -45,8 +45,8 @@ assert.match(prompt, /workerId=f933d449-c7ac-4dea-9a15-13f5fa76f682/)
 console.log('PASS role prompt carries persisted task/dispatch and exact retry attempt')
 const openReport = { protocolVersion: 1, runId: 'open-run', roundId: 'open-prompt', taskId: 'open-task', dispatchId: 'open-dispatch', workerId: config.roles['open-a'].id, chatId: 'open-chat', role: 'open-a', attempt: 1, testedSha: sha, testedTree: tree, verdict: 'PASS', checks: [{ name: 'inventory', status: 'success', evidence: 'fixture:inventory' }], evidence: ['fixture:inventory'], notRun: [], nextAction: 'leader dedupe', findings: [{ fingerprint: 'finding-one', title: 'Fixture finding', evidence: ['fixture:evidence'], relatedIssueNumbers: [] }] }
 const openState = initial(config)
-openState.rounds['open-prompt'] = { roundId: 'open-prompt', type: 'Open', runId: 'open-run', snapshot: { sha, tree, inventory: { issues: [], prs: [] } }, results: {}, assignments: { 'open-a:1': { ...openReport, status: 'RUNNING' } }, roleTasks: { 'open-a:1': { taskId: 'open-task', dispatchId: 'open-dispatch', botId: config.roles['open-a'].id, chatId: 'open-chat', attempt: 1 } }, attempts: { 'open-a': 1 } }
-const openCtx = { botList: () => [{ id: config.roles['open-a'].id, name: 'open-a', paused: false }], botChats: () => [{ id: 'open-chat', closed: false, lastSaid: JSON.stringify(openReport) }] }
+openState.rounds['open-prompt'] = { roundId: 'open-prompt', type: 'Open', runId: 'open-run', leaderSessionId: 'open-leader', snapshot: { sha, tree, inventory: { issues: [], prs: [] } }, results: {}, assignments: { 'open-a:1': { ...openReport, status: 'RUNNING' } }, roleTasks: { 'open-a:1': { taskId: 'open-task', dispatchId: 'open-dispatch', botId: config.roles['open-a'].id, chatId: 'open-chat', messageId: 'msg-open-question', attempt: 1 } }, attempts: { 'open-a': 1 } }
+const openCtx = { botList: () => [{ id: config.roles['open-a'].id, name: 'open-a', paused: false }], botChats: () => [{ id: 'open-chat', closed: false }], mailbox: id => id === 'open-leader' ? [{ id: 'msg-open-answer', type: 'status', from_handle: 'orca_session_id:open-chat', to_handle: 'orca_session_id:open-leader', thread_id: 'msg-open-question', body: JSON.stringify(openReport), payload: JSON.stringify({ requestId: 'msg-open-question', botAnswer: { from: 'open-a' } }) }] : [] }
 const openReceipt = botAnswerReceipt(openCtx, openState, openReport)
 validateReport(openReport, openState.rounds['open-prompt'].assignments['open-a:1'], openReceipt)
 assert.match(openReceipt.messageId, /^bot-answer:/)
@@ -87,6 +87,10 @@ assert.match(closePrompt, /testedSha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; t
 assert.match(closePrompt, /worker-start.*actual Orca dispatch/s)
 assert.match(closePrompt, /Keep this question's chatId, botId and attempt/)
 assert.doesNotMatch(closePrompt, /workerId=a322e28f-d6c6-4f60-b2ed-ca4d9dc70b2a/)
+// The child's worker_done wakes the role chat, not the leader, so the role bot itself must assign and report, then wake the leader by reply.
+assert.match(closePrompt, /Immediately submit runtime assign.*still-active child.*worker_done.*Submit runtime report.*answer this question once/s)
+assert.match(closePrompt, /C:\/Users\/15146\/Job Coding\/dsh-paper-workbench\/agent-docs\/loop\/operations\.md, leader\.md and close-qa\.md/)
+assert.match(closePrompt, /--bot close-qa --all --json/)
 assert.doesNotMatch(closePrompt, /taskId=qa-question-task-2; dispatch=qa-question-task-2/)
 console.log('PASS Close QA retry prompt separates question identity from actual worker dispatch')
 const trigger = (id, type = 'Close') => { const automationId = AUTOMATIONS[type], marker = `orca-loop/launch/v1:${automationId}:${type}`; return { eventId: id, automationId, runId: `run-${id}`, roundId: `round-${id}`, type, leaderSessionId: id, leaderObservation: { chatId: id, botId: ROLE_BOTS.leader.id, type, automationId, messageDigest: digest({ fixture: id }), marker, historyProof: { limited: false, entryCount: 1, shortenedTools: 0 }, automationLaunch: { executionId: `execution-${id}`, automationId, chatId: id, botId: ROLE_BOTS.leader.id, marker, trigger: 'manual', status: 'completed', outputComplete: true, outputPending: false, createdAt: 1, startedAt: 2, dispatchedAt: 3, launchedAt: 4, promptDigest: digest({ prompt: marker }) } }, snapshot: { sha, tree, inventory: { issues: [], prs: [] } } } }
@@ -100,7 +104,7 @@ function issueQuestion(state, role, attempt = 1, issue = 7) {
   const op = { id, kind: 'role-question', roundId: 'round-one', issue, role, attempt, actor: 'leader', fromSessionId: 'one' }
   state = transactionFor(state, 'intent', op)
   const stored = state.intents[id]
-  return transactionFor(state, 'reconcile', { id, observation: { key: stored.key, status: 'PRESENT', evidence: 'synthetic native chat fixture', botId: config.roles[role].id, chatId: `chat-${role}-${attempt}` } })
+  return transactionFor(state, 'reconcile', { id, observation: { key: stored.key, status: 'PRESENT', evidence: 'synthetic native chat fixture', botId: config.roles[role].id, chatId: `chat-${role}-${attempt}`, messageId: `msg-${role}-${attempt}` } })
 }
 function transactionFor(state, name, value) { return transition(state, name, value) }
 try {

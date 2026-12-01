@@ -5,6 +5,9 @@ import { randomUUID } from 'node:crypto'
 import { PROJECT, REPO, REPO_ID, ROLES, ROLE_BOTS, AUTOMATIONS, PROMOTION_PRS, REQUIRED_CHECKS, need, identity, sha, digest, fixesIssue, validateCI, validateReport, validateNativeBinding, releaseDispatchIdentity } from './protocol.mjs'
 
 export const DEFAULT_DIR = 'C:/Users/15146/loop/dsh-paper-workbench/runtime'
+// The role send times out after 30 s; a marked question still missing from every candidate role chat this long after
+// start is treated as never delivered.
+export const ROLE_SEND_SETTLE_MS = 30 * 60 * 1000
 export function initial(config) {
   need(config.project === PROJECT && config.repoId === REPO_ID, 'Wrong registered project')
   need(ROLES.every(r => config.roles?.[r]?.id === ROLE_BOTS[r].id && config.roles[r].name === ROLE_BOTS[r].name), 'Registered six role bot IDs/names required')
@@ -314,7 +317,7 @@ export function transition(previous, command, input = {}) {
     }
     const key = operationKey(input)
     need(!Object.values(state.intents).some(o => o.key === key), 'Duplicate operation key')
-    state.intents[input.id] = { ...input, key, marker: `<!-- orca-loop:${key} -->`, ownerRunId: r.runId, status: 'PREPARED' }
+    state.intents[input.id] = { ...input, key, marker: `<!-- orca-loop:${key} -->`, ownerRunId: r.runId, status: 'PREPARED', ...(input.kind === 'role-question' ? { preparedAt: new Date().toISOString() } : {}) }
   } else if (command === 'start-operation') {
     const op = state.intents[input.id]
     need(op?.status === 'PREPARED' && (op.kind === 'release' || op.reconciledAbsent === true), 'Must query external side effect before execution')
@@ -336,6 +339,7 @@ export function transition(previous, command, input = {}) {
   } else if (command === 'reconcile') {
     const op = state.intents[input.id]; need(op, 'Unknown intent')
     need(input.observation?.key === op.key, 'Reconciliation identity mismatch')
+    need(op.status !== 'ABSENT', 'Absent role question is terminal; ask the next attempt instead')
     const observation = input.observation
     if (op.status === 'DONE') {
       need(op.kind === 'role-question' && observation.status === 'PRESENT' && observation.chatId === op.observation.chatId && observation.botId === op.observation.botId && observation.closed === true && observation.evidence, 'Unknown/completed intent')
@@ -368,6 +372,16 @@ export function transition(previous, command, input = {}) {
         state.pendingRelease = { intentId: op.id, phase: op.phase, candidateId: op.candidateId || null, operationKey: op.operationKey, status: 'UNKNOWN' }
       }
     } else if (observation.status === 'ABSENT' && op.status === 'PREPARED') { op.reconciledAbsent = true; op.observation = observation }
+    else if (observation.status === 'ABSENT' && op.kind === 'role-question' && ['RUNNING', 'UNKNOWN'].includes(op.status) && observation.complete === true && Date.now() - Date.parse(op.startedAt) >= ROLE_SEND_SETTLE_MS && (observation.since === null || Date.parse(observation.since) <= Date.parse(op.startedAt))) {
+      // Proven never delivered: consume this attempt so the next one may be asked; it can never be revived.
+      const r = round(state, op.roundId), w = r.type === 'Open' ? r : work(state, op)
+      w.roleTasks ||= {}; w.roleAttempts ||= {}
+      need(!w.roleTasks[`${op.role}:${op.attempt}`] && (w.roleAttempts[op.role] || 0) === op.attempt - 1, 'Role question slot already used; manual reconciliation required')
+      w.roleTasks[`${op.role}:${op.attempt}`] = { taskId: op.id, dispatchId: op.id, botId: state.config.roles[op.role].id, chatId: null, marker: op.marker, attempt: op.attempt, closed: true, absent: true }
+      w.roleAttempts[op.role] = op.attempt
+      op.status = 'ABSENT'; op.observation = observation; delete op.blocker
+      addOutbox(state, op.id, observation)
+    }
     else if (observation.status === 'PRESENT') {
       need(observation.evidence, 'External evidence required')
       if (PROMOTION_PRS[op.kind]) {
@@ -389,7 +403,8 @@ export function transition(previous, command, input = {}) {
         need(observation.botId === bot.id && observation.chatId, 'Role question chat/bot mismatch')
         const w = r.type === 'Open' ? r : work(state, op)
         w.roleTasks ||= {}; w.roleAttempts ||= {}
-        w.roleTasks[`${op.role}:${op.attempt}`] = { taskId: op.id, dispatchId: op.id, botId: bot.id, chatId: observation.chatId, marker: op.marker, attempt: op.attempt, closed: observation.closed === true }
+        need(typeof observation.messageId === 'string' && observation.messageId, 'Native role question message id required')
+        w.roleTasks[`${op.role}:${op.attempt}`] = { taskId: op.id, dispatchId: op.id, botId: bot.id, chatId: observation.chatId, messageId: observation.messageId, marker: op.marker, attempt: op.attempt, closed: observation.closed === true }
         w.roleAttempts[op.role] = op.attempt
       }
       if (op.kind === 'close-issue') { need(state.candidate.status === 'DELIVERED', 'Stable delivery required'); issue(state, op.issue).stage = 'DELIVERED' }

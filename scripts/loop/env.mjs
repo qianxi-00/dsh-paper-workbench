@@ -87,6 +87,7 @@ export function runControlled({ cwd, registration: reg, values, command, args })
   } else if (command === ORCA) {
     allowed = (args.length === 6 && args[0] === 'orchestration' && args[1] === 'worker-show' && args[2] === '--dispatch' && /^[\w-]+$/.test(args[3]) && args[4] === '--json' && args[5] === '--full') ||
       (args.length === 8 && args[0] === 'orchestration' && args[1] === 'inbox' && args[2] === '--run' && /^[\w-]+$/.test(args[3]) && args[4] === '--limit' && args[5] === '1000' && args[6] === '--json' && args[7] === '--full') ||
+      (args.length === 8 && args[0] === 'orchestration' && args[1] === 'inbox' && args[2] === '--terminal' && /^orca_session_id:[a-zA-Z0-9-]{1,100}$/.test(args[3]) && args[4] === '--limit' && args[5] === '100' && args[6] === '--json' && args[7] === '--full') ||
       (args.length === 3 && args[0] === 'bot' && args[1] === 'list' && args[2] === '--json') ||
       (args.length === 6 && args[0] === 'bot' && args[1] === 'chats' && args[2] === '--bot' && /^[a-z0-9-]+$/.test(args[3]) && args[4] === '--all' && args[5] === '--json') ||
       (args.length === 6 && args[0] === 'agent' && args[1] === 'read' && /^orca_session_id:[a-zA-Z0-9-]{1,100}$/.test(args[2]) && args[3] === '--limit' && args[4] === '100' && args[5] === '--json')
