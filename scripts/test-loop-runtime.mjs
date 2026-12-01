@@ -87,6 +87,10 @@ assert.match(closePrompt, /testedSha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; t
 assert.match(closePrompt, /worker-start.*actual Orca dispatch/s)
 assert.match(closePrompt, /Keep this question's chatId, botId and attempt/)
 assert.doesNotMatch(closePrompt, /workerId=a322e28f-d6c6-4f60-b2ed-ca4d9dc70b2a/)
+// The child's worker_done wakes the role chat, not the leader, so the role bot itself must assign and report, then wake the leader by reply.
+assert.match(closePrompt, /Immediately submit runtime assign.*still-active child.*worker_done.*Submit runtime report.*answer this question once/s)
+assert.match(closePrompt, /C:\/Users\/15146\/Job Coding\/dsh-paper-workbench\/agent-docs\/loop\/operations\.md, leader\.md and close-qa\.md/)
+assert.match(closePrompt, /--bot close-qa --all --json/)
 assert.doesNotMatch(closePrompt, /taskId=qa-question-task-2; dispatch=qa-question-task-2/)
 console.log('PASS Close QA retry prompt separates question identity from actual worker dispatch')
 const trigger = (id, type = 'Close') => { const automationId = AUTOMATIONS[type], marker = `orca-loop/launch/v1:${automationId}:${type}`; return { eventId: id, automationId, runId: `run-${id}`, roundId: `round-${id}`, type, leaderSessionId: id, leaderObservation: { chatId: id, botId: ROLE_BOTS.leader.id, type, automationId, messageDigest: digest({ fixture: id }), marker, historyProof: { limited: false, entryCount: 1, shortenedTools: 0 }, automationLaunch: { executionId: `execution-${id}`, automationId, chatId: id, botId: ROLE_BOTS.leader.id, marker, trigger: 'manual', status: 'completed', outputComplete: true, outputPending: false, createdAt: 1, startedAt: 2, dispatchedAt: 3, launchedAt: 4, promptDigest: digest({ prompt: marker }) } }, snapshot: { sha, tree, inventory: { issues: [], prs: [] } } } }

@@ -28,7 +28,7 @@ $name = 'loop-' + $question.role + '-' + [guid]::NewGuid().ToString('N')
 orca orchestration worker-start --environment local --spec-file $roleSpecFile --worktree new-top-level --repo id:0fb1cf81-9fa3-4b3a-b6f3-caf6af841f6f --name $name --base-branch $baseSha --setup skip --agent claude --model kiro-2/claude-opus-5-5 --effort max --json --full
 ```
 
-worker-start 由角色 bot 在自己的 question chat shell 里运行，不带 `--from`：Orca 按该 chat 的会话环境识别调用者，拒绝用 `--from orca_session_id:` 声明 chat。角色 bot 读取上面真实 start 回执后，按 [操作契约](operations.md#逻辑轮次原生-worker-run-与完成回执) 提交 assign；不要再另发一条脱离持久 intent 的 role question。上述仅为已安装 help 支持的命令，本文不代表实际 dispatch 已执行。
+worker-start 由角色 bot 在自己的 question chat shell 里运行，不带 `--from`：Orca 按该 chat 的会话环境识别调用者，拒绝用 `--from orca_session_id:` 声明 chat。child 的 `worker_done` 只会唤醒启动它的角色 chat，不会唤醒 leader，所以 Close 角色 bot 自己完成闭环：读取上面真实 start 回执后立即按 [操作契约](operations.md#逻辑轮次原生-worker-run-与完成回执) 提交 assign（只接受仍 active 的 child）；结束回合，被 `worker_done` 唤醒后提交 report；再对原问题回复一条状态 JSON 唤醒 leader。leader 被唤醒后重新 show，只按 state 里的 assignment/report 推进，回复正文不是证据。不要再另发一条脱离持久 intent 的 role question。上述仅为已安装 help 支持的命令，本文不代表实际 dispatch 已执行。
 
 runtime 只接受 native 查询到的真实结果，不接受 caller 自带 receipt 冒充 `worker_done`。leader 的最终结果是 state/outbox 中的结构化 verdict 与下一步；不能把邮件收到、task completed 或 `CONFIRMED/PENDING` dispatch 对账当成 QA PASS 或发布授权。
 
