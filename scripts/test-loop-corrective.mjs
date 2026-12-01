@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import fs, { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import childProcess, { execFileSync } from 'node:child_process'
 import { syncBuiltinESMExports } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { initial, transition, transaction, operationGate, ROLE_SEND_SETTLE_MS } from './loop/state.mjs'
+import { initial, transition, transaction, operationGate, issueCreationPayload, ROLE_SEND_SETTLE_MS } from './loop/state.mjs'
 import { reconcileObservation, botAnswerReceipt, botTaskAssignment, verifyLeaderChat } from './loop/native.mjs'
 import * as native from './loop/native.mjs'
-import { gitHubWriteArgs, runControlled } from './loop/env.mjs'
+import { gitHubWriteArgs, runControlled, writeGitHub } from './loop/env.mjs'
 import { PROJECT, REPO, REPO_ID, ROLE_BOTS, AUTOMATIONS, REQUIRED_CHECKS, CLAIM_ELIGIBILITY_QUERY, digest } from './loop/protocol.mjs'
+import { main } from './loop/runtime.mjs'
 
 const sha = 'a'.repeat(40), tree = 'b'.repeat(40), issue = 900001
 const config = { project: PROJECT, repoId: REPO_ID, source: 'C:/Users/15146/Job Coding/dsh-paper-workbench', roles: ROLE_BOTS, automations: AUTOMATIONS }
@@ -168,6 +169,42 @@ function openState(aFindings, bFindings, inventory) {
 }
 const finding = (fingerprint, title, evidence) => ({ fingerprint, title, evidence, relatedIssueNumbers: [] })
 const create = { id: 'combined-issue', kind: 'issue-create', roundId: 'round-open', actor: 'leader' }
+test('all GitHub create bodies travel intact over stdin, never argv, beyond the Windows command-line limit', () => {
+  const cwd = mkdtempSync(path.join(os.tmpdir(), 'loop-body-transport-'))
+  const realSpawnSync = childProcess.spawnSync
+  try {
+    execFileSync('git', ['init', '--quiet', cwd])
+    execFileSync('git', ['-C', cwd, 'remote', 'add', 'origin', `https://github.com/${REPO}.git`])
+    const reg = { ...config, source: cwd, registered: [{ repoId: REPO_ID, projectId: PROJECT, hostId: 'local', path: cwd }] }
+    const body = '完整正文🙂\n'.repeat(6000), marker = '<!-- fixture-body-marker -->'
+    assert.ok(body.length > 32767)
+    const calls = []
+    childProcess.spawnSync = (command, args, options) => {
+      if (command !== 'gh') return realSpawnSync(command, args, options)
+      calls.push(args)
+      assert.deepEqual(args.slice(-2), ['--body-file', '-'])
+      assert.equal(args.includes('--body'), false)
+      assert.ok(args.join(' ').length < 1000)
+      assert.equal(args.some(a => a.includes(marker) || a.includes('完整正文')), false)
+      assert.equal(options.shell, false)
+      // A real child stands in for gh and reads its pipe, not a mock of the returned body.
+      return realSpawnSync(process.execPath, ['-e', 'process.stdin.pipe(process.stdout)'], options)
+    }
+    syncBuiltinESMExports()
+    let gated = 0
+    for (const kind of ['issue-create', 'feature-pr', 'promote-test-pr', 'promote-prod-pr', 'promote-main-pr']) {
+      const op = { kind, title: 'Synthetic create', branch: 'agent/body-fixture', headRef: 'dev', baseRef: 'test', body, marker }
+      const received = writeGitHub({ cwd, registration: reg, values: { GH_TOKEN: 'fixture-gh-token' }, state: {}, op, operationGate: () => { gated++ } })
+      assert.equal(received, `${body}\n\n${marker}`)
+    }
+    assert.equal(calls.length, 5)
+    assert.equal(gated, 5)
+  } finally {
+    childProcess.spawnSync = realSpawnSync
+    syncBuiltinESMExports()
+    rmSync(cwd, { recursive: true, force: true })
+  }
+})
 function dispatchFixture() {
   const cwd = fileURLToPath(new URL('..', import.meta.url))
   const git = ref => execFileSync('git', ['rev-parse', ref], { cwd, encoding: 'utf8' }).trim()
@@ -325,15 +362,27 @@ test('Open identical/overlapping findings merge once, preserving all evidence an
   operationGate(prepared, op)
   assert.equal(op.findings.length, 1)
   assert.deepEqual(op.findings[0].evidence, ['fixture:a', { detail: 'A structured evidence' }, 'fixture:b'])
-  assert.deepEqual(op.findings[0].sources.map(s => s.finding), [a, b])
+  for (const [index, source] of op.findings[0].sources.entries()) {
+    const persisted = prepared.reports[source.messageId]
+    assert.equal(source.reportDigest, digest(persisted.report))
+    assert.deepEqual(persisted.report.findings[source.findingIndex], [a, b][index])
+    assert.equal(source.findingDigest, digest([a, b][index]))
+    assert.equal(Object.hasOwn(source, 'finding'), false)
+  }
   assert.equal(op.sourceReports.length, 2)
   for (const source of op.sourceReports) {
     const persisted = prepared.reports[source.receipt.messageId]
-    assert.deepEqual(source.report, persisted.report)
+    assert.equal(source.role, persisted.report.role)
+    assert.equal(source.reportDigest, digest(persisted.report))
+    assert.equal(Object.hasOwn(source, 'report'), false)
     assert.deepEqual(source.receipt, persisted.receipt)
     assert.equal(source.digest, persisted.digest)
     assert.ok(op.body.includes(source.receipt.messageId))
   }
+  for (const evidence of ['fixture:a', 'A structured evidence', 'fixture:b']) assert.equal(op.body.split(evidence).length - 1, 1)
+  const bodyJSON = JSON.parse(op.body.split('```json\n')[1].split('\n```')[0])
+  assert.deepEqual(bodyJSON.snapshot, { sha, tree, snapshotDigest: op.snapshotDigest, inventoryDigest: op.inventoryDigest })
+  assert.equal(Object.hasOwn(bodyJSON.snapshot, 'inventory'), false)
   assert.equal(op.snapshotDigest, digest(state.rounds['round-open'].snapshot))
   assert.equal(op.inventoryDigest, digest(state.rounds['round-open'].snapshot.inventory))
   assert.throws(() => transition(prepared, 'intent', { ...create, id: 'second-issue' }), /One combined/)
@@ -361,6 +410,127 @@ test('Open disjoint findings remain distinct and exact verified reports cannot b
   const key = Object.keys(replay.reports)[0]
   replay.reports[key].receipt.taskId = 'foreign-task'
   assert.throws(() => transition(replay, 'intent', create), /verified|report|digest|identity/i)
+})
+test('issue intent accepts exactly 65536 final characters and rejects one more atomically', () => {
+  const sized = n => openState([finding('limit', 'Limit fixture', ['x'.repeat(n)])], [])
+  const markerLength = `<!-- orca-loop:${'a'.repeat(64)} -->`.length
+  let low = 0, high = 70000
+  while (low < high) {
+    const n = Math.ceil((low + high) / 2), candidate = sized(n)
+    if (issueCreationPayload(candidate, create.roundId).body.length + 2 + markerLength <= 65536) low = n
+    else high = n - 1
+  }
+  const fits = sized(low), prepared = transition(fits, 'intent', create), op = prepared.intents[create.id]
+  assert.equal(`${op.body}\n\n${op.marker}`.length, 65536)
+  operationGate(prepared, op)
+  const tooBig = sized(low + 1)
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'loop-body-limit-'))
+  try {
+    const before = JSON.stringify(tooBig)
+    fs.writeFileSync(path.join(dir, 'state.json'), before)
+    assert.throws(() => transaction(dir, tooBig.revision, 'intent', create), /65537.*65536/)
+    assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before)
+    assert.equal(tooBig.intents[create.id], undefined)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+test('oversized persisted issue is rejected by gate and execute before RUNNING or native queries', async () => {
+  const state = openState([finding('limit', 'Limit fixture', ['x'.repeat(70000)])], [])
+  const payload = issueCreationPayload(state, create.roundId), marker = `<!-- orca-loop:${'d'.repeat(64)} -->`
+  const op = { ...create, ...payload, key: 'd'.repeat(64), marker, status: 'PREPARED', reconciledAbsent: true }
+  state.intents[op.id] = op
+  const length = `${op.body}\n\n${marker}`.length, error = new RegExp(`${length}.*65536`)
+  assert.throws(() => operationGate(state, op), error)
+  assert.throws(() => transition(state, 'start-operation', { id: op.id }), error)
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'loop-oversized-gate-'))
+  try {
+    const before = JSON.stringify(state)
+    fs.writeFileSync(path.join(dir, 'state.json'), before)
+    const input = writeInput(dir, { id: op.id })
+    await assert.rejects(() => main(['execute', '--dir', dir, '--input', input, '--expect', String(state.revision)]), error)
+    assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before)
+    assert.equal(Object.hasOwn(state.intents[op.id], 'startedAt'), false)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+function writeInput(dir, input) {
+  const file = path.join(dir, 'input.json')
+  fs.writeFileSync(file, JSON.stringify(input))
+  return file
+}
+function legacyIssueState() {
+  const state = transition(openState([finding('a', 'Defect A', ['fixture:a'])], [finding('b', 'Defect B', ['fixture:b'])]), 'intent', create)
+  // Synthetic pre-upgrade persisted intent, never sent. Its old key cannot be recomputed with the new generator.
+  Object.assign(state.intents[create.id], { body: 'legacy-body'.repeat(6500), key: 'c'.repeat(64), marker: `<!-- orca-loop:${'c'.repeat(64)} -->` })
+  return state
+}
+const refreshInput = state => ({ id: create.id, refreshPrepared: true, expectedKey: state.intents[create.id].key })
+function issueInventory(issues = []) {
+  const calls = []
+  return { calls, pages(endpoint) { calls.push(endpoint); return endpoint.startsWith('issues?') ? [issues] : [[]] } }
+}
+test('reconcile refreshes only an absent never-started PREPARED issue in one CAS; replay is a no-op and the slot stays occupied', () => {
+  const state = legacyIssueState(), old = structuredClone(state.intents[create.id]), request = refreshInput(state)
+  const ctx = issueInventory(), observation = reconcileObservation(ctx, old, state)
+  assert.equal(observation.complete, true)
+  assert.equal(observation.marker, old.marker)
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'loop-prepared-refresh-'))
+  try {
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state))
+    const refreshed = transaction(dir, state.revision, 'reconcile', { ...request, observation }), op = refreshed.intents[old.id]
+    assert.equal(refreshed.revision, state.revision + 1)
+    assert.equal(op.id, old.id)
+    assert.equal(op.status, 'PREPARED')
+    assert.notEqual(op.key, old.key)
+    assert.equal(op.marker, `<!-- orca-loop:${op.key} -->`)
+    assert.equal(op.preparedRefresh.previousKey, old.key)
+    assert.equal(op.preparedRefresh.previousMarker, old.marker)
+    assert.equal(op.preparedRefresh.previousDigest, digest(old))
+    assert.deepEqual(op.preparedRefresh.observation, observation)
+    assert.equal(op.reconciledAbsent, undefined, 'old absence cannot authorize a write under the new marker')
+    operationGate(refreshed, op)
+    assert.throws(() => transition(refreshed, 'start-operation', { id: old.id }), /query|execution/i)
+    assert.throws(() => transaction(dir, state.revision, 'reconcile', { ...request, observation }), /CAS_CONFLICT/)
+    assert.deepEqual(transaction(dir, refreshed.revision, 'reconcile', request), refreshed)
+    assert.throws(() => transition(refreshed, 'intent', { ...create, id: 'second-issue' }), /One combined/)
+    const absent = transition(refreshed, 'reconcile', { id: old.id, observation: reconcileObservation(ctx, op, refreshed) })
+    const running = transition(absent, 'start-operation', { id: old.id })
+    const done = transition(running, 'reconcile', { id: old.id, observation: { key: op.key, status: 'PRESENT', issue: 900002, evidence: 'fixture:created-once' } })
+    assert.equal(done.rounds[create.roundId].issueCreated, 900002)
+    assert.throws(() => transition(done, 'intent', { ...create, id: 'second-after-done' }), /One combined/)
+    assert.throws(() => transition(done, 'reconcile', request), /PREPARED|started/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+test('prepared issue refresh rejects started, uncertain, done, present, incomplete, changed-key and second-slot cases', () => {
+  const state = legacyIssueState(), op = state.intents[create.id], request = refreshInput(state)
+  const observation = reconcileObservation(issueInventory(), op, state)
+  for (const status of ['RUNNING', 'UNKNOWN', 'DONE']) {
+    const changed = structuredClone(state); changed.intents[op.id].status = status
+    assert.throws(() => transition(changed, 'reconcile', { ...request, observation }), /PREPARED|started/)
+  }
+  for (const startedAt of [null, undefined, '2026-12-01T00:00:00Z']) {
+    const changed = structuredClone(state); changed.intents[op.id].startedAt = startedAt
+    assert.throws(() => transition(changed, 'reconcile', { ...request, observation }), /PREPARED|started/)
+  }
+  for (const changed of [{ status: 'UNKNOWN' }, { status: 'PRESENT' }, { complete: false }, { marker: 'foreign' }, { key: 'foreign' }, { revision: state.revision + 1 }, { repo: 'other/repo' }]) {
+    assert.throws(() => transition(state, 'reconcile', { ...request, observation: { ...observation, ...changed } }), /ABSENT|identity|complete|marker|revision/)
+  }
+  const present = reconcileObservation(issueInventory([{ number: 900003, state: 'closed', body: op.marker, html_url: `https://github.com/${REPO}/issues/900003` }]), op, state)
+  assert.equal(present.status, 'PRESENT', 'a closed issue with the old marker still blocks refresh')
+  assert.throws(() => transition(state, 'reconcile', { ...request, observation: present }), /ABSENT/)
+  assert.throws(() => transition(state, 'reconcile', { ...request, expectedKey: 'f'.repeat(64), observation }), /key|Key/)
+  assert.throws(() => transition(state, 'reconcile', { ...request, body: 'caller replacement', observation }), /field|input/i)
+  const second = structuredClone(state); second.intents.second = { ...op, id: 'second' }
+  assert.throws(() => transition(second, 'reconcile', { ...request, observation }), /one|One|slot/)
+  const issued = structuredClone(state); issued.rounds[op.roundId].issueCreated = 900003
+  assert.throws(() => transition(issued, 'reconcile', { ...request, observation }), /already|issue/i)
+})
+test('issue marker absence requires complete well-formed native pages, including closed issues and later pages', () => {
+  const state = legacyIssueState(), op = state.intents[create.id]
+  for (const pages of [null, [], [null], [[{ number: 1, state: 'open', body: 42 }]], [[{ number: 1, state: 'open', body: null, html_url: 'https://other.invalid/1' }]], [[{ number: 1, state: 'open', body: op.marker, html_url: `https://github.com/${REPO}/issues/1` }], [{ number: 1, state: 'closed', body: null, html_url: `https://github.com/${REPO}/issues/1` }]]]) {
+    assert.throws(() => reconcileObservation({ pages: () => pages }, op, state), /complete|inventory|identity|body|malformed/i)
+  }
+  const present = reconcileObservation({ pages: () => [[], [{ number: 900004, state: 'closed', body: op.marker, html_url: `https://github.com/${REPO}/issues/900004` }]] }, op, state)
+  assert.equal(present.status, 'PRESENT')
+  assert.equal(present.issue, 900004)
 })
 test('Open existing open issue links/titles still block creation after merging', () => {
   const a = finding('same', 'Existing defect', ['fixture:a']), b = { ...a, evidence: ['fixture:b'], relatedIssueNumbers: [42] }
@@ -615,7 +785,8 @@ for (const target of ['test', 'prod', 'main']) test(`production ${target} promot
   let flow = transition(state, 'intent', request), op = flow.intents[input.id]
   const createArgs = gitHubWriteArgs(op)
   assert.deepEqual(createArgs.slice(0, 8), ['pr', 'create', '--repo', REPO, '--base', baseRef, '--head', headRef])
-  assert.ok(createArgs.at(-1).endsWith(op.marker))
+  assert.deepEqual(createArgs.slice(-2), ['--body-file', '-'])
+  assert.equal(createArgs.some(a => a.includes(op.marker) || a === op.body), false)
   assert.throws(() => transition(flow, 'intent', { ...request, id: 'second-create' }), /promotion|exists|operation/i)
   const absent = reconcileObservation(ctx, op, flow)
   assert.equal(absent.status, 'ABSENT')

@@ -18,6 +18,13 @@ export const AUTOMATIONS = { Open: 'fa4aaefb-1cdf-44d3-ac9a-1aecdf165e2f', Close
 export const CLAIM_ELIGIBILITY_QUERY = 'query LoopClaimEligibility($issue:Int!,$cursor:String){repository(owner:"qianxi-00",name:"dsh-paper-workbench"){nameWithOwner issue(number:$issue){number state url labels(first:100){totalCount nodes{name} pageInfo{hasNextPage endCursor}} closedByPullRequestsReferences(first:100,includeClosedPrs:false,after:$cursor){totalCount nodes{number state url headRefOid repository{nameWithOwner}} pageInfo{hasNextPage endCursor}}}}}'
 export const REQUIRED_CHECKS = ['ubuntu-latest', 'windows-latest', 'macos-latest'].flatMap(os => ['20', '22'].map(n => `${os} / Node ${n}`))
 export function need(condition, message) { if (!condition) throw new Error(message) }
+export const GITHUB_BODY_LIMIT = 65536
+export function gitHubBody(op) { return `${op.body}\n\n${op.marker}` }
+export function assertGitHubBody(op) {
+  const length = gitHubBody(op).length
+  need(length <= GITHUB_BODY_LIMIT, `GitHub 正文长度 ${length} 超过上限 ${GITHUB_BODY_LIMIT} 字符（含 marker）`)
+  return length
+}
 export function identity(value, name = 'identity') { need(typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._/-]{0,199}$/.test(value), `Invalid ${name}`); return value }
 export function sha(value) { need(/^[a-f0-9]{40}$/.test(value || ''), 'Invalid SHA/tree'); return value }
 function canonical(value) {
