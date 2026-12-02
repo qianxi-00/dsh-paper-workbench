@@ -149,13 +149,15 @@ try {
   Object.assign(report, { taskId: 'native-dev-task', dispatchId: 'native-dev-dispatch', questionTaskId: devQuestion.taskId, botId: config.roles['close-dev'].id, chatId: devQuestion.chatId })
   report.nativeRunId = 'run-native-dev'
   report.nativeBinding = { ...report, worktreeId: `${config.repoId}::fixture-dev`, assigneePaneKey: 'fixture:dev' }
+  report.feature = { branch: 'agent/fixture', sha: 'c'.repeat(40), tree: 'd'.repeat(40) }
   const receipt = { type: 'worker_done', runId: report.runId, nativeRunId: report.nativeRunId, taskId: report.taskId, dispatchId: report.dispatchId, from: report.workerId, outcome: 'succeeded', messageId: 'msg-dev' }
+  receipt.feature = { ...report.feature, repo: 'qianxi-00/dsh-paper-workbench', worktreeId: report.nativeBinding.worktreeId, bindingDigest: digest(report.nativeBinding), reportDigest: digest(report) }
   state = transactionFor(state, 'assign', report)
   state = transition(state, 'report', { report, receipt })
   assert.equal(state.issues['7'].stage, 'FEATURE_QA')
   state = issueQuestion(state, 'close-qa')
   const qaQuestion = state.issues['7'].roleTasks['close-qa:1']
-  const qaAssignment = { ...assignment('close-qa'), nativeRunId: 'run-native-qa', taskId: 'native-qa-task', dispatchId: 'native-qa-dispatch', questionTaskId: qaQuestion.taskId, botId: config.roles['close-qa'].id, chatId: qaQuestion.chatId, testedSha: sha, testedTree: tree }
+  const qaAssignment = { ...assignment('close-qa'), nativeRunId: 'run-native-qa', taskId: 'native-qa-task', dispatchId: 'native-qa-dispatch', questionTaskId: qaQuestion.taskId, botId: config.roles['close-qa'].id, chatId: qaQuestion.chatId, testedSha: report.feature.sha, testedTree: report.feature.tree }
   qaAssignment.nativeBinding = { ...qaAssignment, worktreeId: `${config.repoId}::fixture-qa`, assigneePaneKey: 'fixture:qa' }
   assert.throws(() => transactionFor(state, 'assign', { ...qaAssignment, workerId: 'worker-close-dev' }), /independent/i)
   const qa = { ...report, ...qaAssignment, verdict: 'FAIL' }

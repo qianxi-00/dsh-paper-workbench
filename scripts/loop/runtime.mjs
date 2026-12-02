@@ -4,19 +4,22 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { DEFAULT_DIR, read, transaction, recover, operationGate, preparedIssueRefreshGate } from './state.mjs'
+import { DEFAULT_DIR, read, transaction, recover, operationGate, preparedIssueRefreshGate, assignmentRecoveryGate } from './state.mjs'
 import { need, digest, releaseGate, REPO, PROMOTION_PRS } from './protocol.mjs'
 import { loadLibrary, diagnostics, registration, writeGitHub, childEnvironment, validateProject } from './env.mjs'
-import { nativeContext, assignmentObservation, botTaskAssignment, botAnswerReceipt, chatQuestion, roleSendIdentity, triggerObservation, promotionPRIntent, reportReceipt, ciObservation, reconcileObservation, sourceSnapshot, assertReleaseController, makeReleaseDispatch, dispatchRelease, recoverReleaseDispatch } from './native.mjs'
+import { nativeContext, assignmentObservation, interruptedAssignmentObservation, botTaskAssignment, botAnswerReceipt, prepareRoleQuestion, sendRoleQuestion, triggerObservation, promotionPRIntent, reportReceipt, ciObservation, reconcileObservation, sourceSnapshot, assertReleaseController, makeReleaseDispatch, dispatchRelease, recoverReleaseDispatch } from './native.mjs'
 
 const help = `Orca Loop v3 (no scheduler). All mutations require --expect REV, except init/recover.
 node scripts/loop/runtime.mjs COMMAND --dir DIR --input FILE --expect REV
-COMMAND: init show recover snapshot trigger claim baseline assign report resume intent reconcile execute candidate candidate-gate ack env-check
+COMMAND: init show recover recover-assignment snapshot trigger claim baseline assign report resume intent reconcile execute candidate candidate-gate ack env-check
 init: project/repoId/source/roles/trustedKeys config; no credentials.
 trigger: {type:Open|Close,automationId,leaderSessionId}; native fresh launch derives event/run/round and pinned snapshot.
-intent: promote-test-pr|promote-prod-pr|promote-main-pr creates a pinned PR; promote-test|promote-prod|promote-main binds creationIntentId.
+intent: promote-test-pr|promote-prod-pr|promote-main-pr creates a pinned PR; promote-test|promote-prod|promote-main binds creationIntentId; issue-create derives compact body from verified reports.
+reconcile: {id} reconciles; an untouched PREPARED issue-create may use {id,refreshPrepared:true,expectedKey} after complete all-state marker absence.
 report: {report, messageId}; fetches native exact worker_done, never accepts a receipt file.
+create bodies use gh --body-file - stdin and the final body plus marker must be <= 65536 characters.
 assign: Close runId stays logical; nativeRunId and nativeBinding are verified from the exact native dispatch.
+recover-assignment: {roundId,issue|baseline,role,attempt,dispatchId}; native revoked failed/stopped dispatch AND full positive exit evidence required; preserves owner/stage, no verdict.
 candidate[-gate]: {envelope, issue|baseline, phase}; canonical signed release validator required.
 execute: {id}; queries external effects, validates gate, journals RUNNING before command.
 UNKNOWN/RUNNING effects are reconciled only, never blindly retried. No schedule is created.`
@@ -33,10 +36,16 @@ export async function main(argv) {
   if (command === 'init') return transaction(dir, undefined, 'init', input)
   let state = read(dir)
   need(expected === state.revision && Number.isSafeInteger(expected), `CAS_CONFLICT: actual revision ${state.revision}`)
+  // Send failure evidence comes only from execute's own send result, never from caller input.
+  need(input?.sendFailure === undefined, 'Send failure evidence is recorded only by execute')
   // Cheap local state gates precede any native query or possible credential load.
+  if (command === 'recover-assignment') {
+    const assignment = assignmentRecoveryGate(state, input)
+    if (assignment.status === 'INTERRUPTED') return transaction(dir, expected, command, { ...input, observation: assignment.interruption })
+  }
   if (command === 'reconcile' && input.refreshPrepared === true && preparedIssueRefreshGate(state, state.intents[input.id], input)) return transaction(dir, expected, command, input)
   if (['execute', 'assign', 'intent'].includes(command) && input.id && state.intents[input.id]) operationGate(state, state.intents[input.id])
-  const nativeCommands = ['snapshot', 'trigger', 'claim', 'baseline', 'assign', 'report', 'reconcile', 'execute', 'candidate', 'candidate-gate', 'env-check']
+  const nativeCommands = ['snapshot', 'trigger', 'claim', 'baseline', 'assign', 'report', 'recover-assignment', 'reconcile', 'execute', 'candidate', 'candidate-gate', 'env-check']
   let ctx, reg, values
   if (nativeCommands.includes(command) || (command === 'intent' && (input.kind === 'release' || PROMOTION_PRS[input.kind]))) {
     reg = registration(state.config)
@@ -63,6 +72,7 @@ export async function main(argv) {
     }
   }
   if (command === 'report') input = { report: input.report, receipt: input.report.role.startsWith('open-') ? botAnswerReceipt(ctx, state, input.report) : reportReceipt(ctx, input.report, input.messageId, state) }
+  if (command === 'recover-assignment') input = { ...input, observation: interruptedAssignmentObservation(ctx, state, input) }
   if (command === 'intent' && input.kind === 'promote-main-pr') {
     need(state.candidate, 'Canonical stable candidate required before main sync')
     const projection = await verifyCanonical(state.config, values, state.candidate.envelope, 'stable')
@@ -157,19 +167,7 @@ export async function main(argv) {
       if (observed.intents[op.id].status === 'ABSENT') return observed
       throw new Error('Operation result uncertain; no blind retry')
     }
-    if (op.kind === 'role-question') {
-      roleSendIdentity(op)
-      const running = transaction(dir, observed.revision, 'start-operation', { id: op.id })
-      try { chatQuestion(ctx, running, running.intents[op.id]) }
-      catch { return transaction(dir, running.revision, 'reconcile', { id: op.id, observation: { key: op.key, status: 'UNKNOWN', evidence: 'Orca send result uncertain; reconcile role chat mailboxes' } }) }
-      // The fresh role chat can appear a moment after send returns; look briefly before recording UNKNOWN.
-      let observation = reconcileObservation(ctx, running.intents[op.id], running)
-      for (let i = 0; i < 10 && observation.status === 'ABSENT'; i++) {
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000)
-        observation = reconcileObservation(ctx, running.intents[op.id], running)
-      }
-      return transaction(dir, running.revision, 'reconcile', { id: op.id, observation })
-    }
+    if (op.kind === 'role-question') return executeRoleQuestion(dir, ctx, observed, op)
     if (['merge-feature', 'promote-test', 'promote-prod', 'promote-main'].includes(op.kind) || PROMOTION_PRS[op.kind]) ciObservation(ctx, op.headSha)
     const running = transaction(dir, observed.revision, 'start-operation', { id: op.id })
     try {
@@ -182,6 +180,30 @@ export async function main(argv) {
   }
   need(!['start-operation'].includes(command), 'Internal transition is not a public command')
   return transaction(dir, expected, command, input)
+}
+// Local checks, the prompt (with its GitHub read) and the body file come before start-operation: their failure leaves
+// the intent PREPARED, so the same intent can simply be executed again. Only the send itself runs under RUNNING.
+export function executeRoleQuestion(dir, ctx, observed, op, env = process.env) {
+  let question
+  try { question = prepareRoleQuestion(ctx, observed, observed.intents[op.id], env) }
+  catch (error) { throw new Error(`Role question not sent; intent stays PREPARED, fix the cause and execute it again: ${error.message}`) }
+  let running, sent
+  try {
+    running = transaction(dir, observed.revision, 'start-operation', { id: op.id })
+    sent = sendRoleQuestion(ctx, question)
+  } finally { question.remove() }
+  if (sent.failure) {
+    // A refused or failed send still cannot prove that nothing was delivered, so the intent stays UNKNOWN.
+    console.error(JSON.stringify({ warning: 'Role question send failed; intent recorded UNKNOWN, reconcile its role chats before any retry', sendFailure: sent.failure }))
+    return transaction(dir, running.revision, 'reconcile', { id: op.id, observation: { key: op.key, status: 'UNKNOWN', evidence: 'Orca send result uncertain; reconcile role chat mailboxes' }, sendFailure: sent.failure })
+  }
+  // The fresh role chat can appear a moment after send returns; look briefly before recording UNKNOWN.
+  let observation = reconcileObservation(ctx, running.intents[op.id], running)
+  for (let i = 0; i < 10 && observation.status === 'ABSENT'; i++) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000)
+    observation = reconcileObservation(ctx, running.intents[op.id], running)
+  }
+  return transaction(dir, running.revision, 'reconcile', { id: op.id, observation })
 }
 export async function verifyCanonical(config, values, envelope, phase) {
   const root = validateProject(config.source, registration(config))

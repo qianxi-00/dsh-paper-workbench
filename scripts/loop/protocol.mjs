@@ -85,6 +85,13 @@ export function validateReport(report, assignment, receipt) {
   for (const check of report.checks) need(check.name && check.evidence && ['success', 'failure', 'skipped', 'cancelled', 'unknown'].includes(check.status), 'Invalid report check')
   if (report.verdict === 'PASS') {
     need(report.checks.length && report.checks.every(c => c.status === 'success') && report.evidence.length && !report.notRun.length, 'PASS requires successful checks, evidence and no not-run checks')
+    if (report.role === 'close-dev') {
+      const feature = report.feature, observed = receipt.feature
+      need(feature && typeof feature.branch === 'string' && feature.branch && feature.sha !== assignment.testedSha, 'Close Dev PASS requires a delivered feature distinct from the assignment input')
+      sha(feature.sha); sha(feature.tree)
+      need(observed?.repo === REPO && observed.worktreeId === assignment.nativeBinding.worktreeId && observed.bindingDigest === digest(assignment.nativeBinding) && observed.reportDigest === digest(report), 'Verified native feature observation required')
+      for (const key of ['branch', 'sha', 'tree']) need(observed[key] === feature[key], `Delivered feature observation mismatch: ${key}`)
+    }
   }
   if (report.role.startsWith('open-')) {
     need(Array.isArray(report.findings), 'Open report findings array required')
@@ -97,10 +104,42 @@ export function validateNativeBinding(assignment) {
   need(binding && ['runId', 'nativeRunId', 'roundId', 'taskId', 'dispatchId', 'workerId', 'questionTaskId', 'botId', 'chatId', 'role', 'attempt', 'testedSha', 'testedTree'].every(key => binding[key] === assignment[key]), 'Verified native assignment binding mismatch')
   need(typeof binding.worktreeId === 'string' && binding.worktreeId.startsWith(`${REPO_ID}::`) && [binding.assigneePaneKey, binding.processIncarnation].some(value => typeof value === 'string' && value.length > 0), 'Native worktree/pane identity missing')
 }
+export function validateInterruption(assignment, observed) {
+  validateNativeBinding(assignment)
+  need(observed?.binding && digest(observed.binding) === digest(assignment.nativeBinding), 'Interrupted native assignment binding mismatch')
+  const { dispatch: d, worker: w, projection: p, terminalResource: resource } = observed
+  need(d?.id === assignment.dispatchId && d.taskId === assignment.taskId && (d.task_id === undefined || d.task_id === assignment.taskId) && d.runId === assignment.nativeRunId && d.contractVersion === 1 && d.assigneeHandle === assignment.workerId, 'Interrupted native dispatch identity mismatch')
+  need((d.assigneePaneKey ?? null) === (assignment.nativeBinding.assigneePaneKey ?? null) && (d.processIncarnation ?? null) === (assignment.nativeBinding.processIncarnation ?? null), 'Interrupted native pane/incarnation mismatch')
+  need(!d.retryOfDispatchId && !observed.handedOnTo && d.hostScope?.kind === 'local' && d.hostScope.hostId === 'local', 'Interrupted dispatch replaced/retried or outside local host')
+  need(['failed', 'stopped'].includes(d.status) && Number.isFinite(Date.parse(d.capabilityRevokedAt)) && typeof d.terminationReason === 'string' && d.terminationReason, 'Native dispatch must be terminal and explicitly revoked/stopped')
+  need(w?.dispatchId === d.id && w.agentTerminalHandle === assignment.workerId && w.worktreeId === assignment.nativeBinding.worktreeId && ['failed', 'stopped'].includes(w.state), 'Interrupted worker identity/state mismatch')
+  need(p?.id === d.id && p.dispatchId === d.id && p.taskId === d.taskId && p.runId === d.runId && p.host?.kind === 'local' && p.host.id === 'local' && p.workspace?.id === w.worktreeId && p.stage?.worker === w.state && p.stage.dispatch === d.status && p.stage.detail === w.stage && ['failed', 'stopped'].includes(p.outcome), 'Full native interrupted projection identity mismatch')
+  need(p.liveness?.verdict === 'exited' && p.liveness.source === 'execution_host' && observed.observation?.status === 'exited' && observed.observation.exactWorker === true, 'Positive native process exit evidence required; unknown liveness cannot recover')
+  need(p.resource?.ownerDispatchId === d.id && resource?.ownerDispatchId === d.id && resource.originDispatchId === d.id && resource.worktreeId === w.worktreeId && resource.terminalHandle === assignment.workerId && resource.endpointIncarnation === d.processIncarnation, 'Interrupted native resource handed on/replaced or identity unknown')
+}
 export function validateCI(observation, expectedSha, expectedTree, required = REQUIRED_CHECKS) {
   need(observation?.repo === REPO && observation.sha === expectedSha && observation.tree === expectedTree, 'CI identity mismatch')
   need(observation.status === 'completed' && observation.conclusion === 'success' && observation.workflowPath === '.github/workflows/ci.yml', 'CI not successful')
   for (const name of required) need(observation.jobs?.some(j => j.name === name && j.status === 'completed' && j.conclusion === 'success' && j.headSha === expectedSha), `Required CI not success: ${name}`)
+}
+// Summary of a failed role question send, kept on its UNKNOWN intent. Optional, so older intents stay valid;
+// when present every field must have the format the runtime writes. IDs keep only the formats Orca emits.
+export const ORCA_ERROR_CODE = /^[a-z][a-z0-9_]{0,79}$/
+export const ORCA_REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export const SPAWN_ERROR_CODE = /^E[A-Z0-9_]{1,40}$/
+export function validateSendFailure(value) {
+  const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+  const text = (v, pattern) => typeof v === 'string' && pattern.test(v)
+  need(plain(value) && Object.keys(value).every(k => ['stage', 'exitCode', 'signal', 'timedOut', 'durationMs', 'spawnError', 'orcaError', 'invalidFields'].includes(k)), 'Invalid role send failure evidence')
+  need(['process', 'refused', 'exit', 'output', 'receipt'].includes(value.stage) && (value.exitCode === null || Number.isSafeInteger(value.exitCode)) && (value.signal === null || text(value.signal, /^SIG[A-Z0-9]{1,20}$/)) && typeof value.timedOut === 'boolean' && Number.isSafeInteger(value.durationMs) && value.durationMs >= 0, 'Invalid role send failure process result')
+  need(value.spawnError === undefined || text(value.spawnError, SPAWN_ERROR_CODE), 'Invalid role send spawn error code')
+  const e = value.orcaError
+  if (e !== undefined) {
+    need(plain(e) && Object.keys(e).every(k => ['code', 'message', 'orchestrationRequestId', 'effectsApplied'].includes(k)), 'Invalid Orca send error evidence')
+    need((e.code === undefined || text(e.code, ORCA_ERROR_CODE)) && (e.message === undefined || (typeof e.message === 'string' && [...e.message].length <= 300)) && (e.orchestrationRequestId === undefined || text(e.orchestrationRequestId, ORCA_REQUEST_ID)) && (e.effectsApplied === undefined || typeof e.effectsApplied === 'boolean'), 'Invalid Orca send error evidence')
+  }
+  need(value.invalidFields === undefined || (Array.isArray(value.invalidFields) && value.invalidFields.length > 0 && new Set(value.invalidFields).size === value.invalidFields.length && value.invalidFields.every(f => ['spawnError', 'code', 'orchestrationRequestId', 'effectsApplied'].includes(f))), 'Invalid role send failure flags')
+  return value
 }
 
 // Scope B owns the canonical release validator, including signatures and clock/health.

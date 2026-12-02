@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
-import fs, { mkdtempSync, rmSync } from 'node:fs'
+import { test, after } from 'node:test'
+import fs, { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import childProcess, { execFileSync } from 'node:child_process'
 import { syncBuiltinESMExports } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { initial, transition, transaction, operationGate, issueCreationPayload, ROLE_SEND_SETTLE_MS } from './loop/state.mjs'
+import { initial, transition, transaction, operationGate, issueCreationPayload, read, ROLE_SEND_SETTLE_MS } from './loop/state.mjs'
 import { reconcileObservation, botAnswerReceipt, botTaskAssignment, verifyLeaderChat } from './loop/native.mjs'
 import * as native from './loop/native.mjs'
-import { gitHubWriteArgs, runControlled, writeGitHub } from './loop/env.mjs'
-import { PROJECT, REPO, REPO_ID, ROLE_BOTS, AUTOMATIONS, REQUIRED_CHECKS, CLAIM_ELIGIBILITY_QUERY, digest } from './loop/protocol.mjs'
-import { main } from './loop/runtime.mjs'
+import { gitHubWriteArgs, runControlled, writeGitHub, LIBRARY, ORCA } from './loop/env.mjs'
+import { PROJECT, REPO, REPO_ID, ROLE_BOTS, AUTOMATIONS, REQUIRED_CHECKS, CLAIM_ELIGIBILITY_QUERY, digest, validateSendFailure } from './loop/protocol.mjs'
+import { main, executeRoleQuestion } from './loop/runtime.mjs'
 
 const sha = 'a'.repeat(40), tree = 'b'.repeat(40), issue = 900001
 const config = { project: PROJECT, repoId: REPO_ID, source: 'C:/Users/15146/Job Coding/dsh-paper-workbench', roles: ROLE_BOTS, automations: AUTOMATIONS }
@@ -205,10 +205,24 @@ test('all GitHub create bodies travel intact over stdin, never argv, beyond the 
     rmSync(cwd, { recursive: true, force: true })
   }
 })
+// Actions checkout can be detached and shallow. Native feature fixtures own their
+// two-commit repository instead of depending on the caller's branch/history.
+const dispatchGitRoot = mkdtempSync(path.join(os.tmpdir(), 'loop-dispatch-git-'))
+{
+  const git = args => execFileSync('git', args, { cwd: dispatchGitRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  git(['init', '-b', 'agent/input']); git(['remote', 'add', 'origin', `https://github.com/${REPO}.git`])
+  fs.writeFileSync(path.join(dispatchGitRoot, 'fixture.txt'), 'input')
+  git(['add', '.']); git(['-c', 'user.name=Qian Xi', '-c', 'user.email=1964055097@qq.com', 'commit', '-m', 'fixture input'])
+  git(['switch', '-c', 'agent/delivery'])
+  fs.writeFileSync(path.join(dispatchGitRoot, 'fixture.txt'), 'delivered')
+  git(['add', '.']); git(['-c', 'user.name=Qian Xi', '-c', 'user.email=1964055097@qq.com', 'commit', '-m', 'fixture delivery'])
+}
+after(() => { assert.equal(path.dirname(dispatchGitRoot), os.tmpdir()); rmSync(dispatchGitRoot, { recursive: true, force: true }) })
 function dispatchFixture() {
-  const cwd = fileURLToPath(new URL('..', import.meta.url))
+  const cwd = dispatchGitRoot
   const git = ref => execFileSync('git', ['rev-parse', ref], { cwd, encoding: 'utf8' }).trim()
-  const testedSha = git('HEAD'), testedTree = git('HEAD^{tree}'), nativeRunId = 'run_66c993a7129e'
+  const feature = { branch: execFileSync('git', ['branch', '--show-current'], { cwd, encoding: 'utf8' }).trim(), sha: git('HEAD'), tree: git('HEAD^{tree}') }
+  const testedSha = git('HEAD^'), testedTree = git('HEAD^^{tree}'), nativeRunId = 'run_66c993a7129e'
   const leader = 'receipt-leader', role = 'close-dev', bot = ROLE_BOTS[role]
   const launchText = `orca-loop/launch/v1:${AUTOMATIONS.Close}:Close`
   const chats = [{ id: leader, home: false, closed: false, lastSaid: '' }], mail = {}
@@ -225,6 +239,7 @@ function dispatchFixture() {
     botList: () => Object.values(ROLE_BOTS), botChats: () => chats, mailbox: id => structuredClone(mail[id] || []),
     chatHistory: () => ({ orcaSessionId: leader, kind: 'chat', limited: false, state: 'working', entries: [{ kind: 'message', role: 'user', text: launchText }] }),
     automation: () => leaderAutomation, automationRuns: queried => queried === AUTOMATIONS.Close ? [automationRun] : [],
+    gh(endpoint) { assert.equal(endpoint, `git/ref/heads/${feature.branch}`); return { ref: `refs/heads/${feature.branch}`, object: { type: 'commit', sha: feature.sha } } },
     orca(args) { calls.push(args); if (args[0] === 'worker-show') return structuredClone(result); assert.equal(args[0], 'inbox'); assert.equal(args[2], result.dispatch.runId); return { messages: structuredClone(messages) } },
   }
   let state = initial(config)
@@ -241,11 +256,11 @@ function dispatchFixture() {
   function complete(report, outcome = 'succeeded', messageId = 'msg-native-child') {
     Object.assign(result.dispatch, { status: 'completed', capabilityRevokedAt: '2026-12-01T01:40:59.677Z', completedAt: '2026-12-01T01:40:59.677Z' })
     Object.assign(result.worker, { state: 'succeeded', stage: 'settled' })
-    messages = [{ id: messageId, type: 'worker_done', run_id: result.dispatch.runId, from_handle: report.workerId, sender_pane_key: result.dispatch.assigneePaneKey, pointer_process_incarnation: null, payload: JSON.stringify({ taskId: report.taskId, dispatchId: report.dispatchId, outcome, protocolVersion: 1, verdict: report.verdict, reportDigest: digest(report) }) }]
+    messages = [{ id: messageId, type: 'worker_done', run_id: result.dispatch.runId, from_handle: report.workerId, sender_pane_key: result.dispatch.assigneePaneKey, pointer_process_incarnation: null, body: JSON.stringify(report), payload: JSON.stringify({ taskId: report.taskId, dispatchId: report.dispatchId, outcome, protocolVersion: 1, verdict: report.verdict, reportDigest: digest(report) }) }]
     return messages[0]
   }
-  const reportFor = value => ({ ...value, protocolVersion: 1, verdict: 'PASS', checks: [{ name: 'fixture native child', status: 'success', evidence: 'fixture:unit' }], evidence: ['fixture:unit'], notRun: [], nextAction: 'independent QA' })
-  return { ctx, state, assignment, result, calls, complete, reportFor, chats, mail }
+  const reportFor = value => ({ ...value, ...(value.role === 'close-dev' ? { feature } : {}), protocolVersion: 1, verdict: 'PASS', checks: [{ name: 'fixture native child', status: 'success', evidence: 'fixture:unit' }], evidence: ['fixture:unit'], notRun: [], nextAction: 'independent QA' })
+  return { ctx, state, assignment, result, calls, complete, reportFor, chats, mail, feature }
 }
 test('settled native receipt accepts normal completed capability revocation without authorizing an active assignment', () => {
   const f = dispatchFixture(), assignment = { ...f.assignment, runId: f.assignment.nativeRunId }
@@ -280,10 +295,95 @@ function assignedDispatchFixture() {
   f.message = f.complete(f.report)
   return f
 }
+test('Close Dev records the delivered feature, retaining the immutable assignment input for provenance', () => {
+  const f = assignedDispatchFixture()
+  f.state.issues[issue].qa = { verdict: 'PASS', testedSha: f.assignment.testedSha, testedTree: f.assignment.testedTree }
+  const receipt = native.reportReceipt(f.ctx, f.report, f.message.id, f.state)
+  const state = transition(f.state, 'report', { report: f.report, receipt })
+  assert.deepEqual(state.issues[issue].feature, f.feature)
+  assert.equal(state.issues[issue].assignments['close-dev:1'].testedSha, f.assignment.testedSha)
+  assert.notEqual(state.issues[issue].feature.sha, f.assignment.testedSha)
+  assert.equal(state.issues[issue].qa, null)
+})
+test('Close Dev PASS rejects missing/conflicting delivery, changed remote head, body or unverified caller data', () => {
+  const f = assignedDispatchFixture(), original = structuredClone(f.report)
+  for (const feature of [undefined, { ...f.feature, sha: f.assignment.testedSha }, { ...f.feature, tree: '0'.repeat(40) }, { ...f.feature, branch: 'agent/another-worker' }, { ...f.feature, branch: 'dev' }, { ...f.feature, branch: '../other' }]) {
+    const report = { ...original, feature }
+    const message = f.complete(report)
+    assert.throws(() => native.reportReceipt(f.ctx, report, message.id, f.state), /feature|branch|HEAD|Git/i)
+  }
+  f.complete(original)
+  const gh = f.ctx.gh
+  for (const remote of [{ ref: `refs/heads/${f.feature.branch}`, object: { type: 'commit', sha: f.assignment.testedSha } }, { ref: 'refs/heads/another', object: { type: 'commit', sha: f.feature.sha } }, { ref: `refs/heads/${f.feature.branch}`, object: { type: 'tag', sha: f.feature.sha } }]) {
+    f.ctx.gh = () => remote
+    assert.throws(() => native.reportReceipt(f.ctx, original, 'msg-native-child', f.state), /remote branch head/)
+  }
+  f.ctx.gh = gh
+  f.message = f.complete(original)
+  f.message.body = JSON.stringify({ ...original, feature: { ...f.feature, sha: f.assignment.testedSha } })
+  assert.throws(() => native.reportReceipt(f.ctx, original, f.message.id, f.state), /native worker_done body/)
+  f.complete(original)
+  const receipt = native.reportReceipt(f.ctx, original, 'msg-native-child', f.state)
+  for (const changed of [{ feature: undefined }, { feature: { ...receipt.feature, reportDigest: '0'.repeat(64) } }, { feature: { ...receipt.feature, bindingDigest: '0'.repeat(64) } }, { feature: { ...receipt.feature, sha: f.assignment.testedSha } }]) {
+    assert.throws(() => transition(f.state, 'report', { report: original, receipt: { ...receipt, ...changed } }), /feature observation/i)
+  }
+})
+test('feature proof reads the registered worker Git root and rejects a delivery unrelated to its input', () => {
+  const temp = mkdtempSync(path.join(os.tmpdir(), 'loop-feature-proof-')), source = path.join(temp, 'source'), worker = path.join(temp, 'worker')
+  fs.mkdirSync(source)
+  const git = args => execFileSync('git', args, { cwd: source, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  try {
+    git(['init', '-b', 'agent/input']); git(['remote', 'add', 'origin', `https://github.com/${REPO}.git`])
+    fs.writeFileSync(path.join(source, 'fixture.txt'), 'input')
+    git(['add', '.']); git(['-c', 'user.name=Qian Xi', '-c', 'user.email=1964055097@qq.com', 'commit', '-m', 'fixture input'])
+    const base = { sha: git(['rev-parse', 'HEAD']), tree: git(['rev-parse', 'HEAD^{tree}']) }
+    git(['switch', '-c', 'agent/delivery'])
+    fs.writeFileSync(path.join(source, 'fixture.txt'), 'delivered')
+    git(['add', '.']); git(['-c', 'user.name=Qian Xi', '-c', 'user.email=1964055097@qq.com', 'commit', '-m', 'fixture delivery'])
+    const feature = { branch: 'agent/delivery', sha: git(['rev-parse', 'HEAD']), tree: git(['rev-parse', 'HEAD^{tree}']) }
+    git(['switch', 'agent/input']); git(['worktree', 'add', worker, 'agent/delivery'])
+    const f = dispatchFixture()
+    f.ctx.cwd = source
+    f.ctx.reg = { ...config, source, registered: [source, worker].map(root => ({ repoId: REPO_ID, projectId: PROJECT, hostId: 'local', path: root })) }
+    f.ctx.gh = endpoint => { assert.equal(endpoint, 'git/ref/heads/agent/delivery'); return { ref: 'refs/heads/agent/delivery', object: { type: 'commit', sha: feature.sha } } }
+    f.result.worker.worktreeId = `${REPO_ID}::${worker}`
+    Object.assign(f.assignment, { testedSha: base.sha, testedTree: base.tree })
+    f.state = transition(f.state, 'assign', { ...f.assignment, nativeBinding: native.assignmentObservation(f.ctx, f.assignment, config).binding })
+    let report = { ...f.reportFor(f.assignment), feature }
+    f.complete(report)
+    assert.deepEqual(transition(f.state, 'report', { report, receipt: native.reportReceipt(f.ctx, report, 'msg-native-child', f.state) }).issues[issue].feature, feature)
+    // A real unrelated commit, available in the shared object database, cannot act as the worker's input ancestor.
+    git(['switch', '--orphan', 'agent/unrelated'])
+    fs.writeFileSync(path.join(source, 'unrelated.txt'), 'unrelated')
+    git(['add', '.']); git(['-c', 'user.name=Qian Xi', '-c', 'user.email=1964055097@qq.com', 'commit', '-m', 'fixture unrelated'])
+    const unrelated = { sha: git(['rev-parse', 'HEAD']), tree: git(['rev-parse', 'HEAD^{tree}']) }
+    const a = f.state.issues[issue].assignments['close-dev:1']
+    Object.assign(a, { testedSha: unrelated.sha, testedTree: unrelated.tree })
+    Object.assign(a.nativeBinding, { testedSha: unrelated.sha, testedTree: unrelated.tree })
+    report = { ...report, testedSha: unrelated.sha, testedTree: unrelated.tree }
+    f.complete(report)
+    assert.throws(() => native.reportReceipt(f.ctx, report, 'msg-native-child', f.state), /ancestry/)
+  } finally { assert.equal(path.dirname(temp), os.tmpdir()); rmSync(temp, { recursive: true, force: true }) }
+})
+test('feature remote observation uses only a pinned repository read through the controlled argv boundary', () => {
+  const f = dispatchFixture(), realSpawnSync = childProcess.spawnSync
+  childProcess.spawnSync = (command, args, options) => {
+    if (command !== 'gh') return realSpawnSync(command, args, options)
+    assert.deepEqual(args, ['api', `repos/${REPO}/git/ref/heads/agent/fixture`])
+    return { status: 0, stdout: JSON.stringify({ ref: 'refs/heads/agent/fixture', object: { type: 'commit', sha: f.feature.sha } }) }
+  }
+  syncBuiltinESMExports()
+  try {
+    const ctx = native.nativeContext(config, f.ctx.reg, { GH_TOKEN: 'synthetic-feature-token' }, f.ctx.cwd)
+    assert.equal(ctx.gh('git/ref/heads/agent/fixture').object.sha, f.feature.sha)
+    for (const endpoint of ['git/ref/heads/../other', 'git/ref/heads/agent//other', 'git/ref/heads/agent/fixture?other=1', 'git/ref/heads/-delete']) assert.throws(() => ctx.gh(endpoint), /controlled allowed/)
+  } finally { childProcess.spawnSync = realSpawnSync; syncBuiltinESMExports() }
+})
 test('settled receipt and state reject changed native/logical report identities even with a rehashed payload', () => {
   const f = assignedDispatchFixture()
   for (const changed of [{ nativeRunId: 'run_wrong' }, { runId: 'run-wrong' }, { roundId: 'round-wrong' }, { taskId: 'task-wrong' }, { dispatchId: 'ctx-wrong' }, { workerId: 'worker-wrong' }, { chatId: 'chat-wrong' }, { botId: 'bot-wrong' }, { questionTaskId: 'question-wrong' }, { attempt: 2 }, { testedSha: 'c'.repeat(40) }, { testedTree: 'd'.repeat(40) }]) {
     const report = { ...f.report, ...changed }
+    f.message.body = JSON.stringify(report)
     f.message.payload = JSON.stringify({ taskId: report.taskId, dispatchId: report.dispatchId, outcome: 'succeeded', protocolVersion: 1, verdict: report.verdict, reportDigest: digest(report) })
     assert.throws(() => native.reportReceipt(f.ctx, report, f.message.id, f.state), /identity|mismatch|assignment|Run|task/i, JSON.stringify(changed))
   }
@@ -343,7 +443,8 @@ test('successive Close workers bind different native Runs while retaining the sa
   state = transition(state, 'reconcile', { id: question.id, observation: reconcileObservation(f.ctx, state.intents[question.id], state) })
   Object.assign(f.result.dispatch, { id: 'ctx-qa-child', taskId: 'task-qa-child', task_id: 'task-qa-child', runId: 'run_native_qa_separate', assigneeHandle: 'structworker-qa', assigneePaneKey: 'qa:pane', processIncarnation: 'structured:qa', status: 'dispatched', capabilityRevokedAt: null })
   Object.assign(f.result.worker, { dispatchId: 'ctx-qa-child', agentTerminalHandle: 'structworker-qa', state: 'ready', stage: 'input_accepted' })
-  const qa = { ...f.assignment, nativeRunId: f.result.dispatch.runId, role: 'close-qa', workerId: 'structworker-qa', taskId: 'task-qa-child', dispatchId: 'ctx-qa-child', botId: ROLE_BOTS['close-qa'].id, chatId: 'qa-chat', questionTaskId: question.id }
+  const qa = { ...f.assignment, nativeRunId: f.result.dispatch.runId, role: 'close-qa', workerId: 'structworker-qa', taskId: 'task-qa-child', dispatchId: 'ctx-qa-child', botId: ROLE_BOTS['close-qa'].id, chatId: 'qa-chat', questionTaskId: question.id, testedSha: f.feature.sha, testedTree: f.feature.tree }
+  assert.throws(() => transition(state, 'assign', { ...qa, testedSha: f.assignment.testedSha, testedTree: f.assignment.testedTree }), /QA target mismatch/)
   botTaskAssignment(f.ctx, state, qa)
   const observed = native.assignmentObservation(f.ctx, qa, config)
   state = transition(state, 'assign', { ...qa, nativeBinding: observed.binding })
@@ -354,6 +455,154 @@ test('successive Close workers bind different native Runs while retaining the sa
   state = transition(state, 'report', { report, receipt })
   assert.equal(state.issues[issue].stage, 'FEATURE_QA_PASS')
   assert.notEqual(state.issues[issue].assignments['close-dev:1'].nativeRunId, state.issues[issue].assignments['close-qa:1'].nativeRunId)
+})
+function stoppedFixture({ omitPane = false } = {}) {
+  const f = dispatchFixture()
+  if (omitPane) delete f.result.dispatch.assigneePaneKey
+  const observed = native.assignmentObservation(f.ctx, f.assignment, config)
+  f.state = transition(f.state, 'assign', { ...f.assignment, nativeBinding: observed.binding })
+  Object.assign(f.result.dispatch, { status: 'failed', capabilityRevokedAt: '2026-12-01T14:40:26.123Z', terminationReason: 'operator_close' })
+  Object.assign(f.result.worker, { state: 'failed', stage: 'process_exited', lastError: 'The worker chat was closed' })
+  f.chats.find(c => c.id === f.assignment.chatId).closed = true
+  f.result.projection = { id: f.assignment.dispatchId, dispatchId: f.assignment.dispatchId, taskId: f.assignment.taskId, runId: f.assignment.nativeRunId, host: { kind: 'local', id: 'local' }, workspace: { id: f.result.worker.worktreeId }, stage: { worker: 'failed', dispatch: 'failed', detail: 'process_exited' }, outcome: 'failed', liveness: { verdict: 'exited', source: 'execution_host' }, resource: { ownerDispatchId: f.assignment.dispatchId } }
+  f.result.observation = { status: 'exited', exactWorker: true, addressable: true }
+  f.result.terminalResource = { originDispatchId: f.assignment.dispatchId, ownerDispatchId: f.assignment.dispatchId, worktreeId: f.result.worker.worktreeId, terminalHandle: f.assignment.workerId, endpointIncarnation: f.result.dispatch.processIncarnation }
+  f.request = { roundId: f.assignment.roundId, issue, role: f.assignment.role, attempt: 1, dispatchId: f.assignment.dispatchId }
+  return f
+}
+test('recover-assignment preserves an interrupted attempt and allows only the next exact fresh role question', () => {
+  const f = stoppedFixture(), before = structuredClone(f.state.issues[issue])
+  const observation = { binding: before.assignments['close-dev:1'].nativeBinding, ...f.result }
+  let state
+  assert.doesNotThrow(() => { state = transition(f.state, 'recover-assignment', { ...f.request, observation }) })
+  const work = state.issues[issue]
+  assert.equal(work.assignments['close-dev:1'].status, 'INTERRUPTED')
+  assert.deepEqual(work.assignments['close-dev:1'].interruption, observation)
+  assert.equal(work.ownerRunId, before.ownerRunId)
+  assert.equal(work.stage, before.stage)
+  assert.equal(work.qa, null)
+  assert.deepEqual(state.reports, {})
+  assert.deepEqual(transition(state, 'recover-assignment', { ...f.request, observation }), state)
+  const question = { id: 'recovery-next', kind: 'role-question', roundId: f.assignment.roundId, issue, role: 'close-dev', attempt: 2, actor: 'leader', fromSessionId: 'receipt-leader' }
+  assert.doesNotThrow(() => transition(state, 'intent', question))
+  assert.throws(() => transition(state, 'intent', { ...question, attempt: 3 }), /attempt/i)
+  const report = f.reportFor(f.assignment)
+  const receipt = { type: 'worker_done', runId: report.runId, nativeRunId: report.nativeRunId, taskId: report.taskId, dispatchId: report.dispatchId, from: report.workerId, outcome: 'succeeded', messageId: 'msg-late' }
+  assert.throws(() => transition(state, 'report', { report: { ...report, verdict: 'FAIL' }, receipt }), /Late|obsolete|interrupted/i)
+})
+test('native recovery accepts an incarnation-only dispatch whose optional pane was omitted at assignment', () => {
+  const f = stoppedFixture({ omitPane: true }), old = f.state.issues[issue].assignments['close-dev:1']
+  assert.equal(old.nativeBinding.assigneePaneKey, null)
+  const observation = native.interruptedAssignmentObservation(f.ctx, f.state, f.request)
+  const recovered = transition(f.state, 'recover-assignment', { ...f.request, observation })
+  assert.equal(recovered.issues[issue].assignments['close-dev:1'].status, 'INTERRUPTED')
+  assert.equal(recovered.issues[issue].qa, null)
+  f.result.dispatch.processIncarnation = 'different-incarnation'
+  assert.throws(() => native.interruptedAssignmentObservation(f.ctx, f.state, f.request), /pane\/incarnation|binding/)
+})
+test('native stopped recovery requires exact full exit projection, revoked terminal state and resource ownership', () => {
+  const f = stoppedFixture(), original = structuredClone(f.result)
+  const observe = () => native.interruptedAssignmentObservation(f.ctx, f.state, f.request)
+  assert.doesNotThrow(observe)
+  const changes = [
+    { dispatch: { status: 'dispatched' } }, { dispatch: { status: 'completed' }, worker: { state: 'succeeded' } },
+    { dispatch: { capabilityRevokedAt: null } }, { dispatch: { terminationReason: null } },
+    { dispatch: { id: 'ctx-other' } }, { dispatch: { taskId: 'task-other' } }, { dispatch: { runId: 'run-other' } },
+    { dispatch: { assigneeHandle: 'worker-other' } }, { dispatch: { assigneePaneKey: 'pane-other' } }, { dispatch: { processIncarnation: 'process-other' } },
+    { dispatch: { retryOfDispatchId: 'ctx-other' } }, { handedOnTo: 'ctx-new' },
+    { worker: { worktreeId: `${REPO_ID}::${os.tmpdir()}` } }, { worker: { state: 'working' } },
+    { projection: { liveness: { verdict: 'alive', source: 'execution_host' } } }, { projection: { liveness: { verdict: 'unverifiable', source: 'execution_host' } } },
+    { projection: { liveness: { verdict: 'exited', source: 'timeout' } } }, { projection: { dispatchId: 'ctx-other' } },
+    { projection: { workspace: { id: 'foreign' } } }, { observation: { exactWorker: false } }, { observation: { status: 'unverifiable' } },
+    { terminalResource: { ownerDispatchId: 'ctx-replacement' } }, { terminalResource: { endpointIncarnation: 'process-other' } },
+  ]
+  for (const changed of changes) {
+    for (const key of Object.keys(f.result)) delete f.result[key]
+    Object.assign(f.result, structuredClone(original))
+    for (const [key, value] of Object.entries(changed)) f.result[key] = typeof value === 'object' && value ? { ...f.result[key], ...value } : value
+    assert.throws(observe, undefined, JSON.stringify(changed))
+  }
+  Object.assign(f.result, structuredClone(original))
+  delete f.result.projection
+  assert.throws(observe, /projection/)
+  Object.assign(f.result, structuredClone(original))
+  const task = f.state.issues[issue].roleTasks['close-dev:1']
+  f.mail[f.assignment.chatId][0].subject = 'another question'
+  assert.throws(observe, /marker/)
+  f.mail[f.assignment.chatId][0].subject = task.marker
+  for (const changed of [{ dispatchId: 'ctx-other' }, { attempt: 2 }, { roundId: 'round-other' }]) assert.throws(() => native.interruptedAssignmentObservation(f.ctx, f.state, { ...f.request, ...changed }))
+  for (const effects of [{ pendingRelease: { status: 'UNKNOWN' } }, { serialOperation: 'merge-unresolved' }, { intents: { 'release-unknown': { kind: 'release', status: 'RUNNING' } } }]) assert.throws(() => native.interruptedAssignmentObservation(f.ctx, { ...f.state, ...effects }, f.request), /Unresolved/)
+})
+test('recovery supports baseline QA, CAS replay and prevents reuse of the interrupted role chat', () => {
+  const f = stoppedFixture(), old = f.state.issues[issue], key = 'close-qa:1'
+  delete f.state.issues[issue]
+  const a = old.assignments['close-dev:1']
+  Object.assign(a, { baseline: true, role: 'close-qa', botId: ROLE_BOTS['close-qa'].id }); delete a.issue
+  Object.assign(a.nativeBinding, { role: a.role, botId: a.botId })
+  // Real baseline ownership predates the later Close round that dispatched this QA attempt.
+  f.state = transition(f.state, 'trigger', trigger('baseline-owner'))
+  f.state.baseline = { ...old, roundId: 'round-baseline-owner', ownerRunId: 'run-baseline-owner', baseline: true, stage: 'BASELINE_QA', prod: { sha: a.testedSha, tree: a.testedTree }, assignments: { [key]: a }, attempts: { 'close-qa': 1 }, roleAttempts: { 'close-qa': 1 }, roleTasks: { [key]: { ...old.roleTasks['close-dev:1'], botId: a.botId } } }
+  f.request = { roundId: a.roundId, baseline: true, role: a.role, attempt: 1, dispatchId: a.dispatchId }
+  const observation = native.interruptedAssignmentObservation(f.ctx, f.state, f.request)
+  const temp = mkdtempSync(path.join(os.tmpdir(), 'loop-recovery-cas-'))
+  try {
+    fs.writeFileSync(path.join(temp, 'state.json'), JSON.stringify(f.state))
+    const recovered = transaction(temp, f.state.revision, 'recover-assignment', { ...f.request, observation })
+    assert.equal(recovered.revision, f.state.revision + 1)
+    assert.equal(recovered.baseline.stage, 'BASELINE_QA')
+    assert.equal(recovered.baseline.ownerRunId, 'run-baseline-owner')
+    assert.equal(recovered.baseline.qa, null)
+    assert.throws(() => transaction(temp, f.state.revision, 'recover-assignment', { ...f.request, observation }), /CAS_CONFLICT/)
+    assert.equal(transaction(temp, recovered.revision, 'recover-assignment', { ...f.request, observation }).revision, recovered.revision)
+    const question = { id: 'baseline-next', kind: 'role-question', roundId: a.roundId, baseline: true, role: a.role, attempt: 2, actor: 'leader', fromSessionId: 'receipt-leader' }
+    const prepared = transition(recovered, 'intent', question), op = prepared.intents[question.id]
+    assert.throws(() => transition(prepared, 'reconcile', { id: op.id, observation: { key: op.key, status: 'PRESENT', botId: a.botId, chatId: a.chatId, messageId: 'msg-reused', evidence: 'fixture' } }), /fresh role chat/)
+    const next = transition(prepared, 'reconcile', { id: op.id, observation: { key: op.key, status: 'PRESENT', botId: a.botId, chatId: 'fresh-qa-chat', messageId: 'msg-fresh', evidence: 'fixture' } })
+    assert.equal(next.baseline.roleAttempts['close-qa'], 2)
+  } finally { assert.equal(path.dirname(temp), os.tmpdir()); rmSync(temp, { recursive: true, force: true }) }
+})
+test('public recover-assignment CLI overwrites caller proof with full native observation, fences CAS and replays without another query', async () => {
+  const f = stoppedFixture(), temp = mkdtempSync(path.join(os.tmpdir(), 'loop-recovery-cli-'))
+  const realSpawnSync = childProcess.spawnSync, realRead = fs.readFileSync, realpath = fs.realpathSync.native, calls = []
+  fs.writeFileSync(path.join(temp, 'state.json'), JSON.stringify(f.state))
+  const input = writeInput(temp, { ...f.request, observation: { caller: 'cannot authorize recovery' } })
+  // Only external/native responses and the fixed production source path are redirected.
+  // Git still checks the real fixture checkout, including its origin/common-dir/tree.
+  fs.readFileSync = (file, ...args) => file === LIBRARY ? JSON.stringify({ env: [] }) : realRead(file, ...args)
+  fs.realpathSync.native = file => realpath(file === config.source ? f.ctx.cwd : file)
+  childProcess.spawnSync = (command, args, options) => {
+    if (command !== ORCA) return realSpawnSync(command, args, { ...options, cwd: options.cwd === config.source ? f.ctx.cwd : options.cwd })
+    calls.push(args)
+    let result
+    if (args[0] === 'worktree') { assert.deepEqual(args, ['worktree', 'list', '--repo', `id:${REPO_ID}`, '--json']); result = { worktrees: f.ctx.reg.registered } }
+    else if (args[0] === 'bot' && args[1] === 'list') result = { bots: Object.values(ROLE_BOTS) }
+    else if (args[0] === 'bot' && args[1] === 'chats') result = { chats: f.chats }
+    else if (args[1] === 'worker-show') { assert.deepEqual(args, ['orchestration', 'worker-show', '--dispatch', f.assignment.dispatchId, '--json', '--full']); result = f.result }
+    else { assert.deepEqual(args, ['orchestration', 'inbox', '--terminal', handleOf(f.assignment.chatId), '--limit', '100', '--json', '--full']); result = { messages: f.mail[f.assignment.chatId] } }
+    return { status: 0, stdout: JSON.stringify({ ok: true, result }) }
+  }
+  syncBuiltinESMExports()
+  try {
+    const argv = ['recover-assignment', '--dir', temp, '--input', input, '--expect', String(f.state.revision)]
+    const before = fs.readFileSync(path.join(temp, 'state.json'), 'utf8')
+    f.result.projection.liveness.verdict = 'unverifiable'
+    await assert.rejects(() => main(argv), /Positive native process exit/)
+    assert.equal(fs.readFileSync(path.join(temp, 'state.json'), 'utf8'), before)
+    f.result.projection.liveness.verdict = 'exited'
+    const recovered = await main(argv), a = recovered.issues[issue].assignments['close-dev:1']
+    assert.equal(a.status, 'INTERRUPTED')
+    assert.equal(a.interruption.projection.liveness.verdict, 'exited')
+    assert.equal(a.interruption.caller, undefined)
+    assert.equal(a.interruption.worker.startOptions, undefined)
+    await assert.rejects(() => main(argv), /CAS_CONFLICT/)
+    const nativeQueries = calls.length
+    argv[argv.length - 1] = String(recovered.revision)
+    assert.equal((await main(argv)).revision, recovered.revision)
+    assert.equal(calls.length, nativeQueries)
+  } finally {
+    fs.readFileSync = realRead; fs.realpathSync.native = realpath; childProcess.spawnSync = realSpawnSync; syncBuiltinESMExports()
+    assert.equal(path.dirname(temp), os.tmpdir()); rmSync(temp, { recursive: true, force: true })
+  }
 })
 test('Open identical/overlapping findings merge once, preserving all evidence and native report provenance', () => {
   const a = finding('same', 'Same defect', ['fixture:a', { detail: 'A structured evidence' }]), b = finding('SAME', ' Same   defect ', ['fixture:b', 'fixture:a'])
@@ -429,9 +678,19 @@ test('issue intent accepts exactly 65536 final characters and rejects one more a
     const before = JSON.stringify(tooBig)
     fs.writeFileSync(path.join(dir, 'state.json'), before)
     assert.throws(() => transaction(dir, tooBig.revision, 'intent', create), /65537.*65536/)
+    // Caller marker is replaced by the final operation marker; measure the persisted body, not that placeholder.
+    assert.throws(() => transaction(dir, tooBig.revision, 'intent', { ...create, marker: 'x' }), /65537.*65536/)
     assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before)
     assert.equal(tooBig.intents[create.id], undefined)
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+test('feature PR preparation checks the final marker and rejects oversized bodies before persistence', () => {
+  const state = closeState(), markerLength = `<!-- orca-loop:${'a'.repeat(64)} -->`.length
+  const input = { id: 'feature-body-limit', kind: 'feature-pr', roundId: 'round-close', body: 'x'.repeat(65536 - 2 - markerLength), marker: 'x' }
+  const op = transition(state, 'intent', input).intents[input.id]
+  assert.equal(`${op.body}\n\n${op.marker}`.length, 65536)
+  assert.throws(() => transition(state, 'intent', { ...input, body: `${input.body}x` }), /65537.*65536/)
+  assert.equal(state.intents[input.id], undefined)
 })
 test('oversized persisted issue is rejected by gate and execute before RUNNING or native queries', async () => {
   const state = openState([finding('limit', 'Limit fixture', ['x'.repeat(70000)])], [])
@@ -498,6 +757,71 @@ test('reconcile refreshes only an absent never-started PREPARED issue in one CAS
     assert.throws(() => transition(done, 'intent', { ...create, id: 'second-after-done' }), /One combined/)
     assert.throws(() => transition(done, 'reconcile', request), /PREPARED|started/)
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+test('public reconcile and execute recover once after the original leader completed an answer, without relaunching the chat', async () => {
+  const cwd = mkdtempSync(path.join(os.tmpdir(), 'loop-late-leader-'))
+  const realSpawnSync = childProcess.spawnSync, realReadFileSync = fs.readFileSync
+  try {
+    execFileSync('git', ['init', '--quiet', cwd])
+    execFileSync('git', ['-C', cwd, 'remote', 'add', 'origin', `https://github.com/${REPO}.git`])
+    const state = legacyIssueState(), request = refreshInput(state), old = state.intents[request.id]
+    state.config.source = cwd // disposable registered checkout, never the owner's real source or sidecar
+    const r = state.rounds[old.roundId], completedChat = { id: r.leaderSessionId, home: false, closed: false, lastSaid: 'Prior completed leader answer' }
+    assert.equal(verifyLeaderChat({ botList: () => Object.values(ROLE_BOTS), botChats: () => [completedChat], chatHistory: () => { throw new Error('bound chat must not re-read launch history') } }, state.config, r.leaderSessionId, state, r.roundId), completedChat)
+    const file = path.join(cwd, 'state.json'), before = JSON.stringify(state)
+    fs.writeFileSync(file, before)
+    let unavailable = true, issues = [{ number: 900005, state: 'closed', body: old.marker, html_url: `https://github.com/${REPO}/issues/900005` }], creates = 0
+    const calls = []
+    fs.readFileSync = (file, ...args) => String(file) === LIBRARY ? JSON.stringify({ env: [{ name: 'GH_TOKEN', value: 'fixture-token-not-real' }] }) : realReadFileSync(file, ...args)
+    childProcess.spawnSync = (command, args, options) => {
+      // macOS /private aliases and Windows 8.3 names can spell the same temp path differently.
+      const actualStat = fs.statSync(options.cwd), expectedStat = fs.statSync(cwd)
+      assert.equal(actualStat.dev, expectedStat.dev)
+      assert.equal(actualStat.ino, expectedStat.ino)
+      if (command === 'git') return realSpawnSync(command, args, options)
+      calls.push([command, args])
+      if (command === ORCA) {
+        // No agent read, chat freshness, role send or launch operation is allowed on this continuation path.
+        assert.deepEqual(args, ['worktree', 'list', '--repo', `id:${REPO_ID}`, '--json'])
+        return { status: 0, stdout: JSON.stringify({ ok: true, result: { worktrees: [{ repoId: REPO_ID, projectId: PROJECT, hostId: 'local', path: cwd }] } }) }
+      }
+      assert.equal(command, 'gh')
+      if (args[0] === 'api') {
+        assert.deepEqual(args, ['api', `repos/${REPO}/issues?state=all&per_page=100`, '--paginate', '--slurp'])
+        return unavailable ? { status: 1, stdout: '' } : { status: 0, stdout: JSON.stringify([issues]) }
+      }
+      assert.deepEqual(args.slice(0, 3), ['issue', 'create', '--repo'])
+      assert.deepEqual(args.slice(-2), ['--body-file', '-'])
+      assert.equal(options.input.endsWith(`<!-- orca-loop:${JSON.parse(realReadFileSync(file, 'utf8')).intents[old.id].key} -->`), true)
+      creates++
+      issues = [{ number: 900006, state: 'open', body: options.input, html_url: `https://github.com/${REPO}/issues/900006` }]
+      return { status: 0, stdout: issues[0].html_url }
+    }
+    syncBuiltinESMExports()
+    const run = (command, input, revision) => main([command, '--dir', cwd, '--input', writeInput(cwd, input), '--expect', String(revision)])
+    await assert.rejects(() => run('reconcile', request, state.revision), /Controlled command failed/)
+    assert.equal(realReadFileSync(file, 'utf8'), before)
+    unavailable = false
+    await assert.rejects(() => run('reconcile', request, state.revision), /ABSENT/)
+    assert.equal(realReadFileSync(file, 'utf8'), before)
+    issues = []
+    // A caller-supplied proof is ignored; native pages remain authoritative.
+    const refreshed = await run('reconcile', { ...request, observation: { status: 'PRESENT' } }, state.revision)
+    assert.equal(refreshed.intents[old.id].preparedRefresh.observation.status, 'ABSENT')
+    assert.equal(refreshed.rounds[r.roundId].leaderObservation.messageDigest, r.leaderObservation.messageDigest)
+    const callCount = calls.length
+    assert.deepEqual(await run('reconcile', request, refreshed.revision), refreshed)
+    assert.equal(calls.length, callCount, 'exact replay needs neither credentials nor native I/O')
+    const done = await run('execute', { id: old.id }, refreshed.revision)
+    assert.equal(done.intents[old.id].status, 'DONE')
+    assert.equal(done.rounds[r.roundId].issueCreated, 900006)
+    await assert.rejects(() => run('execute', { id: old.id }, done.revision), /already created/)
+    assert.equal(creates, 1)
+  } finally {
+    childProcess.spawnSync = realSpawnSync; fs.readFileSync = realReadFileSync
+    syncBuiltinESMExports()
+    rmSync(cwd, { recursive: true, force: true })
+  }
 })
 test('prepared issue refresh rejects started, uncertain, done, present, incomplete, changed-key and second-slot cases', () => {
   const state = legacyIssueState(), op = state.intents[create.id], request = refreshInput(state)
@@ -837,4 +1161,212 @@ for (const target of ['test', 'prod', 'main']) test(`production ${target} promot
   ctx.ci = 'failure'
   assert.throws(() => native.promotionPRIntent(ctx, state, input), /CI not successful/i)
   assert.throws(() => native.ciObservation(ctx, mergeOp.headSha), /CI not successful/i)
+})
+// Role question execute against a fake orca executable: synthetic chat identity and tokens, temporary state dirs only.
+const FAKE_BOT_TOKEN = 'fake.bot.tools.token.v1', FAKE_GH_TOKEN = 'fake.gh.token.v1', UNKNOWN_TOKEN = `sk-${'AbCd1234'.repeat(4)}`
+const REQUEST_ID = '0c5b2a9e-6d41-4f7a-9b3e-2f8d1c7a4e60'
+const fakeOrcaDir = mkdtempSync(path.join(os.tmpdir(), 'loop-fake-orca-'))
+const fakeOrca = path.join(fakeOrcaDir, 'orca.mjs')
+writeFileSync(fakeOrca, `import fs from 'node:fs'
+const [scenario, record, ...args] = process.argv.slice(2)
+const body = args[args.indexOf('--body-file') + 1]
+fs.writeFileSync(record, JSON.stringify({ args, body, text: fs.readFileSync(body, 'utf8'), orcaEnv: Object.keys(process.env).filter(n => n.startsWith('ORCA_')).sort(), identity: process.env.ORCA_AGENT_SESSION_ID === 'close' && process.env.ORCA_BOT_TOOLS_TOKEN === ${JSON.stringify(FAKE_BOT_TOKEN)} }))
+const token = process.env.ORCA_BOT_TOOLS_TOKEN
+const refuse = error => { process.stdout.write(JSON.stringify({ ok: false, error })); process.exitCode = 1 }
+if (scenario === 'ok') process.stdout.write(JSON.stringify({ ok: true, result: { messageId: 'msg_fake_question' } }))
+else if (scenario === 'refused') refuse({ code: 'session_caller_chat_not_declarable', message: 'Chat callers cannot declare their identity (session_caller_chat_not_declarable); token ' + token + '; gh ${FAKE_GH_TOKEN}; key ${UNKNOWN_TOKEN}; chat orca_session_id:92c76100-2f0c-43b3-bdac-d68b8aeb60f3; ' + 'x'.repeat(400), data: { orchestrationRequestId: '${REQUEST_ID}', effectsApplied: false } })
+else if (scenario === 'odd-ids') refuse({ code: 'Not A Code ' + token, message: 'odd', data: { orchestrationRequestId: 'req-' + token, effectsApplied: 'false' } })
+else if (scenario === 'garbage') process.stdout.write('not json ' + token)
+else if (scenario === 'no-receipt') process.stdout.write(JSON.stringify({ ok: true, result: { messageId: 'sent-' + token } }))
+else if (scenario === 'exit') { process.stderr.write('fatal ' + token); process.exitCode = 3 }
+else if (scenario === 'hang') setTimeout(() => {}, 20000)
+`)
+process.on('exit', () => rmSync(fakeOrcaDir, { recursive: true, force: true }))
+const runtimeCli = fileURLToPath(new URL('./loop/runtime.mjs', import.meta.url))
+const assertNoSecrets = (...texts) => { for (const text of texts) for (const secret of [FAKE_BOT_TOKEN, FAKE_GH_TOKEN, UNKNOWN_TOKEN, UNKNOWN_TOKEN.slice(3, 15)]) assert.equal(text.includes(secret), false, 'synthetic token leaked into evidence or stderr') }
+const questionTemps = () => readdirSync(os.tmpdir()).filter(name => name.startsWith('loop-question-')).sort()
+function roleExecuteFixture() {
+  let state = closeState()
+  state = transition(state, 'claim', { ...claim, nativeIssue: reconcileObservation(nativeFixture(), claim, state) })
+  const question = { id: 'question-execute', kind: 'role-question', role: 'close-dev', roundId: 'round-close', issue, attempt: 1, actor: 'leader', fromSessionId: 'close' }
+  state = transition(state, 'intent', question)
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'loop-role-execute-'))
+  writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state, null, 2) + '\n')
+  const op = state.intents[question.id], bot = ROLE_BOTS['close-dev']
+  const knobs = { delivered: false }
+  const ctx = { cwd: dir, values: { GH_TOKEN: FAKE_GH_TOKEN },
+    botList: () => [{ ...ROLE_BOTS.leader, paused: false }, { ...bot, paused: false }],
+    botChats: name => name === ROLE_BOTS.leader.name ? [{ id: 'close', home: false, closed: false }] : knobs.delivered ? [{ id: 'execute-role-chat', home: false, closed: false }] : [],
+    mailbox: id => id === 'execute-role-chat' && knobs.delivered ? [questionMail(op, 'execute-role-chat')] : [],
+    gh: endpoint => { assert.equal(endpoint, `issues/${issue}`); return { number: issue, title: 'Fixture issue', state: 'open' } },
+  }
+  return { dir, op, ctx, knobs, env: { ORCA_AGENT_SESSION_ID: 'close', ORCA_BOT_TOOLS_TOKEN: FAKE_BOT_TOKEN }, record: path.join(dir, 'orca-call.json') }
+}
+// Mirrors runtime execute: reconcile the PREPARED intent to ABSENT with intact native reads, then hand over to the role executor.
+function executeWith(f, scenario, { ctx = f.ctx, env = f.env, stale = false } = {}) {
+  const state = read(f.dir)
+  const observed = transaction(f.dir, state.revision, 'reconcile', { id: f.op.id, observation: reconcileObservation(f.ctx, state.intents[f.op.id], state) })
+  // A second look moves the revision on, so start-operation meets a CAS conflict after preparation.
+  if (stale) transaction(f.dir, observed.revision, 'reconcile', { id: f.op.id, observation: { ...observed.intents[f.op.id].observation, evidence: 'second native look' } })
+  const realSpawnSync = childProcess.spawnSync, realError = console.error, stderr = [], before = questionTemps()
+  childProcess.spawnSync = (command, args, options) => {
+    if (command !== ORCA) return realSpawnSync(command, args, options)
+    // Same argv, env and cwd as the runtime passes; only the 30 s limit is shortened for the hanging fake.
+    const result = realSpawnSync(process.execPath, [fakeOrca, scenario, f.record, ...args], scenario === 'hang' ? { ...options, timeout: 1500 } : options)
+    if (scenario === 'ok' && result.status === 0) f.knobs.delivered = true
+    return result
+  }
+  syncBuiltinESMExports()
+  console.error = (...items) => { stderr.push(items.join(' ')) }
+  try {
+    let value, error
+    try { value = executeRoleQuestion(f.dir, ctx, observed, f.op, env) } catch (e) { error = e }
+    return { value, error, stderr: stderr.join('\n'), leftover: questionTemps().filter(name => !before.includes(name)) }
+  } finally {
+    childProcess.spawnSync = realSpawnSync
+    syncBuiltinESMExports()
+    console.error = realError
+  }
+}
+test('role question preparation failures leave the intent PREPARED, and the same intent then executes', () => {
+  const f = roleExecuteFixture(), leader = ROLE_BOTS.leader, dev = ROLE_BOTS['close-dev'], realWrite = fs.writeFileSync
+  const bodyWriteFails = (file, ...rest) => { if (typeof file === 'string' && file.endsWith('question.txt')) throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); return realWrite(file, ...rest) }
+  try {
+    const cases = [
+      ['send identity', { env: {} }, /leader chat shell/],
+      ['role bot', { ctx: { ...f.ctx, botList: () => [{ ...leader, paused: false }, { ...dev, paused: true }] } }, /close-dev bot missing or paused/],
+      ['leader chat', { ctx: { ...f.ctx, botChats: name => name === leader.name ? [{ id: 'close', home: false, closed: true }] : [] } }, /fresh, active bot chat/],
+      ['GitHub issue read', { ctx: { ...f.ctx, gh: () => { throw new Error('Controlled command failed (gh exit 1); output suppressed') } } }, /gh exit 1/],
+      ['body file', { writeFails: true }, /ENOSPC/],
+      ['start-operation CAS', { stale: true }, /^CAS_CONFLICT/],
+    ]
+    for (const [step, options, reason] of cases) {
+      if (options.writeFails) fs.writeFileSync = bodyWriteFails
+      let run
+      try { run = executeWith(f, 'ok', options) } finally { fs.writeFileSync = realWrite }
+      assert.match(run.error?.message || '', reason, step)
+      if (!options.stale) assert.match(run.error.message, /^Role question not sent; intent stays PREPARED/, step)
+      const op = read(f.dir).intents[f.op.id]
+      assert.deepEqual([op.status, op.startedAt, op.sendFailure], ['PREPARED', undefined, undefined], step)
+      assert.deepEqual(run.leftover, [], `${step}: body file removed`)
+      assert.equal(existsSync(f.record), false, `${step}: orca send never ran`)
+    }
+    const run = executeWith(f, 'ok')
+    assert.equal(run.error, undefined)
+    const done = read(f.dir).intents[f.op.id]
+    assert.deepEqual([done.status, done.observation.chatId, done.observation.messageId, done.sendFailure], ['DONE', 'execute-role-chat', 'msg-q-execute-role-chat', undefined])
+    const call = JSON.parse(readFileSync(f.record, 'utf8'))
+    assert.deepEqual([call.identity, call.orcaEnv], [true, ['ORCA_AGENT_SESSION_ID', 'ORCA_BOT_TOOLS_TOKEN']])
+    assert.ok(call.text.includes(f.op.marker) && call.text.includes('Fixture issue'))
+    assert.deepEqual([existsSync(call.body), run.leftover, run.stderr], [false, [], ''])
+  } finally { fs.writeFileSync = realWrite; rmSync(f.dir, { recursive: true, force: true }) }
+})
+test('refused role send stays UNKNOWN under the 30-minute rule and keeps redacted Orca error evidence', () => {
+  const f = roleExecuteFixture()
+  try {
+    const run = executeWith(f, 'refused')
+    assert.equal(run.error, undefined)
+    const op = read(f.dir).intents[f.op.id], failure = op.sendFailure
+    assert.equal(op.status, 'UNKNOWN')
+    assert.deepEqual({ ...failure, durationMs: 0, orcaError: { ...failure.orcaError, message: '' } }, { stage: 'refused', exitCode: 1, signal: null, timedOut: false, durationMs: 0, orcaError: { code: 'session_caller_chat_not_declarable', message: '', orchestrationRequestId: REQUEST_ID, effectsApplied: false } })
+    assert.ok(Number.isSafeInteger(failure.durationMs) && failure.durationMs >= 0)
+    assert.equal([...failure.orcaError.message].length, 300)
+    assert.match(failure.orcaError.message, /^Chat callers cannot declare their identity \(session_caller_chat_not_declarable\); token \[REDACTED\]; gh \[REDACTED\]; key \[REDACTED\]; chat orca_session_id:92c76100-2f0c-43b3-bdac-d68b8aeb60f3; x+$/)
+    const printed = JSON.parse(run.stderr)
+    assert.match(printed.warning, /UNKNOWN/)
+    assert.deepEqual(printed.sendFailure, failure)
+    assertNoSecrets(readFileSync(path.join(f.dir, 'state.json'), 'utf8'), run.stderr)
+    const shown = JSON.parse(execFileSync(process.execPath, [runtimeCli, 'show', '--dir', f.dir], { encoding: 'utf8' }))
+    assert.deepEqual(shown.intents[f.op.id].sendFailure, failure)
+    // effectsApplied=false is evidence only: an ABSENT look inside the settle window keeps UNKNOWN, after it the attempt settles as before.
+    const absent = since => ({ key: op.key, status: 'ABSENT', evidence: 'fixture mailbox', complete: true, since, observedAt: new Date().toISOString() })
+    const early = transition(shown, 'reconcile', { id: op.id, observation: absent(new Date(Date.parse(op.startedAt) - 10 * 60 * 1000).toISOString()) })
+    assert.deepEqual([early.intents[op.id].status, early.intents[op.id].sendFailure], ['UNKNOWN', failure])
+    const aged = structuredClone(shown)
+    aged.intents[op.id].startedAt = new Date(Date.now() - ROLE_SEND_SETTLE_MS - 1000).toISOString()
+    const settled = transition(aged, 'reconcile', { id: op.id, observation: absent(new Date(Date.parse(aged.intents[op.id].startedAt) - 10 * 60 * 1000).toISOString()) })
+    assert.deepEqual([settled.intents[op.id].status, settled.intents[op.id].sendFailure], ['ABSENT', failure])
+  } finally { rmSync(f.dir, { recursive: true, force: true }) }
+})
+test('role send failure evidence covers malformed IDs, non-JSON output, a missing receipt, non-zero exit and timeout without leaking tokens', () => {
+  const expected = {
+    'odd-ids': { stage: 'refused', exitCode: 1, signal: null, timedOut: false, orcaError: { message: 'odd' }, invalidFields: ['code', 'orchestrationRequestId', 'effectsApplied'] },
+    garbage: { stage: 'output', exitCode: 0, signal: null, timedOut: false },
+    'no-receipt': { stage: 'receipt', exitCode: 0, signal: null, timedOut: false },
+    exit: { stage: 'exit', exitCode: 3, signal: null, timedOut: false },
+    hang: { stage: 'process', exitCode: null, timedOut: true, spawnError: 'ETIMEDOUT' },
+  }
+  for (const [scenario, want] of Object.entries(expected)) {
+    const f = roleExecuteFixture()
+    try {
+      const run = executeWith(f, scenario)
+      assert.equal(run.error, undefined, scenario)
+      const op = read(f.dir).intents[f.op.id], failure = { ...op.sendFailure }
+      assert.equal(op.status, 'UNKNOWN', scenario)
+      assert.ok(Number.isSafeInteger(failure.durationMs) && failure.durationMs >= (scenario === 'hang' ? 1000 : 0), scenario)
+      delete failure.durationMs
+      // The kill signal reported for a timed-out child differs by platform.
+      if (scenario === 'hang') { assert.ok([null, 'SIGTERM'].includes(failure.signal), scenario); delete failure.signal }
+      assert.deepEqual(failure, want, scenario)
+      assert.deepEqual(JSON.parse(run.stderr).sendFailure, op.sendFailure, scenario)
+      assertNoSecrets(readFileSync(path.join(f.dir, 'state.json'), 'utf8'), run.stderr)
+      assert.deepEqual(run.leftover, [], scenario)
+    } finally { rmSync(f.dir, { recursive: true, force: true }) }
+  }
+})
+test('pre-evidence UNKNOWN and ABSENT role question intents still read and advance', () => {
+  // Shaped as the previous runtime wrote it: no intent carries sendFailure.
+  let state = transition(initial(config), 'trigger', trigger('legacy', 'Open'))
+  const ask = (role, attempt) => ({ id: `question-legacy-${role}-${attempt}`, kind: 'role-question', role, attempt, roundId: 'round-legacy', actor: 'leader', fromSessionId: 'legacy' })
+  const absent = (op, since = null) => ({ key: op.key, status: 'ABSENT', evidence: 'fixture mailbox', complete: true, since, observedAt: new Date().toISOString() })
+  const windowOf = op => new Date(Date.parse(op.startedAt) - 10 * 60 * 1000).toISOString()
+  for (const role of ['open-a', 'open-b']) {
+    state = transition(state, 'intent', ask(role, 1))
+    const op = state.intents[ask(role, 1).id]
+    state = transition(transition(state, 'reconcile', { id: op.id, observation: absent(op) }), 'start-operation', { id: op.id })
+    state = transition(state, 'reconcile', { id: op.id, observation: { key: op.key, status: 'UNKNOWN', evidence: 'Orca send result uncertain; reconcile role chat mailboxes' } })
+    state.intents[op.id].startedAt = new Date(Date.now() - ROLE_SEND_SETTLE_MS - 1000).toISOString()
+  }
+  const a = state.intents[ask('open-a', 1).id], b = state.intents[ask('open-b', 1).id]
+  state = transition(state, 'reconcile', { id: b.id, observation: absent(b, windowOf(b)) })
+  assert.deepEqual([state.intents[a.id].status, state.intents[b.id].status], ['UNKNOWN', 'ABSENT'])
+  assert.ok(Object.values(state.intents).every(op => !Object.hasOwn(op, 'sendFailure')))
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'loop-legacy-state-'))
+  try {
+    writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state, null, 2) + '\n')
+    const shown = JSON.parse(execFileSync(process.execPath, [runtimeCli, 'show', '--dir', dir], { encoding: 'utf8' }))
+    assert.deepEqual([shown.intents[a.id].status, shown.intents[b.id].status, shown.intents[a.id].observation.evidence], ['UNKNOWN', 'ABSENT', 'Orca send result uncertain; reconcile role chat mailboxes'])
+    let next = transaction(dir, shown.revision, 'reconcile', { id: a.id, observation: absent(a, windowOf(a)) })
+    assert.deepEqual([next.intents[a.id].status, Object.hasOwn(next.intents[a.id], 'sendFailure')], ['ABSENT', false])
+    assert.throws(() => transaction(dir, next.revision, 'reconcile', { id: b.id, observation: absent(b, windowOf(b)) }), /terminal/)
+    next = transaction(dir, next.revision, 'intent', ask('open-b', 2))
+    assert.equal(read(dir).intents[ask('open-b', 2).id].status, 'PREPARED')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+test('send failure evidence is optional, strictly formatted and only attaches to an uncertain running role send', () => {
+  const good = { stage: 'refused', exitCode: 1, signal: null, timedOut: false, durationMs: 512, orcaError: { code: 'session_caller_chat_not_declarable', message: 'refused', orchestrationRequestId: REQUEST_ID, effectsApplied: false } }
+  assert.equal(validateSendFailure(good), good)
+  const error = changes => ({ ...good, orcaError: { ...good.orcaError, ...changes } })
+  for (const bad of [{ ...good, stdout: 'raw' }, { ...good, stage: 'later' }, { ...good, durationMs: -1 }, { ...good, signal: 'TERM' }, { ...good, spawnError: 'etimedout' }, { ...good, invalidFields: [] }, { ...good, invalidFields: ['stdout'] }, error({ code: 'Bad-Code' }), error({ code: ['session_caller_chat_not_declarable'] }), error({ orchestrationRequestId: 'req-1' }), error({ message: 'x'.repeat(301) }), error({ effectsApplied: 'false' }), error({ data: {} })])
+    assert.throws(() => validateSendFailure(bad), /Invalid/)
+  let state = transition(initial(config), 'trigger', trigger('guard', 'Open'))
+  state = transition(state, 'intent', { id: 'question-guard', kind: 'role-question', role: 'open-a', attempt: 1, roundId: 'round-guard', actor: 'leader', fromSessionId: 'guard' })
+  const op = state.intents['question-guard'], unknown = { key: op.key, status: 'UNKNOWN', evidence: 'fixture uncertain send' }
+  const absent = { key: op.key, status: 'ABSENT', evidence: 'fixture mailbox', complete: true, since: null, observedAt: new Date().toISOString() }
+  assert.throws(() => transition(state, 'reconcile', { id: op.id, observation: unknown, sendFailure: good }), /uncertain role question send/)
+  state = transition(transition(state, 'reconcile', { id: op.id, observation: absent }), 'start-operation', { id: op.id })
+  assert.throws(() => transition(state, 'reconcile', { id: op.id, observation: absent, sendFailure: good }), /uncertain role question send/)
+  assert.throws(() => transition(state, 'reconcile', { id: op.id, observation: unknown, sendFailure: { ...good, stage: 'later' } }), /Invalid/)
+  assert.deepEqual(transition(state, 'reconcile', { id: op.id, observation: unknown, sendFailure: good }).intents[op.id].sendFailure, good)
+  assert.equal(Object.hasOwn(transition(state, 'reconcile', { id: op.id, observation: unknown }).intents[op.id], 'sendFailure'), false)
+})
+test('caller input cannot supply role send failure evidence', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'loop-send-evidence-input-'))
+  try {
+    const state = transition(initial(config), 'trigger', trigger('input', 'Open')), file = path.join(dir, 'input.json')
+    writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state, null, 2) + '\n')
+    writeFileSync(file, JSON.stringify({ id: 'question-input', sendFailure: { stage: 'exit', exitCode: 1, signal: null, timedOut: false, durationMs: 1 } }))
+    await assert.rejects(() => main(['reconcile', '--dir', dir, '--input', file, '--expect', String(state.revision)]), /recorded only by execute/)
+    assert.equal(read(dir).revision, state.revision)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
