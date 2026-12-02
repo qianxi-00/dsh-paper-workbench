@@ -38,9 +38,10 @@ for (let hour = 0; hour <= 24; hour += 2) mature = probe(mature, start + hour * 
 function nativeFixture({ durable = mature, now = end, trustedKeys = trust, mutate = () => {} } = {}) {
   const reads = []
   const commits = [prodSha, '1'.repeat(40), '2'.repeat(40), '3'.repeat(40)]
+  const baseCommits = ['4', '5', '6'].map(s => s.repeat(40))
   const prs = ['prod', 'test', 'dev'].map((ref, i) => ({
     number: 71 + i, merged: true, merged_at: '2026-01-01T00:00:00Z', merge_commit_sha: commits[i],
-    base: { ref, repo: { full_name: rc.REPO } },
+    base: { ref, sha: baseCommits[i], repo: { full_name: rc.REPO } },
     head: { ref: ['test', 'dev', 'agent/fixture'][i], sha: commits[i + 1], repo: { full_name: rc.REPO } },
   }))
   const stored = { id: 77, draft: true, prerelease: true, tag_name: 'v1.3.0-canary.1', name: `orca-rc:${durable.candidate.payload.id}`, body: JSON.stringify({ ...durable, events: [] }) }
@@ -52,7 +53,10 @@ function nativeFixture({ durable = mature, now = end, trustedKeys = trust, mutat
     const route = endpoint.slice(prefix.length)
     let value
     if (route === 'git/ref/heads/prod') value = { object: { sha: prodSha } }
-    else if (route.startsWith('git/commits/')) value = { sha: route.split('/').at(-1), tree: { sha: tree } }
+    else if (route.startsWith('git/commits/')) {
+      const sha = route.split('/').at(-1), i = commits.indexOf(sha)
+      value = { sha, tree: { sha: tree }, parents: i < 3 ? [baseCommits[i], commits[i + 1]].map(sha => ({ sha })) : [{ sha: '7'.repeat(40) }] }
+    }
     else if (/^commits\/[a-f0-9]{40}\/pulls\?/.test(route)) value = prs.filter(pr => pr.merge_commit_sha === route.split('/')[1])
     else if (/^pulls\/\d+$/.test(route)) value = prs.find(pr => pr.number === Number(route.split('/')[1]))
     else if (route.startsWith('actions/workflows/ci.yml/runs?')) value = { workflow_runs: [{ id: 456, repository: { full_name: rc.REPO }, path: '.github/workflows/ci.yml', head_sha: prodSha, head_branch: 'prod', event: 'push', status: 'completed', conclusion: 'success' }] }
