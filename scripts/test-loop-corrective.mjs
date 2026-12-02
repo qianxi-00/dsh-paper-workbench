@@ -456,8 +456,10 @@ test('successive Close workers bind different native Runs while retaining the sa
   assert.equal(state.issues[issue].stage, 'FEATURE_QA_PASS')
   assert.notEqual(state.issues[issue].assignments['close-dev:1'].nativeRunId, state.issues[issue].assignments['close-qa:1'].nativeRunId)
 })
-function stoppedFixture() {
-  const f = dispatchFixture(), observed = native.assignmentObservation(f.ctx, f.assignment, config)
+function stoppedFixture({ omitPane = false } = {}) {
+  const f = dispatchFixture()
+  if (omitPane) delete f.result.dispatch.assigneePaneKey
+  const observed = native.assignmentObservation(f.ctx, f.assignment, config)
   f.state = transition(f.state, 'assign', { ...f.assignment, nativeBinding: observed.binding })
   Object.assign(f.result.dispatch, { status: 'failed', capabilityRevokedAt: '2026-12-01T14:40:26.123Z', terminationReason: 'operator_close' })
   Object.assign(f.result.worker, { state: 'failed', stage: 'process_exited', lastError: 'The worker chat was closed' })
@@ -487,6 +489,16 @@ test('recover-assignment preserves an interrupted attempt and allows only the ne
   const report = f.reportFor(f.assignment)
   const receipt = { type: 'worker_done', runId: report.runId, nativeRunId: report.nativeRunId, taskId: report.taskId, dispatchId: report.dispatchId, from: report.workerId, outcome: 'succeeded', messageId: 'msg-late' }
   assert.throws(() => transition(state, 'report', { report: { ...report, verdict: 'FAIL' }, receipt }), /Late|obsolete|interrupted/i)
+})
+test('native recovery accepts an incarnation-only dispatch whose optional pane was omitted at assignment', () => {
+  const f = stoppedFixture({ omitPane: true }), old = f.state.issues[issue].assignments['close-dev:1']
+  assert.equal(old.nativeBinding.assigneePaneKey, null)
+  const observation = native.interruptedAssignmentObservation(f.ctx, f.state, f.request)
+  const recovered = transition(f.state, 'recover-assignment', { ...f.request, observation })
+  assert.equal(recovered.issues[issue].assignments['close-dev:1'].status, 'INTERRUPTED')
+  assert.equal(recovered.issues[issue].qa, null)
+  f.result.dispatch.processIncarnation = 'different-incarnation'
+  assert.throws(() => native.interruptedAssignmentObservation(f.ctx, f.state, f.request), /pane\/incarnation|binding/)
 })
 test('native stopped recovery requires exact full exit projection, revoked terminal state and resource ownership', () => {
   const f = stoppedFixture(), original = structuredClone(f.result)

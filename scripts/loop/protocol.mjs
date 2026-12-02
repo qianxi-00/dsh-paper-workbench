@@ -109,7 +109,7 @@ export function validateInterruption(assignment, observed) {
   need(observed?.binding && digest(observed.binding) === digest(assignment.nativeBinding), 'Interrupted native assignment binding mismatch')
   const { dispatch: d, worker: w, projection: p, terminalResource: resource } = observed
   need(d?.id === assignment.dispatchId && d.taskId === assignment.taskId && (d.task_id === undefined || d.task_id === assignment.taskId) && d.runId === assignment.nativeRunId && d.contractVersion === 1 && d.assigneeHandle === assignment.workerId, 'Interrupted native dispatch identity mismatch')
-  need(d.assigneePaneKey === assignment.nativeBinding.assigneePaneKey && d.processIncarnation === assignment.nativeBinding.processIncarnation, 'Interrupted native pane/incarnation mismatch')
+  need((d.assigneePaneKey ?? null) === (assignment.nativeBinding.assigneePaneKey ?? null) && (d.processIncarnation ?? null) === (assignment.nativeBinding.processIncarnation ?? null), 'Interrupted native pane/incarnation mismatch')
   need(!d.retryOfDispatchId && !observed.handedOnTo && d.hostScope?.kind === 'local' && d.hostScope.hostId === 'local', 'Interrupted dispatch replaced/retried or outside local host')
   need(['failed', 'stopped'].includes(d.status) && Number.isFinite(Date.parse(d.capabilityRevokedAt)) && typeof d.terminationReason === 'string' && d.terminationReason, 'Native dispatch must be terminal and explicitly revoked/stopped')
   need(w?.dispatchId === d.id && w.agentTerminalHandle === assignment.workerId && w.worktreeId === assignment.nativeBinding.worktreeId && ['failed', 'stopped'].includes(w.state), 'Interrupted worker identity/state mismatch')
