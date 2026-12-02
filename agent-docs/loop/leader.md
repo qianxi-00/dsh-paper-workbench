@@ -25,8 +25,10 @@ $baseSha = switch ($work.stage) {
 }
 if ($baseSha -notmatch '^[a-f0-9]{40}$') { throw 'state-pinned base SHA required' }
 $name = 'loop-' + $question.role + '-' + [guid]::NewGuid().ToString('N')
-orca orchestration worker-start --environment local --spec-file $roleSpecFile --worktree new-top-level --repo id:0fb1cf81-9fa3-4b3a-b6f3-caf6af841f6f --name $name --base-branch $baseSha --setup skip --agent claude --model kiro-2/claude-opus-5-5 --effort max --json --full
+orca orchestration worker-start --environment local --spec-file $roleSpecFile --worktree new-top-level --repo id:0fb1cf81-9fa3-4b3a-b6f3-caf6af841f6f --name $name --base-branch $baseSha --setup skip --agent codex --json --full
 ```
+
+这里显式选择 `codex`，模型和 effort 继承 owner 当前默认值；operator 于 2026-12-01 独立验证了两次成功启动，实际为 `xingchiapi/gpt-6.1-sol` / `max`。以真实 start 回执的 effective 配置为准，不修改保存的 bot 配置或认证。
 
 worker-start 由角色 bot 在自己的 question chat shell 里运行，不带 `--from`：Orca 按该 chat 的会话环境识别调用者，拒绝用 `--from orca_session_id:` 声明 chat。child 的 `worker_done` 只会唤醒启动它的角色 chat，不会唤醒 leader，所以 Close 角色 bot 自己完成闭环：读取上面真实 start 回执后立即按 [操作契约](operations.md#逻辑轮次原生-worker-run-与完成回执) 提交 assign（只接受仍 active 的 child）；结束回合，被 `worker_done` 唤醒后提交 report；再对原问题回复一条状态 JSON 唤醒 leader。leader 被唤醒后重新 show，只按 state 里的 assignment/report 推进，回复正文不是证据。不要再另发一条脱离持久 intent 的 role question。上述仅为已安装 help 支持的命令，本文不代表实际 dispatch 已执行。
 
@@ -35,3 +37,5 @@ runtime 只接受 native 查询到的真实结果，不接受 caller 自带 rece
 Close claim 使用 native 完整 labels、所有 closing PR 关联页，以及完整分页 PR inventory 的明确 fixing references/持久 marker；非默认分支 dev 的 `Fixes #N` 也会被检查。blocked/loop:blocked、active fixing PR 或不完整/未知观测都禁止新 claim，观测绑定 repo/issue/round/run/snapshot/revision 并在原子 CAS 内验证。已有 owner 仍按原 `resume` 继续，不重新 claim。
 
 角色 question 已对账为 DONE 后、尚未 assign 就被原生关闭时，再执行该 question 的 `reconcile`。只有同一 bot/chat/marker 的 native closed 观测且没有 assignment，才持久化 closed 终态；随后创建 attempt+1 的 fresh question。不能跳过 UNKNOWN、活动 question 或仍 RUNNING 的 worker。实际 assignment attempt 必须等于其 question attempt，只允许越过逐个已证 closed 且未分配的 question。
+
+已存在 RUNNING assignment 的中断，按 [停止 assignment 的原生恢复](operations.md#停止-assignment-的原生恢复) 调用 `recover-assignment`。只有精确撤权 failed/stopped dispatch 与 full native projection 的正面进程退出证明同时成立，才保留为 INTERRUPTED 并允许下一次 fresh role question；owner、stage 与 QA 结论不因恢复改变。

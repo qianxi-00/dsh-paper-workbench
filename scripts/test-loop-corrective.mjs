@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, after } from 'node:test'
 import fs, { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -205,10 +205,24 @@ test('all GitHub create bodies travel intact over stdin, never argv, beyond the 
     rmSync(cwd, { recursive: true, force: true })
   }
 })
+// Actions checkout can be detached and shallow. Native feature fixtures own their
+// two-commit repository instead of depending on the caller's branch/history.
+const dispatchGitRoot = mkdtempSync(path.join(os.tmpdir(), 'loop-dispatch-git-'))
+{
+  const git = args => execFileSync('git', args, { cwd: dispatchGitRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  git(['init', '-b', 'agent/input']); git(['remote', 'add', 'origin', `https://github.com/${REPO}.git`])
+  fs.writeFileSync(path.join(dispatchGitRoot, 'fixture.txt'), 'input')
+  git(['add', '.']); git(['-c', 'user.name=Qian Xi', '-c', 'user.email=1964055097@qq.com', 'commit', '-m', 'fixture input'])
+  git(['switch', '-c', 'agent/delivery'])
+  fs.writeFileSync(path.join(dispatchGitRoot, 'fixture.txt'), 'delivered')
+  git(['add', '.']); git(['-c', 'user.name=Qian Xi', '-c', 'user.email=1964055097@qq.com', 'commit', '-m', 'fixture delivery'])
+}
+after(() => { assert.equal(path.dirname(dispatchGitRoot), os.tmpdir()); rmSync(dispatchGitRoot, { recursive: true, force: true }) })
 function dispatchFixture() {
-  const cwd = fileURLToPath(new URL('..', import.meta.url))
+  const cwd = dispatchGitRoot
   const git = ref => execFileSync('git', ['rev-parse', ref], { cwd, encoding: 'utf8' }).trim()
-  const testedSha = git('HEAD'), testedTree = git('HEAD^{tree}'), nativeRunId = 'run_66c993a7129e'
+  const feature = { branch: execFileSync('git', ['branch', '--show-current'], { cwd, encoding: 'utf8' }).trim(), sha: git('HEAD'), tree: git('HEAD^{tree}') }
+  const testedSha = git('HEAD^'), testedTree = git('HEAD^^{tree}'), nativeRunId = 'run_66c993a7129e'
   const leader = 'receipt-leader', role = 'close-dev', bot = ROLE_BOTS[role]
   const launchText = `orca-loop/launch/v1:${AUTOMATIONS.Close}:Close`
   const chats = [{ id: leader, home: false, closed: false, lastSaid: '' }], mail = {}
@@ -225,6 +239,7 @@ function dispatchFixture() {
     botList: () => Object.values(ROLE_BOTS), botChats: () => chats, mailbox: id => structuredClone(mail[id] || []),
     chatHistory: () => ({ orcaSessionId: leader, kind: 'chat', limited: false, state: 'working', entries: [{ kind: 'message', role: 'user', text: launchText }] }),
     automation: () => leaderAutomation, automationRuns: queried => queried === AUTOMATIONS.Close ? [automationRun] : [],
+    gh(endpoint) { assert.equal(endpoint, `git/ref/heads/${feature.branch}`); return { ref: `refs/heads/${feature.branch}`, object: { type: 'commit', sha: feature.sha } } },
     orca(args) { calls.push(args); if (args[0] === 'worker-show') return structuredClone(result); assert.equal(args[0], 'inbox'); assert.equal(args[2], result.dispatch.runId); return { messages: structuredClone(messages) } },
   }
   let state = initial(config)
@@ -241,11 +256,11 @@ function dispatchFixture() {
   function complete(report, outcome = 'succeeded', messageId = 'msg-native-child') {
     Object.assign(result.dispatch, { status: 'completed', capabilityRevokedAt: '2026-12-01T01:40:59.677Z', completedAt: '2026-12-01T01:40:59.677Z' })
     Object.assign(result.worker, { state: 'succeeded', stage: 'settled' })
-    messages = [{ id: messageId, type: 'worker_done', run_id: result.dispatch.runId, from_handle: report.workerId, sender_pane_key: result.dispatch.assigneePaneKey, pointer_process_incarnation: null, payload: JSON.stringify({ taskId: report.taskId, dispatchId: report.dispatchId, outcome, protocolVersion: 1, verdict: report.verdict, reportDigest: digest(report) }) }]
+    messages = [{ id: messageId, type: 'worker_done', run_id: result.dispatch.runId, from_handle: report.workerId, sender_pane_key: result.dispatch.assigneePaneKey, pointer_process_incarnation: null, body: JSON.stringify(report), payload: JSON.stringify({ taskId: report.taskId, dispatchId: report.dispatchId, outcome, protocolVersion: 1, verdict: report.verdict, reportDigest: digest(report) }) }]
     return messages[0]
   }
-  const reportFor = value => ({ ...value, protocolVersion: 1, verdict: 'PASS', checks: [{ name: 'fixture native child', status: 'success', evidence: 'fixture:unit' }], evidence: ['fixture:unit'], notRun: [], nextAction: 'independent QA' })
-  return { ctx, state, assignment, result, calls, complete, reportFor, chats, mail }
+  const reportFor = value => ({ ...value, ...(value.role === 'close-dev' ? { feature } : {}), protocolVersion: 1, verdict: 'PASS', checks: [{ name: 'fixture native child', status: 'success', evidence: 'fixture:unit' }], evidence: ['fixture:unit'], notRun: [], nextAction: 'independent QA' })
+  return { ctx, state, assignment, result, calls, complete, reportFor, chats, mail, feature }
 }
 test('settled native receipt accepts normal completed capability revocation without authorizing an active assignment', () => {
   const f = dispatchFixture(), assignment = { ...f.assignment, runId: f.assignment.nativeRunId }
@@ -280,10 +295,95 @@ function assignedDispatchFixture() {
   f.message = f.complete(f.report)
   return f
 }
+test('Close Dev records the delivered feature, retaining the immutable assignment input for provenance', () => {
+  const f = assignedDispatchFixture()
+  f.state.issues[issue].qa = { verdict: 'PASS', testedSha: f.assignment.testedSha, testedTree: f.assignment.testedTree }
+  const receipt = native.reportReceipt(f.ctx, f.report, f.message.id, f.state)
+  const state = transition(f.state, 'report', { report: f.report, receipt })
+  assert.deepEqual(state.issues[issue].feature, f.feature)
+  assert.equal(state.issues[issue].assignments['close-dev:1'].testedSha, f.assignment.testedSha)
+  assert.notEqual(state.issues[issue].feature.sha, f.assignment.testedSha)
+  assert.equal(state.issues[issue].qa, null)
+})
+test('Close Dev PASS rejects missing/conflicting delivery, changed remote head, body or unverified caller data', () => {
+  const f = assignedDispatchFixture(), original = structuredClone(f.report)
+  for (const feature of [undefined, { ...f.feature, sha: f.assignment.testedSha }, { ...f.feature, tree: '0'.repeat(40) }, { ...f.feature, branch: 'agent/another-worker' }, { ...f.feature, branch: 'dev' }, { ...f.feature, branch: '../other' }]) {
+    const report = { ...original, feature }
+    const message = f.complete(report)
+    assert.throws(() => native.reportReceipt(f.ctx, report, message.id, f.state), /feature|branch|HEAD|Git/i)
+  }
+  f.complete(original)
+  const gh = f.ctx.gh
+  for (const remote of [{ ref: `refs/heads/${f.feature.branch}`, object: { type: 'commit', sha: f.assignment.testedSha } }, { ref: 'refs/heads/another', object: { type: 'commit', sha: f.feature.sha } }, { ref: `refs/heads/${f.feature.branch}`, object: { type: 'tag', sha: f.feature.sha } }]) {
+    f.ctx.gh = () => remote
+    assert.throws(() => native.reportReceipt(f.ctx, original, 'msg-native-child', f.state), /remote branch head/)
+  }
+  f.ctx.gh = gh
+  f.message = f.complete(original)
+  f.message.body = JSON.stringify({ ...original, feature: { ...f.feature, sha: f.assignment.testedSha } })
+  assert.throws(() => native.reportReceipt(f.ctx, original, f.message.id, f.state), /native worker_done body/)
+  f.complete(original)
+  const receipt = native.reportReceipt(f.ctx, original, 'msg-native-child', f.state)
+  for (const changed of [{ feature: undefined }, { feature: { ...receipt.feature, reportDigest: '0'.repeat(64) } }, { feature: { ...receipt.feature, bindingDigest: '0'.repeat(64) } }, { feature: { ...receipt.feature, sha: f.assignment.testedSha } }]) {
+    assert.throws(() => transition(f.state, 'report', { report: original, receipt: { ...receipt, ...changed } }), /feature observation/i)
+  }
+})
+test('feature proof reads the registered worker Git root and rejects a delivery unrelated to its input', () => {
+  const temp = mkdtempSync(path.join(os.tmpdir(), 'loop-feature-proof-')), source = path.join(temp, 'source'), worker = path.join(temp, 'worker')
+  fs.mkdirSync(source)
+  const git = args => execFileSync('git', args, { cwd: source, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  try {
+    git(['init', '-b', 'agent/input']); git(['remote', 'add', 'origin', `https://github.com/${REPO}.git`])
+    fs.writeFileSync(path.join(source, 'fixture.txt'), 'input')
+    git(['add', '.']); git(['-c', 'user.name=Qian Xi', '-c', 'user.email=1964055097@qq.com', 'commit', '-m', 'fixture input'])
+    const base = { sha: git(['rev-parse', 'HEAD']), tree: git(['rev-parse', 'HEAD^{tree}']) }
+    git(['switch', '-c', 'agent/delivery'])
+    fs.writeFileSync(path.join(source, 'fixture.txt'), 'delivered')
+    git(['add', '.']); git(['-c', 'user.name=Qian Xi', '-c', 'user.email=1964055097@qq.com', 'commit', '-m', 'fixture delivery'])
+    const feature = { branch: 'agent/delivery', sha: git(['rev-parse', 'HEAD']), tree: git(['rev-parse', 'HEAD^{tree}']) }
+    git(['switch', 'agent/input']); git(['worktree', 'add', worker, 'agent/delivery'])
+    const f = dispatchFixture()
+    f.ctx.cwd = source
+    f.ctx.reg = { ...config, source, registered: [source, worker].map(root => ({ repoId: REPO_ID, projectId: PROJECT, hostId: 'local', path: root })) }
+    f.ctx.gh = endpoint => { assert.equal(endpoint, 'git/ref/heads/agent/delivery'); return { ref: 'refs/heads/agent/delivery', object: { type: 'commit', sha: feature.sha } } }
+    f.result.worker.worktreeId = `${REPO_ID}::${worker}`
+    Object.assign(f.assignment, { testedSha: base.sha, testedTree: base.tree })
+    f.state = transition(f.state, 'assign', { ...f.assignment, nativeBinding: native.assignmentObservation(f.ctx, f.assignment, config).binding })
+    let report = { ...f.reportFor(f.assignment), feature }
+    f.complete(report)
+    assert.deepEqual(transition(f.state, 'report', { report, receipt: native.reportReceipt(f.ctx, report, 'msg-native-child', f.state) }).issues[issue].feature, feature)
+    // A real unrelated commit, available in the shared object database, cannot act as the worker's input ancestor.
+    git(['switch', '--orphan', 'agent/unrelated'])
+    fs.writeFileSync(path.join(source, 'unrelated.txt'), 'unrelated')
+    git(['add', '.']); git(['-c', 'user.name=Qian Xi', '-c', 'user.email=1964055097@qq.com', 'commit', '-m', 'fixture unrelated'])
+    const unrelated = { sha: git(['rev-parse', 'HEAD']), tree: git(['rev-parse', 'HEAD^{tree}']) }
+    const a = f.state.issues[issue].assignments['close-dev:1']
+    Object.assign(a, { testedSha: unrelated.sha, testedTree: unrelated.tree })
+    Object.assign(a.nativeBinding, { testedSha: unrelated.sha, testedTree: unrelated.tree })
+    report = { ...report, testedSha: unrelated.sha, testedTree: unrelated.tree }
+    f.complete(report)
+    assert.throws(() => native.reportReceipt(f.ctx, report, 'msg-native-child', f.state), /ancestry/)
+  } finally { assert.equal(path.dirname(temp), os.tmpdir()); rmSync(temp, { recursive: true, force: true }) }
+})
+test('feature remote observation uses only a pinned repository read through the controlled argv boundary', () => {
+  const f = dispatchFixture(), realSpawnSync = childProcess.spawnSync
+  childProcess.spawnSync = (command, args, options) => {
+    if (command !== 'gh') return realSpawnSync(command, args, options)
+    assert.deepEqual(args, ['api', `repos/${REPO}/git/ref/heads/agent/fixture`])
+    return { status: 0, stdout: JSON.stringify({ ref: 'refs/heads/agent/fixture', object: { type: 'commit', sha: f.feature.sha } }) }
+  }
+  syncBuiltinESMExports()
+  try {
+    const ctx = native.nativeContext(config, f.ctx.reg, { GH_TOKEN: 'synthetic-feature-token' }, f.ctx.cwd)
+    assert.equal(ctx.gh('git/ref/heads/agent/fixture').object.sha, f.feature.sha)
+    for (const endpoint of ['git/ref/heads/../other', 'git/ref/heads/agent//other', 'git/ref/heads/agent/fixture?other=1', 'git/ref/heads/-delete']) assert.throws(() => ctx.gh(endpoint), /controlled allowed/)
+  } finally { childProcess.spawnSync = realSpawnSync; syncBuiltinESMExports() }
+})
 test('settled receipt and state reject changed native/logical report identities even with a rehashed payload', () => {
   const f = assignedDispatchFixture()
   for (const changed of [{ nativeRunId: 'run_wrong' }, { runId: 'run-wrong' }, { roundId: 'round-wrong' }, { taskId: 'task-wrong' }, { dispatchId: 'ctx-wrong' }, { workerId: 'worker-wrong' }, { chatId: 'chat-wrong' }, { botId: 'bot-wrong' }, { questionTaskId: 'question-wrong' }, { attempt: 2 }, { testedSha: 'c'.repeat(40) }, { testedTree: 'd'.repeat(40) }]) {
     const report = { ...f.report, ...changed }
+    f.message.body = JSON.stringify(report)
     f.message.payload = JSON.stringify({ taskId: report.taskId, dispatchId: report.dispatchId, outcome: 'succeeded', protocolVersion: 1, verdict: report.verdict, reportDigest: digest(report) })
     assert.throws(() => native.reportReceipt(f.ctx, report, f.message.id, f.state), /identity|mismatch|assignment|Run|task/i, JSON.stringify(changed))
   }
@@ -343,7 +443,8 @@ test('successive Close workers bind different native Runs while retaining the sa
   state = transition(state, 'reconcile', { id: question.id, observation: reconcileObservation(f.ctx, state.intents[question.id], state) })
   Object.assign(f.result.dispatch, { id: 'ctx-qa-child', taskId: 'task-qa-child', task_id: 'task-qa-child', runId: 'run_native_qa_separate', assigneeHandle: 'structworker-qa', assigneePaneKey: 'qa:pane', processIncarnation: 'structured:qa', status: 'dispatched', capabilityRevokedAt: null })
   Object.assign(f.result.worker, { dispatchId: 'ctx-qa-child', agentTerminalHandle: 'structworker-qa', state: 'ready', stage: 'input_accepted' })
-  const qa = { ...f.assignment, nativeRunId: f.result.dispatch.runId, role: 'close-qa', workerId: 'structworker-qa', taskId: 'task-qa-child', dispatchId: 'ctx-qa-child', botId: ROLE_BOTS['close-qa'].id, chatId: 'qa-chat', questionTaskId: question.id }
+  const qa = { ...f.assignment, nativeRunId: f.result.dispatch.runId, role: 'close-qa', workerId: 'structworker-qa', taskId: 'task-qa-child', dispatchId: 'ctx-qa-child', botId: ROLE_BOTS['close-qa'].id, chatId: 'qa-chat', questionTaskId: question.id, testedSha: f.feature.sha, testedTree: f.feature.tree }
+  assert.throws(() => transition(state, 'assign', { ...qa, testedSha: f.assignment.testedSha, testedTree: f.assignment.testedTree }), /QA target mismatch/)
   botTaskAssignment(f.ctx, state, qa)
   const observed = native.assignmentObservation(f.ctx, qa, config)
   state = transition(state, 'assign', { ...qa, nativeBinding: observed.binding })
@@ -354,6 +455,142 @@ test('successive Close workers bind different native Runs while retaining the sa
   state = transition(state, 'report', { report, receipt })
   assert.equal(state.issues[issue].stage, 'FEATURE_QA_PASS')
   assert.notEqual(state.issues[issue].assignments['close-dev:1'].nativeRunId, state.issues[issue].assignments['close-qa:1'].nativeRunId)
+})
+function stoppedFixture() {
+  const f = dispatchFixture(), observed = native.assignmentObservation(f.ctx, f.assignment, config)
+  f.state = transition(f.state, 'assign', { ...f.assignment, nativeBinding: observed.binding })
+  Object.assign(f.result.dispatch, { status: 'failed', capabilityRevokedAt: '2026-12-01T14:40:26.123Z', terminationReason: 'operator_close' })
+  Object.assign(f.result.worker, { state: 'failed', stage: 'process_exited', lastError: 'The worker chat was closed' })
+  f.chats.find(c => c.id === f.assignment.chatId).closed = true
+  f.result.projection = { id: f.assignment.dispatchId, dispatchId: f.assignment.dispatchId, taskId: f.assignment.taskId, runId: f.assignment.nativeRunId, host: { kind: 'local', id: 'local' }, workspace: { id: f.result.worker.worktreeId }, stage: { worker: 'failed', dispatch: 'failed', detail: 'process_exited' }, outcome: 'failed', liveness: { verdict: 'exited', source: 'execution_host' }, resource: { ownerDispatchId: f.assignment.dispatchId } }
+  f.result.observation = { status: 'exited', exactWorker: true, addressable: true }
+  f.result.terminalResource = { originDispatchId: f.assignment.dispatchId, ownerDispatchId: f.assignment.dispatchId, worktreeId: f.result.worker.worktreeId, terminalHandle: f.assignment.workerId, endpointIncarnation: f.result.dispatch.processIncarnation }
+  f.request = { roundId: f.assignment.roundId, issue, role: f.assignment.role, attempt: 1, dispatchId: f.assignment.dispatchId }
+  return f
+}
+test('recover-assignment preserves an interrupted attempt and allows only the next exact fresh role question', () => {
+  const f = stoppedFixture(), before = structuredClone(f.state.issues[issue])
+  const observation = { binding: before.assignments['close-dev:1'].nativeBinding, ...f.result }
+  let state
+  assert.doesNotThrow(() => { state = transition(f.state, 'recover-assignment', { ...f.request, observation }) })
+  const work = state.issues[issue]
+  assert.equal(work.assignments['close-dev:1'].status, 'INTERRUPTED')
+  assert.deepEqual(work.assignments['close-dev:1'].interruption, observation)
+  assert.equal(work.ownerRunId, before.ownerRunId)
+  assert.equal(work.stage, before.stage)
+  assert.equal(work.qa, null)
+  assert.deepEqual(state.reports, {})
+  assert.deepEqual(transition(state, 'recover-assignment', { ...f.request, observation }), state)
+  const question = { id: 'recovery-next', kind: 'role-question', roundId: f.assignment.roundId, issue, role: 'close-dev', attempt: 2, actor: 'leader', fromSessionId: 'receipt-leader' }
+  assert.doesNotThrow(() => transition(state, 'intent', question))
+  assert.throws(() => transition(state, 'intent', { ...question, attempt: 3 }), /attempt/i)
+  const report = f.reportFor(f.assignment)
+  const receipt = { type: 'worker_done', runId: report.runId, nativeRunId: report.nativeRunId, taskId: report.taskId, dispatchId: report.dispatchId, from: report.workerId, outcome: 'succeeded', messageId: 'msg-late' }
+  assert.throws(() => transition(state, 'report', { report: { ...report, verdict: 'FAIL' }, receipt }), /Late|obsolete|interrupted/i)
+})
+test('native stopped recovery requires exact full exit projection, revoked terminal state and resource ownership', () => {
+  const f = stoppedFixture(), original = structuredClone(f.result)
+  const observe = () => native.interruptedAssignmentObservation(f.ctx, f.state, f.request)
+  assert.doesNotThrow(observe)
+  const changes = [
+    { dispatch: { status: 'dispatched' } }, { dispatch: { status: 'completed' }, worker: { state: 'succeeded' } },
+    { dispatch: { capabilityRevokedAt: null } }, { dispatch: { terminationReason: null } },
+    { dispatch: { id: 'ctx-other' } }, { dispatch: { taskId: 'task-other' } }, { dispatch: { runId: 'run-other' } },
+    { dispatch: { assigneeHandle: 'worker-other' } }, { dispatch: { assigneePaneKey: 'pane-other' } }, { dispatch: { processIncarnation: 'process-other' } },
+    { dispatch: { retryOfDispatchId: 'ctx-other' } }, { handedOnTo: 'ctx-new' },
+    { worker: { worktreeId: `${REPO_ID}::${os.tmpdir()}` } }, { worker: { state: 'working' } },
+    { projection: { liveness: { verdict: 'alive', source: 'execution_host' } } }, { projection: { liveness: { verdict: 'unverifiable', source: 'execution_host' } } },
+    { projection: { liveness: { verdict: 'exited', source: 'timeout' } } }, { projection: { dispatchId: 'ctx-other' } },
+    { projection: { workspace: { id: 'foreign' } } }, { observation: { exactWorker: false } }, { observation: { status: 'unverifiable' } },
+    { terminalResource: { ownerDispatchId: 'ctx-replacement' } }, { terminalResource: { endpointIncarnation: 'process-other' } },
+  ]
+  for (const changed of changes) {
+    for (const key of Object.keys(f.result)) delete f.result[key]
+    Object.assign(f.result, structuredClone(original))
+    for (const [key, value] of Object.entries(changed)) f.result[key] = typeof value === 'object' && value ? { ...f.result[key], ...value } : value
+    assert.throws(observe, undefined, JSON.stringify(changed))
+  }
+  Object.assign(f.result, structuredClone(original))
+  delete f.result.projection
+  assert.throws(observe, /projection/)
+  Object.assign(f.result, structuredClone(original))
+  const task = f.state.issues[issue].roleTasks['close-dev:1']
+  f.mail[f.assignment.chatId][0].subject = 'another question'
+  assert.throws(observe, /marker/)
+  f.mail[f.assignment.chatId][0].subject = task.marker
+  for (const changed of [{ dispatchId: 'ctx-other' }, { attempt: 2 }, { roundId: 'round-other' }]) assert.throws(() => native.interruptedAssignmentObservation(f.ctx, f.state, { ...f.request, ...changed }))
+  for (const effects of [{ pendingRelease: { status: 'UNKNOWN' } }, { serialOperation: 'merge-unresolved' }, { intents: { 'release-unknown': { kind: 'release', status: 'RUNNING' } } }]) assert.throws(() => native.interruptedAssignmentObservation(f.ctx, { ...f.state, ...effects }, f.request), /Unresolved/)
+})
+test('recovery supports baseline QA, CAS replay and prevents reuse of the interrupted role chat', () => {
+  const f = stoppedFixture(), old = f.state.issues[issue], key = 'close-qa:1'
+  delete f.state.issues[issue]
+  const a = old.assignments['close-dev:1']
+  Object.assign(a, { baseline: true, role: 'close-qa', botId: ROLE_BOTS['close-qa'].id }); delete a.issue
+  Object.assign(a.nativeBinding, { role: a.role, botId: a.botId })
+  // Real baseline ownership predates the later Close round that dispatched this QA attempt.
+  f.state = transition(f.state, 'trigger', trigger('baseline-owner'))
+  f.state.baseline = { ...old, roundId: 'round-baseline-owner', ownerRunId: 'run-baseline-owner', baseline: true, stage: 'BASELINE_QA', prod: { sha: a.testedSha, tree: a.testedTree }, assignments: { [key]: a }, attempts: { 'close-qa': 1 }, roleAttempts: { 'close-qa': 1 }, roleTasks: { [key]: { ...old.roleTasks['close-dev:1'], botId: a.botId } } }
+  f.request = { roundId: a.roundId, baseline: true, role: a.role, attempt: 1, dispatchId: a.dispatchId }
+  const observation = native.interruptedAssignmentObservation(f.ctx, f.state, f.request)
+  const temp = mkdtempSync(path.join(os.tmpdir(), 'loop-recovery-cas-'))
+  try {
+    fs.writeFileSync(path.join(temp, 'state.json'), JSON.stringify(f.state))
+    const recovered = transaction(temp, f.state.revision, 'recover-assignment', { ...f.request, observation })
+    assert.equal(recovered.revision, f.state.revision + 1)
+    assert.equal(recovered.baseline.stage, 'BASELINE_QA')
+    assert.equal(recovered.baseline.ownerRunId, 'run-baseline-owner')
+    assert.equal(recovered.baseline.qa, null)
+    assert.throws(() => transaction(temp, f.state.revision, 'recover-assignment', { ...f.request, observation }), /CAS_CONFLICT/)
+    assert.equal(transaction(temp, recovered.revision, 'recover-assignment', { ...f.request, observation }).revision, recovered.revision)
+    const question = { id: 'baseline-next', kind: 'role-question', roundId: a.roundId, baseline: true, role: a.role, attempt: 2, actor: 'leader', fromSessionId: 'receipt-leader' }
+    const prepared = transition(recovered, 'intent', question), op = prepared.intents[question.id]
+    assert.throws(() => transition(prepared, 'reconcile', { id: op.id, observation: { key: op.key, status: 'PRESENT', botId: a.botId, chatId: a.chatId, messageId: 'msg-reused', evidence: 'fixture' } }), /fresh role chat/)
+    const next = transition(prepared, 'reconcile', { id: op.id, observation: { key: op.key, status: 'PRESENT', botId: a.botId, chatId: 'fresh-qa-chat', messageId: 'msg-fresh', evidence: 'fixture' } })
+    assert.equal(next.baseline.roleAttempts['close-qa'], 2)
+  } finally { assert.equal(path.dirname(temp), os.tmpdir()); rmSync(temp, { recursive: true, force: true }) }
+})
+test('public recover-assignment CLI overwrites caller proof with full native observation, fences CAS and replays without another query', async () => {
+  const f = stoppedFixture(), temp = mkdtempSync(path.join(os.tmpdir(), 'loop-recovery-cli-'))
+  const realSpawnSync = childProcess.spawnSync, realRead = fs.readFileSync, realpath = fs.realpathSync.native, calls = []
+  fs.writeFileSync(path.join(temp, 'state.json'), JSON.stringify(f.state))
+  const input = writeInput(temp, { ...f.request, observation: { caller: 'cannot authorize recovery' } })
+  // Only external/native responses and the fixed production source path are redirected.
+  // Git still checks the real fixture checkout, including its origin/common-dir/tree.
+  fs.readFileSync = (file, ...args) => file === LIBRARY ? JSON.stringify({ env: [] }) : realRead(file, ...args)
+  fs.realpathSync.native = file => realpath(file === config.source ? f.ctx.cwd : file)
+  childProcess.spawnSync = (command, args, options) => {
+    if (command !== ORCA) return realSpawnSync(command, args, { ...options, cwd: options.cwd === config.source ? f.ctx.cwd : options.cwd })
+    calls.push(args)
+    let result
+    if (args[0] === 'worktree') { assert.deepEqual(args, ['worktree', 'list', '--repo', `id:${REPO_ID}`, '--json']); result = { worktrees: f.ctx.reg.registered } }
+    else if (args[0] === 'bot' && args[1] === 'list') result = { bots: Object.values(ROLE_BOTS) }
+    else if (args[0] === 'bot' && args[1] === 'chats') result = { chats: f.chats }
+    else if (args[1] === 'worker-show') { assert.deepEqual(args, ['orchestration', 'worker-show', '--dispatch', f.assignment.dispatchId, '--json', '--full']); result = f.result }
+    else { assert.deepEqual(args, ['orchestration', 'inbox', '--terminal', handleOf(f.assignment.chatId), '--limit', '100', '--json', '--full']); result = { messages: f.mail[f.assignment.chatId] } }
+    return { status: 0, stdout: JSON.stringify({ ok: true, result }) }
+  }
+  syncBuiltinESMExports()
+  try {
+    const argv = ['recover-assignment', '--dir', temp, '--input', input, '--expect', String(f.state.revision)]
+    const before = fs.readFileSync(path.join(temp, 'state.json'), 'utf8')
+    f.result.projection.liveness.verdict = 'unverifiable'
+    await assert.rejects(() => main(argv), /Positive native process exit/)
+    assert.equal(fs.readFileSync(path.join(temp, 'state.json'), 'utf8'), before)
+    f.result.projection.liveness.verdict = 'exited'
+    const recovered = await main(argv), a = recovered.issues[issue].assignments['close-dev:1']
+    assert.equal(a.status, 'INTERRUPTED')
+    assert.equal(a.interruption.projection.liveness.verdict, 'exited')
+    assert.equal(a.interruption.caller, undefined)
+    assert.equal(a.interruption.worker.startOptions, undefined)
+    await assert.rejects(() => main(argv), /CAS_CONFLICT/)
+    const nativeQueries = calls.length
+    argv[argv.length - 1] = String(recovered.revision)
+    assert.equal((await main(argv)).revision, recovered.revision)
+    assert.equal(calls.length, nativeQueries)
+  } finally {
+    fs.readFileSync = realRead; fs.realpathSync.native = realpath; childProcess.spawnSync = realSpawnSync; syncBuiltinESMExports()
+    assert.equal(path.dirname(temp), os.tmpdir()); rmSync(temp, { recursive: true, force: true })
+  }
 })
 test('Open identical/overlapping findings merge once, preserving all evidence and native report provenance', () => {
   const a = finding('same', 'Same defect', ['fixture:a', { detail: 'A structured evidence' }]), b = finding('SAME', ' Same   defect ', ['fixture:b', 'fixture:a'])

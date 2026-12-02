@@ -20,7 +20,7 @@ Open 组合 issue 的正文由已核验的 `state.reports` 生成：finding 只�
 
 ```text
 node scripts/loop/runtime.mjs COMMAND --dir DIR --input FILE --expect REV
-COMMAND: init show recover snapshot trigger claim baseline assign report resume intent reconcile execute candidate candidate-gate ack env-check
+COMMAND: init show recover recover-assignment snapshot trigger claim baseline assign report resume intent reconcile execute candidate candidate-gate ack env-check
 ```
 
 `reconcile` 的普通输入是 `{id}`；旧的、从未启动的 `PREPARED` issue-create 可在原 leader chat 后续回合使用 `{id,refreshPrepared:true,expectedKey}`，runtime 会先查询完整的 all-state issue 页面并把 ABSENT 证据带进同一 CAS。只有该证据仍匹配旧 key/marker 时才会重建当前 payload；恢复后使用新 marker 再次 `reconcile`，然后才以 `{id}` 执行。不要手工编辑 state，也不要用新 id 绕过 PRESENT/UNKNOWN/RUNNING/DONE。
@@ -35,6 +35,8 @@ node scripts/loop/runtime.mjs reconcile --dir C:/Users/15146/loop/dsh-paper-work
 ```
 
 `trigger`、`claim`、`snapshot`、`assign`、`report`、不可逆 `execute` 和候选 gate 都会读取 native Orca/GitHub 事实。issue/PR 写入仍由受控 `gh` argv 完成，marker 重试前必须查询；leader 才能写 Open 组合 issue。文档示例不能绕过状态校验直接执行 `gh issue create`、PR merge、workflow dispatch 或 release。
+
+Close Dev 的输入与真实交付身份分开保存；已停止 assignment 的恢复由 `recover-assignment` 验证 full native exit proof 后保留为 INTERRUPTED。具体报告和恢复步骤见 [操作顺序](operations.md#逻辑轮次原生-worker-run-与完成回执)，本次修改及 RED/GREEN 证据见 [运行时恢复记录](2026-12-01-runtime-recovery.md)。
 
 ## 发布候选接缝
 

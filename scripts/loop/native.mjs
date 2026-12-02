@@ -2,8 +2,8 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { REPO, REPO_ID, CLAIM_ELIGIBILITY_QUERY, PROMOTION_PRS, ORCA_ERROR_CODE, ORCA_REQUEST_ID, SPAWN_ERROR_CODE, need, sha, digest, fixesIssue, validateCI, validateReport, validateNativeBinding, releaseDispatchIdentity } from './protocol.mjs'
-import { operationGate } from './state.mjs'
+import { REPO, REPO_ID, CLAIM_ELIGIBILITY_QUERY, PROMOTION_PRS, ORCA_ERROR_CODE, ORCA_REQUEST_ID, SPAWN_ERROR_CODE, need, sha, digest, fixesIssue, validateCI, validateReport, validateNativeBinding, validateInterruption, releaseDispatchIdentity } from './protocol.mjs'
+import { operationGate, assignmentRecoveryGate } from './state.mjs'
 import { ORCA, runControlled, childEnvironment, validateProject, redact } from './env.mjs'
 
 export function nativeContext(config, reg, values, cwd = config.source) {
@@ -154,12 +154,13 @@ export function buildRolePrompt(ctx, state, op, bot = state.config.roles[op.role
   const target = r.type === 'Open' ? { type: 'snapshot', snapshot: r.snapshot } : { type: op.baseline ? 'baseline' : 'issue', issue: op.issue, stage: work?.stage, testedSha: tested?.sha, testedTree: tested?.tree }
   const identityInstructions = role.startsWith('open-')
     ? `Open bot-answer identity: taskId=${taskId}; dispatchId=${dispatchId}; workerId=${bot.id}; role=${role}; attempt=${op.attempt}.`
-    : `Close question identity: questionTaskId=${taskId}; botId=${bot.id}; chatId=this fresh role bot question chat, resolved after native send; role=${role}; attempt=${op.attempt}. Dispatch a child worker in a new registered project worktree with native Orca worker-start (run it from this chat's own shell without --from; Orca identifies this chat by its session environment) and copy nativeRunId=dispatch.runId, taskId, dispatchId and workerId only from its actual Orca dispatch receipt. runId=${r.runId} remains the logical loop Run, not the native orchestration Run. Keep this question's chatId, botId and attempt and both Run IDs in the structured report; link questionTaskId=${taskId}. The child must send actual worker_done with --outcome succeeded and --payload containing protocolVersion:1, explicit verdict and reportDigest of the exact report; completion alone never supplies PASS. Never fabricate worker_done, worker identity, task/dispatch IDs, or replace the child identity with the role bot.`
+    : `Close question identity: questionTaskId=${taskId}; botId=${bot.id}; chatId=this fresh role bot question chat, resolved after native send; role=${role}; attempt=${op.attempt}. Dispatch a child worker in a new registered project worktree with native Orca worker-start (run it from this chat's own shell without --from; Orca identifies this chat by its session environment) and copy nativeRunId=dispatch.runId, taskId, dispatchId and workerId only from its actual Orca dispatch receipt. runId=${r.runId} remains the logical loop Run, not the native orchestration Run. Keep this question's chatId, botId and attempt and both Run IDs in the structured report; link questionTaskId=${taskId}. The child must send actual worker_done using one --payload object containing actual taskId, dispatchId, outcome:succeeded, protocolVersion:1, explicit verdict and reportDigest of the exact report, without mixing structured payload flags; see operations.md for shell:false argv. Completion alone never supplies PASS. Never fabricate worker_done, worker identity, task/dispatch IDs, or replace the child identity with the role bot.`
   return [
     `Loop v3 task role: ${role}; run=${r.runId}; round=${r.roundId}; ${role.startsWith('open-') ? `task=${taskId}; dispatch=${dispatchId}; ` : ''}attempt=${op.attempt}.`,
     `Operation marker ${op.marker}; include this exact marker in your JSON response.`,
     identityInstructions,
     `Report the exact tested SHA/tree; for this target use testedSha=${target.testedSha || r.snapshot?.sha || ''}; testedTree=${target.testedTree || r.snapshot?.tree || ''}.`,
+    ...(role === 'close-dev' ? ['For Close Dev PASS retain testedSha/testedTree as the immutable assignment input and add feature:{branch,sha,tree} for the delivered commit. Commit and push that feature branch from the registered worker worktree; the delivery must descend from and differ from the input. Send the entire exact report JSON as the native worker_done body and hash the same object.'] : []),
     role.startsWith('open-')
       ? 'Answer with one native Orca reply to this question (orca orchestration reply --id <this question message id> --body-file <file>) whose entire body is exactly the JSON object below: no prose and no code fence.'
       : `Work order for this chat: (1) read ${state.config.source}/agent-docs/loop/operations.md, leader.md and ${role}.md, and run runtime commands from ${state.config.source} exactly as they describe (node scripts/loop/runtime.mjs COMMAND --input FILE --expect REV; on CAS_CONFLICT re-run show and retry the same input). (2) Start exactly one child with worker-start as leader.md shows. (3) Immediately submit runtime assign with the child's actual receipt and this chat's ID (the self=true chat in orca bot chats --bot ${bot.name} --all --json); assign only accepts a still-active child. (4) End the turn; Orca wakes this chat with the child's worker_done. (5) Submit runtime report with {report: the complete child report from that worker_done body, messageId: the actual worker_done message id}. (6) Then answer this question once with a native Orca reply (orca orchestration reply --id <this question message id> --body-file <file>) whose body is one JSON object {protocolVersion:1,status:"REPORTED"|"ASSIGN_FAILED"|"REPORT_FAILED"|"BLOCKED",role,attempt,questionTaskId,nativeRunId,taskId,dispatchId,workerId,verdict,messageId,error}. That reply only wakes the leader; a verdict counts only from the persisted runtime report. If a step fails, reply at once with the failing status and the exact error; never retry with new IDs.`,
@@ -267,14 +268,14 @@ export function botAnswerReceipt(ctx, state, report) {
   need(digest(observed) === digest(report), 'Caller report differs from native role bot answer')
   return { type: 'bot-answer', messageId: `bot-answer:${digest({ taskId: task.taskId, dispatchId: task.dispatchId, from: bot.id, chatId: task.chatId, report: observed })}`, taskId: task.taskId, dispatchId: task.dispatchId, from: bot.id, chatId: task.chatId }
 }
-export function botTaskAssignment(ctx, state, assignment) {
+export function botTaskAssignment(ctx, state, assignment, allowClosed = false) {
   const r = state.rounds[assignment.roundId]
   const work = assignment.role.startsWith('open-') ? r : assignment.baseline ? state.baseline : state.issues[String(assignment.issue)]
   const bot = assertBot(ctx, state.config, assignment.role)
   const task = work?.roleTasks?.[`${assignment.role}:${assignment.attempt}`]
   need(task && task.taskId === (assignment.role.startsWith('open-') ? assignment.taskId : assignment.questionTaskId) && task.chatId === assignment.chatId && task.botId === assignment.botId && bot.id === assignment.botId, 'Role question assignment mismatch')
   need(!task.absent && task.messageId, 'Role question was never delivered; ask a new attempt')
-  const chats = ctx.botChats(bot.name).filter(c => c.id === task.chatId && !c.home && !c.closed)
+  const chats = ctx.botChats(bot.name).filter(c => c.id === task.chatId && !c.home && (allowClosed || !c.closed))
   const asked = chats.length === 1 && ctx.mailbox(task.chatId).some(m => m.id === task.messageId && m.type === 'question' && m.to_handle === handle(task.chatId) && String(m.subject).includes(task.marker))
   need(asked, 'Fresh role chat marker not found')
 }
@@ -303,15 +304,17 @@ function dispatchObservation(ctx, assignment, config, settled) {
   const result = ctx.orca(['worker-show', '--dispatch', assignment.dispatchId])
   const dispatch = result.dispatch, worker = result.worker
   need(dispatch?.id === assignment.dispatchId && dispatch.taskId === assignment.taskId && (dispatch.task_id === undefined || dispatch.task_id === assignment.taskId) && dispatch.contractVersion === 1 && typeof dispatch.runId === 'string' && (!assignment.nativeRunId || dispatch.runId === assignment.nativeRunId), 'Native dispatch identity mismatch')
-  need(!dispatch.retryOfDispatchId && !result.handedOnTo && !dispatch.terminationReason && dispatch.hostScope?.kind === 'local' && dispatch.hostScope.hostId === 'local', 'Native dispatch retried/stopped/replaced or outside local host')
-  if (settled) need(dispatch.status === 'completed' && worker?.state === 'succeeded' && worker.stage === 'settled', 'Native dispatch has not successfully completed')
+  const interrupted = settled === 'interrupted'
+  need(!dispatch.retryOfDispatchId && !result.handedOnTo && (interrupted || !dispatch.terminationReason) && dispatch.hostScope?.kind === 'local' && dispatch.hostScope.hostId === 'local', 'Native dispatch retried/stopped/replaced or outside local host')
+  if (interrupted) need(['failed', 'stopped'].includes(dispatch.status), 'Native dispatch is not failed/stopped')
+  else if (settled) need(dispatch.status === 'completed' && worker?.state === 'succeeded' && worker.stage === 'settled', 'Native dispatch has not successfully completed')
   else need(dispatch.status === 'dispatched' && !dispatch.capabilityRevokedAt && ['ready', 'working'].includes(worker?.state) && !worker.lastError, 'Native dispatch is not active or capability was revoked')
   need(worker?.worktreeId?.startsWith(`${REPO_ID}::`), 'Worker outside registered project')
   validateProject(worker.worktreeId.slice(REPO_ID.length + 2), ctx.reg)
   need(worker.dispatchId === dispatch.id && worker.agentTerminalHandle === dispatch.assigneeHandle, 'Native worker dispatch/worktree identity mismatch')
   const bot = assertBot(ctx, config, assignment.role)
   need(bot.id === assignment.botId, 'Native role bot mismatch')
-  const roleChats = ctx.botChats(bot.name).filter(c => c.id === assignment.chatId && !c.home && !c.closed)
+  const roleChats = ctx.botChats(bot.name).filter(c => c.id === assignment.chatId && !c.home && (interrupted || !c.closed))
   need(roleChats.length === 1, 'Role task must use its fresh, active bot chat')
   need(dispatch.assigneeHandle === assignment.workerId, 'Native worker identity mismatch')
   const target = gitIdentity(ctx, assignment.testedSha)
@@ -322,6 +325,39 @@ function dispatchObservation(ctx, assignment, config, settled) {
   return { ...result, binding }
 }
 export function assignmentObservation(ctx, assignment, config) { return dispatchObservation(ctx, assignment, config, false) }
+export function interruptedAssignmentObservation(ctx, state, input) {
+  const assignment = assignmentRecoveryGate(state, input)
+  const result = dispatchObservation(ctx, assignment, state.config, 'interrupted')
+  const pick = (value, keys) => Object.fromEntries(keys.map(key => [key, value?.[key]]))
+  // Persist identity and exit evidence, not launch options, provider configuration or resource dumps.
+  const observed = { binding: result.binding,
+    dispatch: pick(result.dispatch, ['id', 'taskId', 'task_id', 'runId', 'contractVersion', 'assigneeHandle', 'assigneePaneKey', 'processIncarnation', 'retryOfDispatchId', 'hostScope', 'status', 'capabilityRevokedAt', 'terminationReason']),
+    worker: pick(result.worker, ['dispatchId', 'agentTerminalHandle', 'worktreeId', 'state', 'stage']),
+    projection: pick(result.projection, ['id', 'dispatchId', 'taskId', 'runId', 'host', 'workspace', 'stage', 'outcome', 'liveness', 'resource']),
+    terminalResource: pick(result.terminalResource, ['originDispatchId', 'ownerDispatchId', 'worktreeId', 'terminalHandle', 'endpointIncarnation']),
+    observation: pick(result.observation, ['status', 'exactWorker']), handedOnTo: result.handedOnTo || null }
+  validateInterruption(assignment, observed)
+  botTaskAssignment(ctx, state, assignment, true)
+  return observed
+}
+function deliveredFeature(ctx, report, assignment) {
+  const feature = report.feature
+  need(feature && typeof feature.branch === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,199}$/.test(feature.branch) && !['dev', 'test', 'prod', 'main'].includes(feature.branch), 'Delivered feature branch required')
+  sha(feature.sha); sha(feature.tree)
+  need(feature.sha !== assignment.testedSha, 'Delivered feature must differ from assignment input')
+  const cwd = validateProject(assignment.nativeBinding.worktreeId.slice(REPO_ID.length + 2), ctx.reg)
+  const git = args => {
+    const result = spawnSync('git', args, { cwd, env: childEnvironment({}), shell: false, windowsHide: true, encoding: 'utf8', timeout: 15000 })
+    need(!result.error && result.status === 0, 'Delivered feature Git identity/ancestry unavailable or conflicting')
+    return result.stdout.trim()
+  }
+  git(['check-ref-format', '--branch', feature.branch])
+  need(git(['symbolic-ref', '--short', 'HEAD']) === feature.branch && git(['rev-parse', 'HEAD^{commit}']) === feature.sha && git(['rev-parse', 'HEAD^{tree}']) === feature.tree, 'Delivered feature differs from registered worker branch/HEAD/tree')
+  git(['merge-base', '--is-ancestor', assignment.testedSha, feature.sha])
+  const remote = ctx.gh(`git/ref/heads/${feature.branch}`)
+  need(remote.ref === `refs/heads/${feature.branch}` && remote.object?.type === 'commit' && remote.object.sha === feature.sha, 'Delivered feature remote branch head mismatch')
+  return { branch: feature.branch, sha: feature.sha, tree: feature.tree, repo: REPO, worktreeId: assignment.nativeBinding.worktreeId, bindingDigest: digest(assignment.nativeBinding), reportDigest: digest(report) }
+}
 export function reportReceipt(ctx, report, messageId, state) {
   const r = state.rounds[report.roundId], w = report.role.startsWith('open-') ? r : report.baseline ? state.baseline : state.issues[String(report.issue)]
   const assignment = w?.assignments[`${report.role}:${report.attempt}`]
@@ -335,13 +371,17 @@ export function reportReceipt(ctx, report, messageId, state) {
   const message = messages.find(m => m.id === messageId)
   need(message?.type === 'worker_done' && message.run_id === assignment.nativeRunId && message.from_handle === assignment.workerId, 'Exact native worker_done missing')
   const payload = typeof message.payload === 'string' ? JSON.parse(message.payload) : message.payload
-  // Exact sender pane + completed native dispatch prove worker_done; if the host
-  // exposes payload IDs, they must agree as an additional boundary.
+  // Full native mail must carry the payload IDs as well as an exact sender pane
+  // or process incarnation and the completed native dispatch.
   need((typeof result.dispatch.assigneePaneKey === 'string' && result.dispatch.assigneePaneKey.length > 0 && message.sender_pane_key === result.dispatch.assigneePaneKey) || (typeof result.dispatch.processIncarnation === 'string' && result.dispatch.processIncarnation.length > 0 && message.pointer_process_incarnation === result.dispatch.processIncarnation), 'worker_done pane/incarnation mismatch')
   need(payload?.taskId === report.taskId, 'worker_done task mismatch')
   need(payload?.dispatchId === report.dispatchId, 'worker_done dispatch mismatch')
   need(payload?.outcome === 'succeeded' && payload.protocolVersion === 1 && payload.verdict === report.verdict && payload.reportDigest === digest(report), 'Successful structured report digest missing or mismatched')
   const receipt = { type: 'worker_done', runId: report.runId, nativeRunId: assignment.nativeRunId, taskId: report.taskId, dispatchId: report.dispatchId, from: assignment.workerId, outcome: 'succeeded', messageId }
+  if (report.role === 'close-dev' && report.verdict === 'PASS') {
+    need(digest(roleReport(message.body)) === digest(report), 'Delivered feature report differs from native worker_done body')
+    receipt.feature = deliveredFeature(ctx, report, assignment)
+  }
   validateReport(report, assignment, receipt)
   return receipt
 }

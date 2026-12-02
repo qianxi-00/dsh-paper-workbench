@@ -1,6 +1,6 @@
 # close-dev runbook
 
-close-dev 从 state 已 claim 的 issue 开始，在独立登记 worktree 中实现 feature。开发报告必须绑定实际 feature SHA/tree，并由精确 dispatch 发送真实 `worker_done`；状态工具会拒绝迟到、重复、run/attempt/SHA/tree 不匹配报告。
+close-dev 从 state 已 claim 的 issue 开始，在独立登记 worktree 中实现 feature。开发报告的 `testedSha/testedTree` 保留 immutable assignment 输入；PASS 另提供 `feature:{branch,sha,tree}`，对应本 worker 已提交并推送的真实分支 HEAD。交付必须是输入的不同后继 commit，分支与 tree 通过登记 worktree 和 GitHub exact branch head 核对。完整对象同时作为 native `worker_done` body 与 digest 输入；缺失/冲突 feature 或只给起始 SHA 都会拒绝，迟到与身份不匹配也会拒绝。
 
 报告保留逻辑 runId，并从真实 child dispatch 另取 nativeRunId；逐 assignment 的绑定和带 digest 的 completion argv 见 [操作契约](operations.md#逻辑轮次原生-worker-run-与完成回执)。不得在 bot home 使用 worktree current 代替隔离子 worktree。
 

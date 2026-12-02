@@ -4,14 +4,14 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { DEFAULT_DIR, read, transaction, recover, operationGate, preparedIssueRefreshGate } from './state.mjs'
+import { DEFAULT_DIR, read, transaction, recover, operationGate, preparedIssueRefreshGate, assignmentRecoveryGate } from './state.mjs'
 import { need, digest, releaseGate, REPO, PROMOTION_PRS } from './protocol.mjs'
 import { loadLibrary, diagnostics, registration, writeGitHub, childEnvironment, validateProject } from './env.mjs'
-import { nativeContext, assignmentObservation, botTaskAssignment, botAnswerReceipt, prepareRoleQuestion, sendRoleQuestion, triggerObservation, promotionPRIntent, reportReceipt, ciObservation, reconcileObservation, sourceSnapshot, assertReleaseController, makeReleaseDispatch, dispatchRelease, recoverReleaseDispatch } from './native.mjs'
+import { nativeContext, assignmentObservation, interruptedAssignmentObservation, botTaskAssignment, botAnswerReceipt, prepareRoleQuestion, sendRoleQuestion, triggerObservation, promotionPRIntent, reportReceipt, ciObservation, reconcileObservation, sourceSnapshot, assertReleaseController, makeReleaseDispatch, dispatchRelease, recoverReleaseDispatch } from './native.mjs'
 
 const help = `Orca Loop v3 (no scheduler). All mutations require --expect REV, except init/recover.
 node scripts/loop/runtime.mjs COMMAND --dir DIR --input FILE --expect REV
-COMMAND: init show recover snapshot trigger claim baseline assign report resume intent reconcile execute candidate candidate-gate ack env-check
+COMMAND: init show recover recover-assignment snapshot trigger claim baseline assign report resume intent reconcile execute candidate candidate-gate ack env-check
 init: project/repoId/source/roles/trustedKeys config; no credentials.
 trigger: {type:Open|Close,automationId,leaderSessionId}; native fresh launch derives event/run/round and pinned snapshot.
 intent: promote-test-pr|promote-prod-pr|promote-main-pr creates a pinned PR; promote-test|promote-prod|promote-main binds creationIntentId; issue-create derives compact body from verified reports.
@@ -19,6 +19,7 @@ reconcile: {id} reconciles; an untouched PREPARED issue-create may use {id,refre
 report: {report, messageId}; fetches native exact worker_done, never accepts a receipt file.
 create bodies use gh --body-file - stdin and the final body plus marker must be <= 65536 characters.
 assign: Close runId stays logical; nativeRunId and nativeBinding are verified from the exact native dispatch.
+recover-assignment: {roundId,issue|baseline,role,attempt,dispatchId}; native revoked failed/stopped dispatch AND full positive exit evidence required; preserves owner/stage, no verdict.
 candidate[-gate]: {envelope, issue|baseline, phase}; canonical signed release validator required.
 execute: {id}; queries external effects, validates gate, journals RUNNING before command.
 UNKNOWN/RUNNING effects are reconciled only, never blindly retried. No schedule is created.`
@@ -38,9 +39,13 @@ export async function main(argv) {
   // Send failure evidence comes only from execute's own send result, never from caller input.
   need(input?.sendFailure === undefined, 'Send failure evidence is recorded only by execute')
   // Cheap local state gates precede any native query or possible credential load.
+  if (command === 'recover-assignment') {
+    const assignment = assignmentRecoveryGate(state, input)
+    if (assignment.status === 'INTERRUPTED') return transaction(dir, expected, command, { ...input, observation: assignment.interruption })
+  }
   if (command === 'reconcile' && input.refreshPrepared === true && preparedIssueRefreshGate(state, state.intents[input.id], input)) return transaction(dir, expected, command, input)
   if (['execute', 'assign', 'intent'].includes(command) && input.id && state.intents[input.id]) operationGate(state, state.intents[input.id])
-  const nativeCommands = ['snapshot', 'trigger', 'claim', 'baseline', 'assign', 'report', 'reconcile', 'execute', 'candidate', 'candidate-gate', 'env-check']
+  const nativeCommands = ['snapshot', 'trigger', 'claim', 'baseline', 'assign', 'report', 'recover-assignment', 'reconcile', 'execute', 'candidate', 'candidate-gate', 'env-check']
   let ctx, reg, values
   if (nativeCommands.includes(command) || (command === 'intent' && (input.kind === 'release' || PROMOTION_PRS[input.kind]))) {
     reg = registration(state.config)
@@ -67,6 +72,7 @@ export async function main(argv) {
     }
   }
   if (command === 'report') input = { report: input.report, receipt: input.report.role.startsWith('open-') ? botAnswerReceipt(ctx, state, input.report) : reportReceipt(ctx, input.report, input.messageId, state) }
+  if (command === 'recover-assignment') input = { ...input, observation: interruptedAssignmentObservation(ctx, state, input) }
   if (command === 'intent' && input.kind === 'promote-main-pr') {
     need(state.candidate, 'Canonical stable candidate required before main sync')
     const projection = await verifyCanonical(state.config, values, state.candidate.envelope, 'stable')
