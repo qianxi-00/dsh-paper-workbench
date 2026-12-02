@@ -14,8 +14,10 @@ node scripts/loop/runtime.mjs COMMAND --dir DIR --input FILE --expect REV
 COMMAND: init show recover snapshot trigger claim baseline assign report resume intent reconcile execute candidate candidate-gate ack env-check
 init: project/repoId/source/roles/trustedKeys config; no credentials.
 trigger: {type:Open|Close,automationId,leaderSessionId}; native fresh launch derives event/run/round and pinned snapshot.
-intent: promote-test-pr|promote-prod-pr|promote-main-pr creates a pinned PR; promote-test|promote-prod|promote-main binds creationIntentId.
+intent: promote-test-pr|promote-prod-pr|promote-main-pr creates a pinned PR; promote-test|promote-prod|promote-main binds creationIntentId; issue-create derives compact body from verified reports.
+reconcile: {id} reconciles; an untouched PREPARED issue-create may use {id,refreshPrepared:true,expectedKey} after complete all-state marker absence.
 report: {report, messageId}; fetches native exact worker_done, never accepts a receipt file.
+create bodies use gh --body-file - stdin and the final body plus marker must be <= 65536 characters.
 assign: Close runId stays logical; nativeRunId and nativeBinding are verified from the exact native dispatch.
 candidate[-gate]: {envelope, issue|baseline, phase}; canonical signed release validator required.
 execute: {id}; queries external effects, validates gate, journals RUNNING before command.

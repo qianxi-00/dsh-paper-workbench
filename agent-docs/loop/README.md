@@ -14,12 +14,16 @@
 
 2026-12-01 纠正后的静态启动标记、init 配置、native fresh-chat 证据与受控 test/prod/main PR 创建和丢回执恢复，见 [完整操作顺序](operations.md)。该文档与纠正测试优先于本页历史概述中“仅 caller 提供唯一 event”的理解；runtime 现在从实际 launch chat 确定性生成唯一 event/run/round。
 
+Open 组合 issue 的正文由已核验的 `state.reports` 生成：finding 只保留去重后的不同 evidence 和可追溯的 digest/ref，snapshot 只写 SHA/tree 与 snapshot/inventory digest；完整 report、receipt 和 inventory 不复制进 GitHub，仍保存在不可变的 runtime `state.reports` 与本轮 snapshot 中。所有 issue/feature/promotion create 的正文都经 `--body-file -` 写入 stdin，不进 argv；正文加 `\n\n` 和 marker 不得超过 65,536 个字符，intent 落盘前、execute 进入 RUNNING 前和受控 transport 调用 gh 前都会检查，超限直接拒绝。
+
 安装版 Orca 的实际帮助确认了 `orchestration send --from --to/--chat --type --body-file --task-id --dispatch-id` 以及 `worker-start --from --spec --worktree --agent --json` 的参数。运行时帮助确认以下公共命令和参数；除 `init/recover` 外的写命令必须带 `--expect`：
 
 ```text
 node scripts/loop/runtime.mjs COMMAND --dir DIR --input FILE --expect REV
 COMMAND: init show recover snapshot trigger claim baseline assign report resume intent reconcile execute candidate candidate-gate ack env-check
 ```
+
+`reconcile` 的普通输入是 `{id}`；旧的、从未启动的 `PREPARED` issue-create 可在原 leader chat 后续回合使用 `{id,refreshPrepared:true,expectedKey}`，runtime 会先查询完整的 all-state issue 页面并把 ABSENT 证据带进同一 CAS。只有该证据仍匹配旧 key/marker 时才会重建当前 payload；恢复后使用新 marker 再次 `reconcile`，然后才以 `{id}` 执行。不要手工编辑 state，也不要用新 id 绕过 PRESENT/UNKNOWN/RUNNING/DONE。
 
 典型人工续接顺序如下，`REV` 每一步都从上一条 JSON 的 `revision` 读取：
 
