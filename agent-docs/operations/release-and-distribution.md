@@ -131,6 +131,10 @@ Artifact 只有在关联信息能匹配到本轮 runs 快照、且关联 run 已
 5. stable 使用 npm `latest`，从同一已测业务快照重新打包；仅允许文档明确的 `package.json.version` 元数据差异，比较实际包内容、模式和 integrity。创建或恢复时验证实际不可变 Git tag ref/commit，annotated tag 逐 OID 解引用并复查 ref 未移动；不能以 Release 的 `target_commitish` 元数据代替 tag 证明。
 6. stable registry、GitHub Release/tarball/checksum/tag 与 prod→main PR/tree 同步全部核验后，才允许 verify-close 和关闭 Issue。回滚使用上一 stable dist-tag 加正常前向 PR，不改旧 npm 版本或移动 tag。打包无额外构建，仍受 package files 白名单约束；第三方目录、用户安装及宿主重载分别验收。
 
+来源链逐级查询唯一的同仓库已合并 PR，并用原生 Git commit 核对 merge SHA、head SHA、有效 tree 和两个有序 parents：第一亲本必须是 PR 的历史 base SHA，第二亲本必须是该 PR 的精确 head SHA。缺失、歧义、方向错误或无法证明精确 head 祖先关系的 squash/rebase 历史均拒绝。feature→dev 与 dev→test 的合并可保留目标分支已有内容，因此历史输入 tree 不要求等于最终候选；test→prod 和 prod→main 仍要求 head/merge tree 均等于已测候选 tree。调用方额外声明的 `headTree`、已验证标志或文件白名单不构成证明；读取链和最新六项精确 prod CI 后会再次检查当前 prod 未改变。
+
+来源链通过只证明上述 PR 与 commit 的关系，不证明合并内容正确。dev→test 产生新 tree 时，必须先对实际 test 候选独立 QA 再晋级；当前 prod CI 不能替代这项测试。发布阶段仍要求独立原生 QA job 完成，并由原有 `release-qa` 签发角色为精确 prod SHA/tree 签名；来源检查没有更改签发来源或授予发布权限。
+
 流程为 `dev → test → prod → main`，核心分支通过 PR。Owner 于 2026-12-01 核实四核心分支实际 PR-required 保护、六项 strict required contexts 与管理员约束；单 owner 无法自批，零审批数是刻意配置。本地验证不等于重新核验服务端设置，也不证明 signer/token 可用、真实 Node20/22 三系统矩阵、registry/canary/Windows/UI/24h 或自动化 enable 已通过。
 
 ### v1.2.0 实际产物证据（2026-11-20 历史）

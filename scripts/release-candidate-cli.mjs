@@ -54,7 +54,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     }
     throw new Error('GitHub pagination limit; refusing incomplete inventory')
   }
-  const commit = sha => gh(`repos/${REPO}/git/commits/${sha}`)
+  const commit = sha => { need(/^[a-f0-9]{40}$/.test(sha || ''), 'native commit requires a full SHA'); return gh(`repos/${REPO}/git/commits/${sha}`) }
   function currentChecks(prodSha, tree) {
     const runs = pages(`repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${prodSha}`, 'workflow_runs').filter(r => r.head_sha === prodSha && r.head_branch === 'prod' && r.event === 'push')
     runs.sort((a, b) => b.id - a.id)
@@ -68,18 +68,22 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     need(/^[a-f0-9]{40}$/.test(ref || ''), 'ref must be an explicit full 40-character prod SHA')
     const prod = gh(`repos/${REPO}/git/ref/heads/prod`)
     need(allowAdvanced || prod.object?.sha === ref, 'stale prod merge head / ref mismatch')
-    const tree = commit(ref).tree.sha
+    let mergeCommit = commit(ref)
+    const tree = mergeCommit.tree?.sha
     const promotionChain = []
     let mergeSha = ref
     for (const base of ['prod', 'test', 'dev']) {
       const prs = pages(`repos/${REPO}/commits/${mergeSha}/pulls`).filter(p => p.base?.ref === base && p.merge_commit_sha === mergeSha && p.merged_at)
       need(prs.length === 1, `${base} must originate from one merged promotion PR`)
       const pr = gh(`repos/${REPO}/pulls/${prs[0].number}`)
-      pr.headTree = commit(pr.head.sha).tree.sha
-      validatePromotion(pr, { base, head: base === 'prod' ? 'test' : base === 'test' ? 'dev' : pr.head.ref, mergeSha, headSha: pr.head.sha, testedTree: tree })
-      promotionChain.push(pr.number); mergeSha = pr.head.sha
+      need(pr?.number === prs[0].number, 'PR detail identity mismatch')
+      const headCommit = commit(pr.head?.sha)
+      validatePromotion(pr, { base, head: base === 'prod' ? 'test' : base === 'test' ? 'dev' : pr.head.ref, mergeSha, headSha: pr.head.sha, mergeCommit, headCommit, testedTree: tree })
+      promotionChain.push(pr.number); mergeSha = pr.head.sha; mergeCommit = headCommit
     }
-    return { repo: REPO, prodSha: ref, testedTree: tree, checks: currentChecks(ref, tree), promotionPr: promotionChain[0], promotionChain }
+    const checks = currentChecks(ref, tree)
+    need(allowAdvanced || gh(`repos/${REPO}/git/ref/heads/prod`).object?.sha === ref, 'stale prod merge head / ref mismatch')
+    return { repo: REPO, prodSha: ref, testedTree: tree, checks, promotionPr: promotionChain[0], promotionChain }
   }
   function recoverDispatch({ request, workflowSha, notBefore }) {
     try {
@@ -300,11 +304,13 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
   }
   function verifyMainSync(p, identity) {
     const main = gh(`repos/${REPO}/git/ref/heads/main`), mainSha = main.object.sha
-    need(commit(mainSha).tree.sha === identity.testedTree, 'prod/main trees not synchronized')
+    const mergeCommit = commit(mainSha)
+    need(mergeCommit.tree.sha === identity.testedTree, 'prod/main trees not synchronized')
     const prs = pages(`repos/${REPO}/commits/${mainSha}/pulls`).filter(pr => pr.base?.ref === 'main' && pr.merge_commit_sha === mainSha && pr.merged_at)
     need(prs.length === 1, 'main sync PR missing')
-    const pr = gh(`repos/${REPO}/pulls/${prs[0].number}`); pr.headTree = commit(pr.head.sha).tree.sha
-    validatePromotion(pr, { base: 'main', head: 'prod', mergeSha: mainSha, headSha: p.prodSha, testedTree: identity.testedTree })
+    const pr = gh(`repos/${REPO}/pulls/${prs[0].number}`)
+    need(pr?.number === prs[0].number, 'main sync PR detail identity mismatch')
+    validatePromotion(pr, { base: 'main', head: 'prod', mergeSha: mainSha, headSha: p.prodSha, mergeCommit, headCommit: commit(p.prodSha), testedTree: identity.testedTree })
   }
   function workflow({ phase, ref, candidate, qaRun, snapshot, canaryNumber, out }) {
     need(['qa', 'canary', 'probe', 'stable', 'verify-close', 'rollback'].includes(phase), 'explicit valid phase required')
