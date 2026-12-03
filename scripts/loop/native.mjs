@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { REPO, REPO_ID, CLAIM_ELIGIBILITY_QUERY, PROMOTION_PRS, ORCA_ERROR_CODE, ORCA_REQUEST_ID, SPAWN_ERROR_CODE, need, sha, digest, fixesIssue, validateCI, validateReport, validateNativeBinding, validateInterruption, releaseDispatchIdentity } from './protocol.mjs'
+import { REPO, REPO_ID, CLAIM_ELIGIBILITY_QUERY, PROMOTION_PRS, ORCA_ERROR_CODE, ORCA_REQUEST_ID, SPAWN_ERROR_CODE, need, sha, digest, fixesIssue, validateCI, validateReport, resolveDeliveryFeature, validateNativeBinding, validateInterruption, releaseDispatchIdentity } from './protocol.mjs'
 import { operationGate, assignmentRecoveryGate } from './state.mjs'
 import { ORCA, runControlled, childEnvironment, validateProject, redact } from './env.mjs'
 
@@ -341,9 +341,7 @@ export function interruptedAssignmentObservation(ctx, state, input) {
   return observed
 }
 function deliveredFeature(ctx, report, assignment) {
-  const feature = report.feature
-  need(feature && typeof feature.branch === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,199}$/.test(feature.branch) && !['dev', 'test', 'prod', 'main'].includes(feature.branch), 'Delivered feature branch required')
-  sha(feature.sha); sha(feature.tree)
+  const feature = resolveDeliveryFeature(report)
   need(feature.sha !== assignment.testedSha, 'Delivered feature must differ from assignment input')
   const cwd = validateProject(assignment.nativeBinding.worktreeId.slice(REPO_ID.length + 2), ctx.reg)
   const git = args => {

@@ -295,6 +295,103 @@ function assignedDispatchFixture() {
   f.message = f.complete(f.report)
   return f
 }
+test('public report CLI accepts immutable legacy native feature fields with CAS and exact replay', async () => {
+  const f = assignedDispatchFixture(), temp = mkdtempSync(path.join(os.tmpdir(), 'loop-legacy-report-cli-'))
+  const { feature, ...raw } = f.report
+  const report = { ...raw, featureBranch: feature.branch, featureSha: feature.sha, featureTree: feature.tree, evidence: ['fixture:完整原文🙂'] }
+  const message = f.complete(report), original = structuredClone(report), originalBody = message.body, originalDigest = digest(report)
+  const realSpawnSync = childProcess.spawnSync, realRead = fs.readFileSync, realpath = fs.realpathSync.native
+  fs.writeFileSync(path.join(temp, 'state.json'), JSON.stringify(f.state))
+  const input = writeInput(temp, { report, messageId: message.id, receipt: { caller: 'cannot authorize feature delivery' } })
+  // Only external/native responses and the fixed source path are redirected; worker Git and the CAS store are real.
+  fs.readFileSync = (file, ...args) => file === LIBRARY ? JSON.stringify({ env: [{ name: 'GH_TOKEN', value: 'fixture-feature-token' }] }) : realRead(file, ...args)
+  fs.realpathSync.native = file => realpath(file === config.source ? f.ctx.cwd : file)
+  childProcess.spawnSync = (command, args, options) => {
+    if (command === 'gh') {
+      assert.deepEqual(args, ['api', 'repos/' + REPO + '/git/ref/heads/' + feature.branch])
+      return { status: 0, stdout: JSON.stringify(f.ctx.gh('git/ref/heads/' + feature.branch)) }
+    }
+    if (command !== ORCA) return realSpawnSync(command, args, { ...options, cwd: options.cwd === config.source ? f.ctx.cwd : options.cwd })
+    let result
+    if (args[0] === 'worktree') { assert.deepEqual(args, ['worktree', 'list', '--repo', 'id:' + REPO_ID, '--json']); result = { worktrees: f.ctx.reg.registered } }
+    else if (args[0] === 'bot' && args[1] === 'list') result = { bots: Object.values(ROLE_BOTS) }
+    else if (args[0] === 'bot' && args[1] === 'chats') result = { chats: f.chats }
+    else if (args[1] === 'worker-show') { assert.deepEqual(args, ['orchestration', 'worker-show', '--dispatch', f.assignment.dispatchId, '--json', '--full']); result = f.result }
+    else if (args.includes('--run')) { assert.deepEqual(args, ['orchestration', 'inbox', '--run', f.assignment.nativeRunId, '--limit', '1000', '--json', '--full']); result = { count: 1, messages: [message] } }
+    else { assert.deepEqual(args, ['orchestration', 'inbox', '--terminal', handleOf(f.assignment.chatId), '--limit', '100', '--json', '--full']); result = { messages: f.mail[f.assignment.chatId] } }
+    return { status: 0, stdout: JSON.stringify({ ok: true, result }) }
+  }
+  syncBuiltinESMExports()
+  try {
+    const argv = ['report', '--dir', temp, '--input', input, '--expect', String(f.state.revision)]
+    const settled = await main(argv), stored = read(temp), record = stored.reports[message.id]
+    assert.equal(stored.revision, f.state.revision + 1)
+    assert.equal(stored.issues[issue].stage, 'FEATURE_QA')
+    assert.equal(stored.issues[issue].assignments['close-dev:1'].status, 'SETTLED')
+    assert.deepEqual(stored.issues[issue].feature, feature)
+    assert.equal(stored.issues[issue].qa, null)
+    assert.deepEqual(record.report, original)
+    assert.equal(Object.hasOwn(record.report, 'feature'), false)
+    assert.equal(digest(record.report), originalDigest)
+    assert.equal(record.receipt.feature.reportDigest, originalDigest)
+    assert.equal(record.receipt.caller, undefined)
+    assert.equal(message.body, originalBody)
+    await assert.rejects(() => main(argv), /CAS_CONFLICT/)
+    argv[argv.length - 1] = String(settled.revision)
+    assert.deepEqual(await main(argv), settled)
+    assert.deepEqual(read(temp), stored)
+  } finally {
+    fs.readFileSync = realRead; fs.realpathSync.native = realpath; childProcess.spawnSync = realSpawnSync; syncBuiltinESMExports()
+    assert.equal(path.dirname(temp), os.tmpdir()); rmSync(temp, { recursive: true, force: true })
+  }
+})
+
+test('matching nested and legacy delivery fields preserve the raw native report', () => {
+  const f = assignedDispatchFixture(), report = { ...f.report, featureBranch: f.feature.branch, featureSha: f.feature.sha, featureTree: f.feature.tree }
+  const message = f.complete(report), original = structuredClone(report), receipt = native.reportReceipt(f.ctx, Object.freeze(report), message.id, f.state)
+  const settled = transition(f.state, 'report', { report, receipt })
+  assert.deepEqual(settled.issues[issue].feature, f.feature)
+  assert.deepEqual(settled.reports[message.id].report, original)
+  assert.equal(receipt.feature.reportDigest, JSON.parse(message.payload).reportDigest)
+})
+test('legacy delivery rejects partial, conflicting, malformed and wrongly typed feature identities', () => {
+  const f = assignedDispatchFixture(), { feature, ...raw } = f.report
+  const fields = { featureBranch: feature.branch, featureSha: feature.sha, featureTree: feature.tree }
+  const rejected = report => {
+    const message = f.complete(report)
+    assert.throws(() => native.reportReceipt(f.ctx, report, message.id, f.state), /legacy|feature|branch|SHA|tree|HEAD|Git/i)
+  }
+  for (const key of Object.keys(fields)) {
+    const incomplete = { ...fields }; delete incomplete[key]
+    rejected({ ...raw, ...incomplete })
+    rejected({ ...raw, feature, ...incomplete })
+    for (const value of [null, 42, true, [fields[key]], { value: fields[key] }]) rejected({ ...raw, ...fields, [key]: value })
+  }
+  for (const changed of [{ featureBranch: 'agent/conflicting' }, { featureSha: f.assignment.testedSha }, { featureTree: '0'.repeat(40) }]) rejected({ ...raw, feature, ...fields, ...changed })
+  for (const featureBranch of ['', 'dev', 'test', 'prod', 'main', '../other', 'agent//other', 'agent/other-worker']) rejected({ ...raw, ...fields, featureBranch })
+  for (const key of ['featureSha', 'featureTree']) for (const value of ['', 'a'.repeat(39), 'A'.repeat(40), '0'.repeat(40)]) rejected({ ...raw, ...fields, [key]: value })
+  for (const feature of [null, [], 'feature', { ...f.feature, sha: [f.feature.sha] }, { ...f.feature, tree: [f.feature.tree] }]) rejected({ ...raw, feature, ...fields })
+})
+test('legacy delivery remains bound to original native body, payload, exact remote head and verified receipt', () => {
+  const f = assignedDispatchFixture(), { feature, ...raw } = f.report
+  const report = { ...raw, featureBranch: feature.branch, featureSha: feature.sha, featureTree: feature.tree }
+  let message = f.complete(report)
+  message.body = JSON.stringify({ ...report, feature })
+  assert.throws(() => native.reportReceipt(f.ctx, report, message.id, f.state), /native worker_done body/)
+  message = f.complete(report)
+  message.payload = JSON.stringify({ ...JSON.parse(message.payload), reportDigest: '0'.repeat(64) })
+  assert.throws(() => native.reportReceipt(f.ctx, report, message.id, f.state), /digest/)
+  message = f.complete(report)
+  const gh = f.ctx.gh
+  f.ctx.gh = () => ({ ref: 'refs/heads/' + feature.branch, object: { type: 'commit', sha: f.assignment.testedSha } })
+  assert.throws(() => native.reportReceipt(f.ctx, report, message.id, f.state), /remote branch head/)
+  f.ctx.gh = gh
+  const receipt = native.reportReceipt(f.ctx, report, message.id, f.state)
+  for (const changed of [undefined, { ...receipt.feature, reportDigest: '0'.repeat(64) }, { ...receipt.feature, bindingDigest: '0'.repeat(64) }, { ...receipt.feature, sha: f.assignment.testedSha }]) {
+    assert.throws(() => transition(f.state, 'report', { report, receipt: { ...receipt, feature: changed } }), /feature observation/i)
+  }
+})
+
 test('Close Dev records the delivered feature, retaining the immutable assignment input for provenance', () => {
   const f = assignedDispatchFixture()
   f.state.issues[issue].qa = { verdict: 'PASS', testedSha: f.assignment.testedSha, testedTree: f.assignment.testedTree }
@@ -328,7 +425,7 @@ test('Close Dev PASS rejects missing/conflicting delivery, changed remote head, 
     assert.throws(() => transition(f.state, 'report', { report: original, receipt: { ...receipt, ...changed } }), /feature observation/i)
   }
 })
-test('feature proof reads the registered worker Git root and rejects a delivery unrelated to its input', () => {
+for (const legacy of [false, true]) test('feature proof reads the registered worker Git root and rejects an unrelated input: ' + (legacy ? 'legacy' : 'nested'), () => {
   const temp = mkdtempSync(path.join(os.tmpdir(), 'loop-feature-proof-')), source = path.join(temp, 'source'), worker = path.join(temp, 'worker')
   fs.mkdirSync(source)
   const git = args => execFileSync('git', args, { cwd: source, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -350,6 +447,7 @@ test('feature proof reads the registered worker Git root and rejects a delivery 
     Object.assign(f.assignment, { testedSha: base.sha, testedTree: base.tree })
     f.state = transition(f.state, 'assign', { ...f.assignment, nativeBinding: native.assignmentObservation(f.ctx, f.assignment, config).binding })
     let report = { ...f.reportFor(f.assignment), feature }
+    if (legacy) { report = { ...report, featureBranch: feature.branch, featureSha: feature.sha, featureTree: feature.tree }; delete report.feature }
     f.complete(report)
     assert.deepEqual(transition(f.state, 'report', { report, receipt: native.reportReceipt(f.ctx, report, 'msg-native-child', f.state) }).issues[issue].feature, feature)
     // A real unrelated commit, available in the shared object database, cannot act as the worker's input ancestor.

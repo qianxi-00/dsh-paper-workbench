@@ -311,7 +311,7 @@ export function transition(previous, command, input = {}) {
     if (report.role.startsWith('open-')) r.results[report.role] = report
     else if (report.verdict === 'BLOCKED') { w.resumeStage = w.stage; w.stage = 'BLOCKED'; w.blocker = report.nextAction }
     else if (report.role === 'close-dev') {
-      if (report.verdict === 'PASS') { w.feature = { branch: report.feature.branch, sha: report.feature.sha, tree: report.feature.tree }; w.qa = null; w.stage = 'FEATURE_QA' }
+      if (report.verdict === 'PASS') { w.feature = { branch: receipt.feature.branch, sha: receipt.feature.sha, tree: receipt.feature.tree }; w.qa = null; w.stage = 'FEATURE_QA' }
     } else if (report.role === 'close-qa') {
       w.qa = { messageId: receipt.messageId, ...report }
       w.stage = report.verdict === 'FAIL' ? 'DEVELOPING' : w.stage === 'FEATURE_QA' ? 'FEATURE_QA_PASS' : 'CANDIDATE_QA_PASS'

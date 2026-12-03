@@ -63,6 +63,18 @@ export function releaseDispatchIdentity(input) {
   need(input.marker === undefined || input.marker === marker, 'Release dispatch marker mismatch')
   return { schemaVersion: 1, protocol: RELEASE_PROTOCOL, ...tuple, operationKey, marker }
 }
+export function resolveDeliveryFeature(report) {
+  const legacyKeys = ['featureBranch', 'featureSha', 'featureTree']
+  const hasLegacy = legacyKeys.some(key => Object.hasOwn(report, key))
+  if (hasLegacy) need(legacyKeys.every(key => Object.hasOwn(report, key) && typeof report[key] === 'string'), 'Complete legacy delivered feature fields required')
+  const legacy = { branch: report.featureBranch, sha: report.featureSha, tree: report.featureTree }
+  const feature = Object.hasOwn(report, 'feature') ? report.feature : legacy
+  need(feature && typeof feature === 'object' && !Array.isArray(feature) && typeof feature.branch === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,199}$/.test(feature.branch) && !['dev', 'test', 'prod', 'main'].includes(feature.branch), 'Delivered feature branch required')
+  need(typeof feature.sha === 'string' && typeof feature.tree === 'string', 'Invalid SHA/tree')
+  sha(feature.sha); sha(feature.tree)
+  if (hasLegacy) for (const key of ['branch', 'sha', 'tree']) need(feature[key] === legacy[key], 'Conflicting delivered feature fields: ' + key)
+  return { branch: feature.branch, sha: feature.sha, tree: feature.tree }
+}
 export function validateReport(report, assignment, receipt) {
   need(report?.protocolVersion === 1, 'Unknown role protocol')
   for (const key of ['runId', 'roundId', 'taskId', 'dispatchId', 'workerId', 'chatId', 'botId', 'role', 'attempt', 'testedSha', 'testedTree']) {
@@ -86,7 +98,7 @@ export function validateReport(report, assignment, receipt) {
   if (report.verdict === 'PASS') {
     need(report.checks.length && report.checks.every(c => c.status === 'success') && report.evidence.length && !report.notRun.length, 'PASS requires successful checks, evidence and no not-run checks')
     if (report.role === 'close-dev') {
-      const feature = report.feature, observed = receipt.feature
+      const feature = resolveDeliveryFeature(report), observed = receipt.feature
       need(feature && typeof feature.branch === 'string' && feature.branch && feature.sha !== assignment.testedSha, 'Close Dev PASS requires a delivered feature distinct from the assignment input')
       sha(feature.sha); sha(feature.tree)
       need(observed?.repo === REPO && observed.worktreeId === assignment.nativeBinding.worktreeId && observed.bindingDigest === digest(assignment.nativeBinding) && observed.reportDigest === digest(report), 'Verified native feature observation required')
