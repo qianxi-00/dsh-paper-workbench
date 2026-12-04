@@ -199,3 +199,12 @@
 - **隔离与边界**：两角色固定源码导出均223/223文件一致；无凭据白名单子环境、随机数据目录，外部网络尝试0；B外部进程尝试0。Leader仅审核已有报告、脚本、日志、原始结果和身份，没有重跑业务测试。真实浏览器/DSH、真实用户文库/PDF/Vault、付费模型/OCR、远端数据库、其他OS及完整测试矩阵未验；没有观察到B源数据库笔记丢失。Issue内B复现包装器仅将本机repo路径常量改为可配置路径，该移植改动未另行执行，不记作新增实测。
 - **每日汇总**：实际回读 PR #81 `mergedAt=2026-12-04T04:03:17Z`；全状态PR中无新的 agent/loop-memory 汇总PR。收口时仍早于 `2026-12-05T04:03:17Z`（CST 12:03:17），不足24h，本轮只更新固定滚动分支的 open-ledger，不提汇总PR，不向dev直接推送。两分支 LESSONS 均无 Seen ≥ 3 条目，本轮不调整其计数或晋升AGENTS规则。
 - **证据与收口**：本轮目录 `~/loop/dsh-paper-workbench/open-20261204T2130Z/` 保留两路报告与原始产物；`closeout/` 保存最新GitHub清单、两分支记忆、去重裁决、53份产物SHA256索引、Issue正文及回读、基线/当前dev六CI证据和账本写入回读。checkpoint置为DONE，Orca「完成12月5日05:30 Open巡检与去重记录」闭环；结束仅释放接管Leader自身guard，不触碰任何Close/QA/Close-Release会话、claim或worktree。
+
+## 2026-12-05 Open 06:30 — 两路巡检进行中
+
+- **轮次与固定基线**：`open-20261204T223222Z`，`dev@1c151fb92ea8691ff9baad9a112a5ec6c57778f5`；该精确提交的六项原生 CI 全部 completed/success，证据保存于本轮 `baseline-checks.json`。
+- **并发与派发**：首次准备派发时实际活跃会话短暂达 5/6，暂缓；后续其他会话结束，实际活跃降至 2，重新通过 guard，为 open-a/open-b 各预留一槽。两路已正式派发，当前是进行中，不能记为 DEFERRED_CAPACITY、NO_NEW 或巡检完成。未拉起裸 worker 或嵌套 subagent。
+- **专属新 chat**：open-a `1d70aab9-68f9-45ca-8964-f6c86564e1d4`，正式 question `msg_8401b0d818f0`；open-b `1b69f91f-7b0b-4a39-b623-f288906bf5b4`，正式 question `msg_ad5979cfd1d6`。READY 回合的实际 turn_context 均为 `xingchiapi/gpt-6.1-sol / xhigh`；正式任务要求继续核验实际参数。使用防御性单元测试 / 边界一致性校验表述，在隔离临时数据中验证预期拒绝与正常放行，不写攻击载荷；策略中断只记 INCOMPLETE，不原样重试。
+- **全量去重资料**：全状态 45 张 Issue（含正文、评论、标签）与 69 张 PR，以及 dev / agent/loop-memory 两分支 open-ledger、LESSONS 已保存并发给两角色；包括 #78 七项、#87、fixed-in-dev 与在途 PR111/112/113。#114 两指纹经 v4 dedupe 均返回 duplicate:true，不重复建单；尚未收到本轮候选。
+- **每日汇总门槛**：全状态 PR 清单中最近账本初始化合并为 PR81，`mergedAt=2026-12-04T04:03:17Z`。当前不足 24 小时，只同步滚动分支；收口时再核对是否已到 `2026-12-05T04:03:17Z`。
+- **续接与证据**：Leader chat `33382137-c66c-4fb2-82e4-bd8f17a9c70f`；事项“完成 12月5日06:30 Open 巡检与去重记录”。两路结果将直接 handoff 唤醒同一 Leader；届时收齐报告、再次读取 GitHub 去重，最多建一张合并 Issue，更新本条并释放本轮全部已结束槽位。证据目录 `C:/Users/15146/loop/dsh-paper-workbench/open-20261204T223222Z/`。等待期间只释放 Leader 自身槽位，保留仍执行的两路 guard。
