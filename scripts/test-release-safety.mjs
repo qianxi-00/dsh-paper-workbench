@@ -948,11 +948,18 @@ try {
               return ok([{ filename: path.basename(pack.files.canary) }])
             }
           }
+          if (bin === 'python') {
+            const real = commandRun(bin, args, options)
+            return real.status === 0 ? { ...real, stdout: 'PyMuPDF 2.2 advisory banner\n' + real.stdout } : real
+          }
           return commandRun(bin, args, options)
         } })
         const runWorkflow = () => client.workflow({ phase: 'canary', ref: sha, snapshot, canaryNumber: '94', qaRun: '124' })
         if (viewMisses >= 8) {
-          assert.throws(runWorkflow, /canary registry\/install\/Windows smoke failed.*registry version missing/)
+          const expected = process.platform === 'win32'
+            ? /canary registry\/install\/Windows smoke failed.*registry version missing/
+            : /canary registry\/install\/Windows smoke failed.*real Windows install smoke required/
+          assert.throws(runWorkflow, expected)
           return
         }
         if (process.platform === 'win32') {

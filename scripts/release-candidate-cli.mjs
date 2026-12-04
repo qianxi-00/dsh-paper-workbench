@@ -213,7 +213,9 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
       const script = `import assert from 'node:assert/strict'; const base=${JSON.stringify(pathToFileURL(installed + path.sep).href)}; await import(base+'lib/index.js'); const s=await import(base+'lib/store.js'); await s.ensureDirs(); await s.writeUiState({releaseSmoke:true}); assert.equal((await s.readUiState()).releaseSmoke,true); const d=await import(base+'lib/doc.js'); assert.equal(typeof d.paragraphHash('body','smoke'),'string');`
       successful(process.execPath, ['--input-type=module', '-e', script], { cwd: temp, env: childEnv })
       const python = successful('python', [path.join(installed, 'assets/pdf_tool.py'), '--self-test'], { cwd: temp, env: childEnv })
-      let pdf; try { pdf = JSON.parse(python) } catch {}
+      const pyText = String(python || '').trim()
+      const pyLine = pyText.slice(pyText.lastIndexOf('\n{') + 1)
+      let pdf; try { pdf = JSON.parse(pyLine.startsWith('{') ? pyLine : pyText) } catch {}
       need(pdf?.ok === true && Array.isArray(pdf.checks) && ['info:', 'text:', 'render:', 'outline:', 'page_lines:', 'zhpdf:'].every(prefix => pdf.checks.some(s => typeof s === 'string' && s.startsWith(prefix))), 'Python PDF self-test returned missing/failed evidence')
       return { registryIntegrity: integrity, install: true, windowsSmoke: true, platform: 'win32', status: 'healthy' }
     } finally { rmSync(temp, { recursive: true, force: true }) }
