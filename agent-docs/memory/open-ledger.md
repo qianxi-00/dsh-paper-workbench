@@ -170,3 +170,14 @@
 - **覆盖边界**：本轮仅完成 Leader 状态排查、去重输入核验和滚动账本维护，未运行业务复现或业务测试，不记为完成巡检后的 NO_NEW_FINDING，不刷新模块深度巡检日期。保留更早的 INCOMPLETE 记录及其边界。PR106 的 priorityMerge 继续保留，由原负责会话处理；未运行 cleanup 或变更其他轮次槽位。
 - **每日汇总**：回读 PR #81 的 `mergedAt=2026-12-04T04:03:17Z` 并确认文件清单包含 open-ledger；dev 路径历史没有更新的账本合入，全部 PR 中也没有已合并的 agent/loop-memory 汇总。本轮不足 24h，仅同步固定滚动分支，不提汇总 PR。最早 `2026-12-05T04:03:17Z`（CST 12:03:17）且有未汇总内容时再提一张 PR 到 dev。两分支现有 LESSONS 均无 Seen ≥ 3 条目。
 - **执行证据**：`open-20261204T193309Z/` 保存 GitHub 全量清单、两分支记忆副本、固定基线 CI、并发登记及 Orca 活跃会话快照；本轮跟踪事项为「Open 03:30 并发核验、去重与滚动账本同步」。收口只释放本轮 Leader 槽，open-a 申请被拒且 open-b 未申请，均无本轮 worker 槽待释放。
+
+<!-- loop-open:open-20261204T203040Z -->
+
+### 2026-12-04 20:30 UTC · open-20261204T203040Z（CST 12-05 04:30）
+
+- **固定基线**：开轮 fetch 后锁定 `dev@eceaf9b6e8d7a03153dc1654945066a91d1fae1b` / tree `8a78134ee2ddebc6fbe3d479faa3d92343d27d6d`；三系统 × Node 20/22 六项 CI 均 completed/success，主 checkout 干净。
+- **并发决定：DEFERRED_CAPACITY**。Leader 正式取得守卫时登记 5/6，Orca 同时显示 5 个 working 会话，只剩一个实际位置，无法并行启动两路。后续派发前快照已有 6 个 working（2 Close、2 Close QA、2 Leader），而守卫登记为 5/6；按实际并发的更保守值收口。本轮未申请 Open 角色预留槽，也未启动 open-a/open-b 新 chat、裸 worker 或嵌套 subagent。
+- **全量去重输入**：保存 GitHub 全状态 44 张 Issue（37 OPEN、7 CLOSED）与 69 张 PR 的完整正文、状态和 Issue 标签，读取固定 dev 与滚动分支 `aee33e99197785654f89301283be9904129b1df0` 的 open-ledger/LESSONS。开放 PR #106/#110/#111/#112/#113 分别覆盖 #105/#107/#109/#26/#60，沿用各自负责会话；包含 fixed-in-dev、needs-human、已关闭及重复记录，特别核对 #78 七项既有指纹和 #87 的 fixed-in-dev 状态。没有新候选，不注册占位 fingerprint，新增 Issue 0 张。
+- **覆盖边界**：仅进行 Leader 状态排查、去重资料核验和滚动账本维护，没有业务复现或业务测试，不记为完成巡检后的 NO_NEW_FINDING，不更新模块深度巡检日期。保留所有历史 INCOMPLETE 及其验证边界。PR106 的 priorityMerge 留给原负责会话；未执行 cleanup 或改动其他轮次守卫。
+- **每日汇总**：回读 PR #81 的 `mergedAt=2026-12-04T04:03:17Z` 及 open-ledger 文件记录，全部 PR 中没有 agent/loop-memory 汇总 PR；不足 24h，本轮仅更新固定滚动分支。最早 `2026-12-05T04:03:17Z`（CST 12:03:17）且有未汇总内容时再提一张账本 PR 到 dev。两分支当前 LESSONS 均无 Seen ≥ 3 条目。
+- **执行证据**：`open-20261204T203040Z/` 保存固定基线、GitHub 全量快照、两分支账本/教训、CI、Orca 活跃会话与 Loop 守卫快照。收口只释放本轮 Leader 槽；本轮未启动 worker，没有 Open 角色槽待释放。
