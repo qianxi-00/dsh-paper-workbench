@@ -33,3 +33,8 @@
 - **Seen**：1（2026-11-18 遗留，2026-12-04 清理）
 - **现象**：仓库根目录曾因 POSIX 工具向 Windows 保留设备名 `CON` 写入凭据提示而残留 69 字节普通文件，常规命令无法删除。
 - **规避做法**：所有脚本子进程固定设置 `GH_PROMPT_DISABLED=1`、`GIT_TERMINAL_PROMPT=0`、`shell: false`；若遇保留名文件需通过 `\\?\` 扩展路径清理。
+
+### L-006：Windows `shell:false` 调用 `npm` 必须解析 `npm-cli.js`，清理计划必须区分本地与远端合并集
+- **Seen**：1（2026-12-04 `v130-test-qa` 独立 QA 检出）
+- **现象**：(1) `scripts/loop/market.mjs` 在 Windows 用 `spawnSync('npm', ..., { shell: false })` 触发 `ENOENT`；(2) `scripts/loop/cleanup.mjs` 将本地与远端已合并分支混用同一短名集合，且允许 `explicitBranches` 绕过核心/前缀红线；(3) `scripts/loop/v4.mjs` 未在模块 API 层硬拦 `maxConcurrency > 6`。
+- **规避做法**：所有跨平台调用 `npm` 统一经 `process.execPath` 执行 `npm-cli.js`（对齐 `release-candidate-cli.mjs`）；清理计划严格分离 `mergedLocalBranches` / `mergedRemoteBranches` 并禁止任何参数覆盖核心分支或前缀红线；硬上限在函数边界 fail closed。
