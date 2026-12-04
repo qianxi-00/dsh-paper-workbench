@@ -38,6 +38,7 @@ export const SUITES = {
     { id: 'scripts/test-page-identity.mjs', runtime: 'node', args: ['scripts/test-page-identity.mjs'] },
     { id: 'scripts/test-net-proxy.mjs', runtime: 'node', args: ['scripts/test-net-proxy.mjs'] },
     { id: 'scripts/test-config-concurrency.mjs', runtime: 'node', args: ['scripts/test-config-concurrency.mjs'] },
+    { id: 'scripts/test-settings-topics.mjs', runtime: 'node', args: ['scripts/test-settings-topics.mjs'] },
     { id: 'scripts/test-host-auth.mjs', runtime: 'node', args: ['scripts/test-host-auth.mjs'] },
     { id: 'scripts/test-ocr-cancel.mjs', runtime: 'node', args: ['scripts/test-ocr-cancel.mjs'] },
     { id: 'scripts/test-obsidian.mjs', runtime: 'node', args: ['scripts/test-obsidian.mjs'] },
