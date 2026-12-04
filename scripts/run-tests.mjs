@@ -21,6 +21,7 @@ export const SUITES = {
     { id: 'scripts/test-figure-cache.mjs', runtime: 'node', args: ['scripts/test-figure-cache.mjs'] },
     { id: 'scripts/test-install-agent.mjs', runtime: 'node', args: ['scripts/test-install-agent.mjs'] },
     { id: 'scripts/test-pdf-quality.py', runtime: 'python', args: ['scripts/test-pdf-quality.py'] },
+    { id: 'scripts/test-score-layout.py', runtime: 'python', args: ['scripts/test-score-layout.py'] },
     { id: 'scripts/test-doc.mjs', runtime: 'node', args: ['scripts/test-doc.mjs'] },
     { id: 'scripts/test-doc-recovery.mjs', runtime: 'node', args: ['scripts/test-doc-recovery.mjs'] },
     { id: 'scripts/test-annotations-and-ui.mjs', runtime: 'node', args: ['scripts/test-annotations-and-ui.mjs'] },

@@ -54,6 +54,7 @@ let charHit = 0
 let charTotal = 0
 let duplicates = 0
 const seen = new Set()
+const failedPages = []
 for (const block of layout.blocks || []) {
   const key = norm(block?.text || block?.latex || '').slice(0, 400)
   if (key.length >= 20) {
@@ -67,6 +68,7 @@ for (let n = 1; n <= pageCount; n++) {
     result = await callTool('page_lines', { path: pdfPath, page: n })
   } catch (error) {
     console.error('第 ' + n + ' 页取文本层失败：' + error.message)
+    failedPages.push(n)
     continue
   }
   const text = norm((pages.get(n) || []).join('\n'))
@@ -97,6 +99,15 @@ const report = {
   revision: layout.revision || '',
   pageCount,
   blocks: (layout.blocks || []).length,
+  extractionStatus: failedPages.length ? 'incomplete' : 'complete',
+  scoredPageCount: pageCount - failedPages.length,
+  failedPages,
+}
+if (failedPages.length) {
+  console.log(JSON.stringify(report, null, 2))
+  process.exit(1)
+}
+Object.assign(report, {
   pdfChars,
   layoutChars,
   charRatio: ratio(layoutChars, pdfChars),
@@ -106,5 +117,5 @@ const report = {
   duplicateRate: ratio(duplicates, Math.max(1, (layout.blocks || []).length)),
   quality: layout.quality ? layout.quality.status : null,
   note: '参照是 PDF 文本层，不是人工 gold；扫描页没有文本层时这些指标不适用。',
-}
+})
 console.log(JSON.stringify(report, null, 2))
