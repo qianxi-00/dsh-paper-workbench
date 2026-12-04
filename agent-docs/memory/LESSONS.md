@@ -9,6 +9,12 @@
 
 ## 活跃教训记录
 
+### L-014：清理必须证明会话静止、精确 HEAD 已合入及任务完成，失败后逐项记录实际副作用
+- **Seen**：1（2026-12-05 #107）
+- **同任务返工（不重复累计 Seen）**：空闲 Orca 行缺 path 仍是未知身份，必须在共享快照入口拒绝，覆盖计划、执行前和执行后观察；不能用路径 `some()` 的 false 冒充已注销。工作区保留时，同路径 checkpoint 的全部已知 Loop 分支均应保护，不依赖 checkpoint 终态或 SHA 精确匹配；删除资格仍要求终态与精确 HEAD。用已合入分支隔离验证引用保护，另测删除后快照失去 path 时登记为 null、停止分支清理。
+- **现象**：cleanup 只查询旧 worker dispatch，漏掉专属 Bot chat 与 v4 guard；`branch:null` 又跳过合并校验，活跃 detached QA 因而进入清理。Orca 失败后继续 Git 删除并 prune，没有检查剩余状态，导致 `Permission denied` 后目录虽残留，`.git` 和 Git/Orca 登记已丢失。
+- **规避做法**：读取完整 Orca worktree/chat 活跃快照和 Loop guard/claim/checkpoint；身份缺失、查询失败或未完成时保留。每次 apply 前重新刷新远端并验证精确 HEAD 的可达性，不能拿本地 dev 或同名远端分支短名代替。失败后不 fallback、不 force、不 prune，记录每一步的目录/`.git`/Git/Orca 前后状态，未知明确写 null。用临时 Git 仓库、临时 `--dir` 和受控 Orca 响应复现活跃/未合入/部分失败，同时保留已完成且已合入的正常放行对照。跨平台 fixture 的临时根、Git cwd 与删除边界先统一为 native realpath，保留防越界断言，覆盖同仓库目录别名及指向根外的链接，避免 macOS `/var` 与 `/private/var`、Windows 路径别名导致误判。
+
 ### L-001：取消信号（AbortSignal）必须贯穿主路径与所有降级/补页分支
 - **Seen**：2（2026-11-26 #12；2026-12-04 baseline QA3）
 - **现象**：主 OCR 路径已支持 `AbortSignal`，但 `lib/layout.js` 启用 VL 补页降级时未向 VL `submit`/`poll`/`fetch` 透传 `signal`，导致取消后请求挂起。
@@ -64,12 +70,17 @@
 - **现象**：同篇删除最后一条标注或清空后，DB 已空而 notes 镜像尚旧；并发 list/doc.get 将零行误判为未迁移，重新导入已删除标注。镜像写失败或旧笔记写入使问题跨重启延续。
 - **规避做法**：按论文串行化迁移、CRUD 和笔记写入，以独立持久标记区分未迁移与合法空库；删除前也完成合法旧 notes 首次迁移。只有 ENOENT 可视为空笔记，读取/解析失败不能写迁移标记，标记未持久化前不能删除。保留镜像兼容和跨篇并发，回归核对 DB、notes、重复读取和新进程，覆盖读先/删先、首次迁移、编辑与镜像故障。
 
+### L-012：显式配置别名 patch 必须先区分提交键与历史快照
+- **Seen**：1（2026-12-04 #105）
+- **现象**：设置 API 将本次 `topics.custom` 与旧配置的 `customKeywords` 直接合并，再交给 canonical 优先的归一化函数；首次保存后的替换和清空都返回成功但保留旧词。
+- **规避做法**：共享归一化函数继续保持 canonical 优先，调用方在锁内将本次显式 legacy patch 映射为 canonical 候选，覆盖历史值；同时提交两键时明确 canonical 优先，并用 UI/API/磁盘/新进程及下游查询回归覆盖空数组语义。
+
 ### L-013：失败降级保留来源身份，内容键与实例定位各自校验
 - **Seen**：1（2026-12-05 #98；`scripts/test-doc-recovery.mjs`、`scripts/test-reader-bridge.mjs`）
 - **现象**：PDF 换源后抽取失败仍用旧正文生成新指纹缓存，解除故障及重启后持续读旧文；重复段落共用译文内容 hash 时，批注渲染、跳转和清除也误按 hash 扩散到其他实例。
 - **规避做法**：提取失败时返回旧文档及旧身份并标 stale，不持久化新身份；没有可用旧文档则报错，普通读取可重试恢复。译文继续共用内容键，批注统一按已确认的 block/page/section 及复核状态解析唯一实例；歧义保留摘录和备注，回原页提示复核。回归覆盖磁盘与重启、同页重复、译文重绘及删除入口，并用真实浏览器补充保存和跳转证据。
 
-### L-014：读改写不能将读取失败当空库，导航不能将缺失锚点当完成
+### L-015：读改写不能将读取失败当空库，导航不能将缺失锚点当完成
 - **Seen**：1（2026-12-05 #109；`scripts/fixtures/conversation-read-errors.mjs`、`scripts/test-reader-bridge.mjs`）
 - **现象**：会话索引 EIO 被通用只读 fallback 归一化为空列表，新建以原子写覆盖全部注册；PDF 书签在 doc.get 失败时保留，但不存在的章节锚点仍触发 reader-state，界面未落到目标页。
 - **规避做法**：审计全部会话读改写调用方，局部严格读取只对 ENOENT 放行空库，读失败或 JSON 解析失败均在任何写入前拒绝；保留共享队列与只读启动降级。章节没有 DOM 锚点时复用原文页导航，挂载后才通知宿主；没有当前论文或合法页则不宣告完成。真实浏览器发现 offsetTop 属于外层 offset parent，直接作 scrollTop 会多滚工具栏高度；落页使用目标与容器可见边界之差。回归核对原始字节、附件、重启及原 session 别名，并覆盖 click/Enter/Space、等待加载、容器偏移和正常锚点路径。
