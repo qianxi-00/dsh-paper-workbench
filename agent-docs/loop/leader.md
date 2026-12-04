@@ -20,7 +20,7 @@
 ## Close 轮次流程（每小时 `:00`，`0 * * * *` `Asia/Shanghai`）
 1. **检查 `v4.mjs status`、`origin/dev` CI 与活跃灰度（发布通道与日常 `dev` 修单解耦并行）**：
    - **`dev` 红线熔断**：若 `origin/dev` 最新 CI 为红，立即冻结普通需求与非修复合入，优先向 `close` bot **新开 chat** 修复 `dev` 红线；
-   - **灰度/发布通道（仅派 `close-release` bot 新开 chat）**：若存在待续接的发布 checkpoint 或活跃 canary，仅当距上次健康探针达到周期阈值（Minor `>= 105m`，Patch `>= 50m`）或已满灰度窗口可推进 `stable → prod→main → verify-close → market.mjs（仅 Minor/Major）→ 批量关单` 时，向 `close-release` bot **新开 chat** 推进；刚探针过未到窗口时本轮跳过 `close-release`，不空跑、不阻塞 `dev` 修单；
+   - **灰度/发布通道（仅派 `close-release` bot 新开 chat）**：若存在待续接的发布 checkpoint 或活跃 canary，仅当距上次健康探针达到整点安全阈值（Minor `>= 55m`，Patch `>= 30m`）或已满灰度窗口可推进 `stable → prod→main → verify-close → market.mjs（仅 Minor/Major）→ 批量关单` 时，向 `close-release` bot **新开 chat** 推进；刚探针过未到窗口时本轮跳过 `close-release`，不空跑、不阻塞 `dev` 修单；
    - **日常 `dev` 修单通道**：只要 `origin/dev` CI 为绿且并发 `< 6`、无阻塞性 checkpoint，**即使存在活跃 canary（仅顺延 `test`/`prod` 晋升）**，仍从 GitHub Open Issue 选 1 个最高优先级、无 `fixed-in-dev`/`needs-human` 标签、无开放修复 PR、且未在 `reworks` 熔断的 Issue，执行 `node scripts/loop/v4.mjs claim --issue <N> --round <round>` 原子认领。
 2. **Dev → QA 闭环与返工熔断（必须经专属 Bot 新开 chat）**：
    - 向 **`close` bot 新开 chat**（Close Dev），要求其在从最新 `origin/dev` 新建的 `agent/issue-<N>-<slug>` worktree 中修复、写回归测试、追加教训到 `agent-docs/memory/LESSONS.md` 并创建指向 `dev` 的 PR（**严禁改动 `package.json` 版本号或 `CHANGELOG.md`**，正文只写 `Refs #<N>`）；
