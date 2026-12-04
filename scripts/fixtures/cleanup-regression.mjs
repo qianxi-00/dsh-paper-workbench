@@ -12,7 +12,7 @@ import { REPO_ID } from '../loop/protocol.mjs'
 
 const spawn = childProcess.spawnSync
 function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cleanup-107-'))
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cleanup-107-')))
   const repo = path.join(root, 'repo'), remote = path.join(root, 'origin.git'), dir = path.join(root, 'loop')
   fs.mkdirSync(repo); fs.mkdirSync(dir)
   const git = (cwd, ...args) => {
@@ -81,7 +81,7 @@ function fixture() {
       git(wt, 'checkout', '--detach')
       state.checkpoints.qa = { worktree: wt, branch, sha: git(wt, 'rev-parse', 'HEAD'), stage: 'DONE' }
     },
-    close() { patch.mock.restore(); syncBuiltinESMExports(); assert.ok(root.startsWith(os.tmpdir() + path.sep)); fs.rmSync(root, { recursive: true, force: true }) },
+    close() { patch.mock.restore(); syncBuiltinESMExports(); assert.ok(root.startsWith(fs.realpathSync(os.tmpdir()) + path.sep)); fs.rmSync(root, { recursive: true, force: true }) },
   }
 }
 
