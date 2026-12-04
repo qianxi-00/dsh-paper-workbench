@@ -60,3 +60,14 @@
 - **去重与建单**：启动读取dev与滚动分支账本/LESSONS、39 Issue/56 PR完整正文；轮末在线重读39 Issue/57 PR。排除#78全部七项、#87跨篇迟到回包及关闭/fixed-in-dev/needs-human条目，两个v4 dedupe均duplicate:false。本轮只创建一张合并Issue [#98](https://github.com/qianxi-00/dsh-paper-workbench/issues/98)，保留两个独立fingerprint与验收清单；完整复现脚本和B来源校验清单随Issue内联保存。
 - **隔离与边界**：仅临时合成数据，无网络、真实文库、OCR/Vault/付费云。A有效PDF+真实PyMuPDF，B完整未改app.js+原仓DOM/VM+真实API。尚未修复；真浏览器/DSH、其他OS、译文侧及下游数据影响未验。不把复现exit1当作修复失败，也不宣称整模块已完成全覆盖。两角色本轮均无INCOMPLETE，上一轮Open A中断记录继续保留。
 - **每日汇总**：PR #81 最近账本合入时间为 `2026-12-04T04:03:17Z`，本轮不足24h，不创建汇总PR；最早 `2026-12-05T04:03:17Z` 且有未汇总内容时再提一张 `agent/loop-memory → dev` PR。
+
+<!-- loop-open:open-20261204T123031Z -->
+
+### 2026-12-04 12:30 UTC · open-20261204T123031Z
+
+- **固定基线**：`83d4a3feaf99868bb25917b68443602cd1c76a68`，tree `1b107e36a7a6221c5ee8abab090a2be16785cdcc`。开轮 fetch 后锁定同一 SHA，轮末 fetch 确认 dev 未漂移；开轮和轮末 GitHub 均为 40 Issues / 61 PRs。读取 dev 与滚动分支的账本/LESSONS，并纳入已关闭、fixed-in-dev/needs-human 及 #78/#87/#98；开放修复 PR #101 对应 #87，本轮不重复。
+- **启动参数核验**：初次 `orchestration send --chat new` 创建的两个专属 Bot chat 实际 `turn_context.effort=max`，均按参数不符记录 INCOMPLETE，未认定它与 xhigh 等价。随后在各自 Bot 的原有 folder workspace 显式 `agent launch --agent codex --model xingchiapi/gpt-6.1-sol --effort xhigh --surface chat` 创建新 chat，再向这些新 chat 发正式巡检 question；运行记录确认 xhigh。没有裸 worker 或嵌套 subagent；登记并发峰值 5/6（含同期 Close 槽），未突破硬顶。
+- **Open A**：INCOMPLETE。显式 xhigh 回合被原生安全检查中断，错误原文为 `Codex stopped this response after a safety check. Review your request and send again.`；不原样重试或改写请求继续。仅保存基线、配置、只读准备及中断事实，未完成业务复现，不更新任何模块的深度巡检完成日期，不登记为 NO_NEW_FINDING。
+- **Open B**：INCOMPLETE。显式 xhigh 回合结束未回传最终报告，Orca 仅给出 `open-b's turn failed with an error`，更具体的原因未确认。已保存产物的 220 文件固定快照校验无差异；原 zhpdf-jobs 6/6 通过、正常恢复对照 3/3 通过。线索 `zhpdf-paused-source-change-no-restart-path` 的隔离合成 PDF 检查 7 PASS / 2 FAIL：换源后旧任务继续被正确拒绝、不发布陈旧输出，但重新 prepare 与新 manager 仍复用原 paused 任务。保留这部分已验证事实及初步去重记录，不把缺失的最终用户入口/恢复路径验收补成已完成发现。
+- **建单与边界**：本轮创建 0 张 Issue；两角色均未完成发现报告，不凑单，不把 INCOMPLETE 等同“无新问题”。B 仅临时合成数据/本地 Python，networkAttempts=0；真实 DSH、其他 UI 恢复入口、复杂 PDF/OCR/付费云/其他 OS 未验。角色产物与完整中断报告随 Leader 的本轮 Open 事项归档；未实施业务修复，不改深度巡检完成时间。
+- **守卫与每日汇总**：Leader 与本轮四个角色预留槽在各自完成/中断后释放，其他 Close/QA 轮次槽不触碰。最近账本内容由 PR #81 于 `2026-12-04T04:03:17Z` 合入 dev，当前不足 24h，仅更新 `agent/loop-memory`；最早 `2026-12-05T04:03:17Z` 且有未汇总新增内容时再提一张汇总 PR。
