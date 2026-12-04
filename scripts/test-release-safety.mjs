@@ -166,9 +166,10 @@ try {
     })
     check('PR/tag: 拒绝 tag-SHA 不符、stale merge head 与核心分支旁路', () => {
       assert.throws(() => rc.validateTag({ object: { type: 'commit', sha: 'f'.repeat(40) } }, sha), /tag\/SHA/)
-      const pr = { merged: true, base: { ref: 'prod', repo: { full_name: issuer.repo } }, head: { ref: 'test', sha, repo: { full_name: issuer.repo } }, merge_commit_sha: sha, headTree: tree }
-      const expected = { base: 'prod', head: 'test', mergeSha: sha, headSha: sha, testedTree: tree }
-      assert.equal(rc.validatePromotion(pr, expected).merge_commit_sha, sha)
+      const mergeSha = '1'.repeat(40), baseSha = '2'.repeat(40)
+      const pr = { merged: true, base: { ref: 'prod', sha: baseSha, repo: { full_name: issuer.repo } }, head: { ref: 'test', sha, repo: { full_name: issuer.repo } }, merge_commit_sha: mergeSha, headTree: tree }
+      const expected = { base: 'prod', head: 'test', mergeSha, headSha: sha, testedTree: tree, mergeCommit: { sha: mergeSha, tree: { sha: tree }, parents: [{ sha: baseSha }, { sha }] }, headCommit: { sha, tree: { sha: tree } } }
+      assert.equal(rc.validatePromotion(pr, expected).merge_commit_sha, mergeSha)
       assert.throws(() => rc.validatePromotion(pr, { ...expected, headSha: 'f'.repeat(40) }), /merge head/)
       assert.throws(() => rc.validatePromotion(pr, { ...expected, head: 'agent/bypass' }), /direction/)
     })
@@ -314,24 +315,97 @@ try {
   if (existsSync(cli)) {
     const { createReleaseClient, commandRun } = await import('./release-candidate-cli.mjs')
     const awaitableReleaseModule = await import('./release-candidate.mjs')
-    check('native PR chain: feature -> dev -> test -> prod 每个实际 head 均须经 PR', () => {
-      const rc = awaitableReleaseModule, repo = rc.REPO, heads = ['a', 'b', 'c', 'd'].map(s => s.repeat(40)), tree = 'e'.repeat(40)
-      const stages = ['prod', 'test', 'dev'], sources = ['test', 'dev', 'agent/fixture']
-      let mode = 'valid'
+    function promotionFixture(mutate = () => {}) {
+      const rc = awaitableReleaseModule, heads = ['a', 'b', 'c', 'd'].map(s => s.repeat(40)), tree = 'e'.repeat(40)
+      // dev -> test keeps content from the existing test baseline; prod must
+      // preserve the resulting test candidate, not revert to the dev input.
+      const trees = [tree, tree, 'f'.repeat(40), 'f'.repeat(40)], bases = ['1', '2', '3'].map(s => s.repeat(40)), reads = []
+      const prs = ['prod', 'test', 'dev'].map((base, i) => ({ number: i + 1, merged: true, merged_at: '2026-01-01', merge_commit_sha: heads[i], base: { ref: base, sha: bases[i], repo: { full_name: rc.REPO } }, head: { ref: ['test', 'dev', 'agent/fixture'][i], sha: heads[i + 1], repo: { full_name: rc.REPO } } }))
       const client = createReleaseClient({ env: { GH_TOKEN: 'synthetic' }, run: (bin, args) => {
-        const url = args[1].split('?')[0]
+        assert.equal(bin, 'gh'); assert.equal(args[0], 'api'); assert.equal(args[args.indexOf('--method') + 1], 'GET')
+        const route = args[1].split('?')[0].slice(`repos/${rc.REPO}/`.length)
+        reads.push(route)
         let value
-        if (url.endsWith('/git/ref/heads/prod')) value = { object: { sha: heads[0] } }
-        else if (url.includes('/git/commits/')) value = { tree: { sha: mode === 'drift' && url.endsWith(heads[3]) ? 'f'.repeat(40) : tree } }
-        else if (url.includes('/commits/') && url.endsWith('/pulls')) { const i = heads.indexOf(url.split('/').at(-2)); value = mode === `missing-${stages[i]}` ? [] : [{ number: i + 1, base: { ref: stages[i] }, merge_commit_sha: heads[i], merged_at: '2026-01-01' }] }
-        else if (url.includes('/pulls/')) { const i = Number(url.split('/').at(-1)) - 1; value = { number: i + 1, merged: true, merge_commit_sha: heads[i], base: { ref: stages[i], repo: { full_name: repo } }, head: { ref: mode === 'wrong-source' && i === 1 ? 'main' : sources[i], sha: heads[i + 1], repo: { full_name: repo } } } }
-        else if (url.includes('/workflows/ci.yml/runs')) value = { workflow_runs: [{ id: 9, head_sha: heads[0], head_branch: 'prod', event: 'push', repository: { full_name: repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
-        else if (url.endsWith('/runs/9/jobs')) value = { jobs: rc.REQUIRED_CHECKS.map(name => ({ name, head_sha: heads[0], status: 'completed', conclusion: 'success' })) }
+        if (route === 'git/ref/heads/prod') value = { object: { sha: heads[0] } }
+        else if (route.startsWith('git/commits/')) {
+          const i = heads.indexOf(route.split('/').at(-1)); assert.ok(i >= 0)
+          value = { sha: heads[i], tree: { sha: trees[i] }, parents: i < 3 ? [bases[i], heads[i + 1]].map(sha => ({ sha })) : [{ sha: '4'.repeat(40) }] }
+        } else if (route.startsWith('commits/') && route.endsWith('/pulls')) value = prs.filter(pr => pr.merge_commit_sha === route.split('/')[1])
+        else if (route.startsWith('pulls/')) value = prs.find(pr => pr.number === Number(route.split('/')[1]))
+        else if (route === 'actions/workflows/ci.yml/runs') value = { workflow_runs: [{ id: 9, head_sha: heads[0], head_branch: 'prod', event: 'push', repository: { full_name: rc.REPO }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
+        else if (route === 'actions/runs/9/jobs') value = { jobs: rc.REQUIRED_CHECKS.map(name => ({ name, head_sha: heads[0], status: 'completed', conclusion: 'success' })) }
         else throw new Error('unexpected native PR query')
+        value = structuredClone(value); mutate(route, value, reads)
         return { status: 0, stdout: JSON.stringify(value) }
       } })
-      assert.equal(client.production(heads[0]).testedTree, tree)
-      for (mode of ['missing-prod', 'missing-test', 'missing-dev', 'wrong-source', 'drift']) assert.throws(() => client.production(heads[0]), /PR|tree|direction/)
+      return { client, heads, tree, reads }
+    }
+    check('native PR chain: 原生 merge parents 允许历史 dev/feature tree 不同于 test/prod', () => {
+      const { client, heads, tree, reads } = promotionFixture()
+      const identity = client.production(heads[0])
+      assert.equal(identity.testedTree, tree); assert.deepEqual(identity.promotionChain, [1, 2, 3])
+      for (const sha of heads) assert.ok(reads.includes(`git/commits/${sha}`))
+      const featureMerge = promotionFixture((route, value) => { if (route === `git/commits/${heads[3]}`) value.tree.sha = '9'.repeat(40) })
+      assert.equal(featureMerge.client.production(heads[0]).testedTree, tree)
+    })
+    check('native PR chain: 缺失/歧义/未合并 PR、方向、仓库、head 与 merge 身份均 fail closed', () => {
+      for (let i = 0; i < 3; i++) {
+        const { heads } = promotionFixture(), list = `commits/${heads[i]}/pulls`, detail = `pulls/${i + 1}`
+        for (const [name, mutate] of [
+          ['missing', (route, value) => { if (route === list) value.length = 0 }],
+          ['ambiguous', (route, value) => { if (route === list) value.push({ ...value[0], number: 10 }) }],
+          ['unmerged', (route, value) => { if (route === detail) value.merged = false }],
+          ['wrong-source', (route, value) => { if (route === detail) value.head.ref = 'main' }],
+          ['wrong-base', (route, value) => { if (route === detail) value.base.ref = 'main' }],
+          ['foreign-head', (route, value) => { if (route === detail) value.head.repo.full_name = 'other/repo' }],
+          ['foreign-base', (route, value) => { if (route === detail) value.base.repo.full_name = 'other/repo' }],
+          ['wrong-head', (route, value) => { if (route === detail) value.head.sha = heads[i === 2 ? 1 : 3] }],
+          ['wrong-merge', (route, value) => { if (route === detail) value.merge_commit_sha = heads[3] }],
+          ['wrong-number', (route, value) => { if (route === detail) value.number = 99 }],
+        ]) {
+          const { client } = promotionFixture(mutate)
+          assert.throws(() => client.production(heads[0]), /PR|parent|direction|commit/, `${name} stage ${i}`)
+        }
+      }
+    })
+    check('native PR chain: 精确原生 commit/parents/tree 与 prod 输出不接受自证字段', () => {
+      for (let i = 0; i < 3; i++) {
+        const { heads } = promotionFixture(), routeFor = `git/commits/${heads[i]}`
+        for (const [name, mutate] of [
+          ['wrong-base-parent', value => { value.parents[0].sha = '9'.repeat(40) }],
+          ['wrong-head-parent', value => { value.parents[1].sha = '9'.repeat(40) }],
+          ['swapped-parents', value => { value.parents.reverse() }],
+          ['missing-head-parent', value => { value.parents.pop() }],
+          ['extra-parent', value => { value.parents.push({ sha: '9'.repeat(40) }) }],
+          ['no-parents', value => { delete value.parents }],
+          ['wrong-commit', value => { value.sha = '9'.repeat(40) }],
+          ['invalid-tree', value => { value.tree.sha = 'unknown' }],
+        ]) {
+          const { client } = promotionFixture((route, value) => { if (route === routeFor) mutate(value) })
+          assert.throws(() => client.production(heads[0]), /PR|parent|tree|commit/, `${name} stage ${i}`)
+        }
+      }
+      const { heads, tree } = promotionFixture()
+      for (const changed of [heads[0], heads[1]]) {
+        const { client } = promotionFixture((route, value) => {
+          if (route === `git/commits/${changed}`) value.tree.sha = '9'.repeat(40)
+          if (route.startsWith('pulls/')) Object.assign(value, { headTree: tree, parentVerified: true, independentlyTested: true })
+        })
+        assert.throws(() => client.production(heads[0]), /tree/, 'test -> prod must preserve the tested candidate tree')
+      }
+    })
+    check('native production: pinned prod、最新六项精确 CI 缺失/失败/skipped 不被旧 success 覆盖', () => {
+      const { heads } = promotionFixture(), observe = mutate => promotionFixture(mutate).client.production(heads[0])
+      for (const duringRead of [false, true]) assert.throws(() => observe((route, value, reads) => { if (route === 'git/ref/heads/prod' && (!duringRead || reads.length > 1)) value.object.sha = heads[3] }), /prod|ref/)
+      assert.throws(() => promotionFixture().client.production(heads[3]), /prod|ref/)
+      for (const conclusion of ['failure', 'cancelled', 'skipped', 'unknown', null]) assert.throws(() => observe((route, value) => { if (route === 'actions/workflows/ci.yml/runs') value.workflow_runs.unshift({ ...value.workflow_runs[0], id: 10, conclusion }) }), /CI|success/)
+      for (const mutate of [
+        value => value.jobs.pop(),
+        value => value.jobs.push(value.jobs[0]),
+        value => { value.jobs[0].head_sha = heads[3] },
+        value => { value.jobs[0].status = 'in_progress' },
+        ...['failure', 'skipped', 'cancelled', 'unknown', null].map(conclusion => value => { value.jobs[0].conclusion = conclusion }),
+      ]) assert.throws(() => observe((route, value) => { if (route === 'actions/runs/9/jobs') mutate(value) }), /CI/)
     })
     check('workflow: 实际 CLI phase/ref 必须匹配已持久化 dispatch tuple', () => {
       const rc = awaitableReleaseModule, request = rc.dispatchIdentity({ operationId: '1'.repeat(64), phase: 'qa', ref: 'a'.repeat(40) })
@@ -450,7 +524,7 @@ try {
           tags.set(name, { type: 'tag', sha: id }); annotated.set(id, { sha: id, object: { type: 'commit', sha: commitSha } })
         }
         const env = { ...process.env, GH_TOKEN: 'synthetic', NPM_TOKEN: 'synthetic', RELEASE_TRUSTED_KEYS: JSON.stringify(trustedKeys), RELEASE_KEY_ID: 'release', RELEASE_PRIVATE_KEY: releaseKey.privateKey.export({ type: 'pkcs8', format: 'pem' }), GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: issuer.repo, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', GITHUB_WORKFLOW_REF: `${issuer.repo}/.github/workflows/release.yml@refs/heads/main`, GITHUB_SHA: issuer.sha, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1' }
-        const promotionHeads = [sha, 'a'.repeat(40), 'b'.repeat(40), 'd'.repeat(40)], promotionBases = ['prod', 'test', 'dev'], promotionSources = ['test', 'dev', 'agent/fixture']
+        const promotionHeads = [sha, 'a'.repeat(40), 'b'.repeat(40), 'd'.repeat(40)], promotionBases = ['prod', 'test', 'dev'], promotionSources = ['test', 'dev', 'agent/fixture'], promotionBaseHeads = ['1', '2', '3'].map(s => s.repeat(40))
         let dispatchRequest
         const selectPhase = (phase, extra = {}) => {
           dispatchRequest = rc.dispatchIdentity({ operationId: rc.digest({ mode, phase }), phase, ref: sha, candidate: phase === 'canary' ? '' : canary, qaRun: phase === 'canary' ? '123' : '', canaryNumber: phase === 'canary' ? '92' : '', ...extra })
@@ -473,11 +547,11 @@ try {
             let value
             if (url.endsWith('/git/ref/heads/prod')) value = { object: { sha: currentProd } }
             else if (url.endsWith('/git/ref/heads/main')) value = { object: { sha: mainSha } }
-            else if (url.includes('/git/commits/')) value = { tree: { sha: tree } }
+            else if (url.includes('/git/commits/')) { const commitSha = url.split('/').at(-1), i = promotionHeads.indexOf(commitSha); value = { sha: commitSha, tree: { sha: tree }, parents: (commitSha === mainSha ? ['8'.repeat(40), sha] : i >= 0 && i < 3 ? [promotionBaseHeads[i], promotionHeads[i + 1]] : ['4'.repeat(40)]).map(sha => ({ sha })) } }
             else if (url.endsWith(`/commits/${mainSha}/pulls`)) value = [{ number: 10, base: { ref: 'main' }, merge_commit_sha: mainSha, merged_at: '2026-01-02' }]
             else if (url.includes('/commits/') && url.endsWith('/pulls')) { const i = promotionHeads.indexOf(url.split('/').at(-2)); value = [{ number: 7 + i, base: { ref: promotionBases[i] }, merge_commit_sha: promotionHeads[i], merged_at: '2026-01-01' }] }
-            else if (url.endsWith('/pulls/10')) value = { number: 10, merged: true, merge_commit_sha: mainSha, base: { ref: 'main', repo: { full_name: issuer.repo } }, head: { ref: 'prod', sha, repo: { full_name: issuer.repo } } }
-            else if (/\/pulls\/[789]$/.test(url)) { const i = Number(url.split('/').at(-1)) - 7; value = { number: 7 + i, merged: true, merge_commit_sha: promotionHeads[i], base: { ref: promotionBases[i], repo: { full_name: issuer.repo } }, head: { ref: promotionSources[i], sha: promotionHeads[i + 1], repo: { full_name: issuer.repo } } } }
+            else if (url.endsWith('/pulls/10')) value = { number: 10, merged: true, merge_commit_sha: mainSha, base: { ref: 'main', sha: '8'.repeat(40), repo: { full_name: issuer.repo } }, head: { ref: 'prod', sha, repo: { full_name: issuer.repo } } }
+            else if (/\/pulls\/[789]$/.test(url)) { const i = Number(url.split('/').at(-1)) - 7; value = { number: 7 + i, merged: true, merge_commit_sha: promotionHeads[i], base: { ref: promotionBases[i], sha: promotionBaseHeads[i], repo: { full_name: issuer.repo } }, head: { ref: promotionSources[i], sha: promotionHeads[i + 1], repo: { full_name: issuer.repo } } } }
             else if (url.includes('/actions/workflows/ci.yml/runs')) value = { workflow_runs: [{ id: 456, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: issuer.repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
             else if (url.includes('/actions/workflows/release.yml/runs')) value = { workflow_runs: [nativeRun()] }
             else if (url.endsWith('/actions/runs/456/jobs')) value = { jobs: checks.jobs.map(j => ({ ...j, head_sha: sha })) }

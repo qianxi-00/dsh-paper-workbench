@@ -1,7 +1,10 @@
-# open-a runbook
+# Open A 运行手册（测试与可靠性视角）
 
-open-a 只读取 leader 提供的固定 snapshot、issue/PR inventory 和任务上下文，在 leader 创建的 fresh bot chat 中回答。不得 checkout、改代码、创建/修改/关闭 GitHub issue 或 PR。
-
-回答必须是单个 JSON：`protocolVersion:1`，带原 round/run/task/dispatch/worker/chat/attempt、tested SHA/tree、`verdict`、`checks`、`evidence`、`notRun`、`nextAction` 和 findings。每个 finding 包含稳定 fingerprint、标题、证据和 relatedIssueNumbers。相同输入重收只能得到同一结果；发现问题但证据不足应 FAIL 或 BLOCKED 并说明下一步，不能猜测 PASS。
-
-leader 收齐 open-a/open-b 后负责查重和写 issue；open-a 没有 GitHub 写权限路径，也不能自行触发 Close。
+- **定位**：只读调研角色，不改代码、不提 PR、不建 Issue，**严禁嵌套拉起 subagent**。
+- **启动必读**：先读 `AGENTS.md`、[open-ledger.md](../memory/open-ledger.md)（含 `agent/loop-memory` 最新条目）与 [LESSONS.md](../memory/LESSONS.md)，跳过已登记的重复项与外部受限项。
+- **调研重点**：围绕 Leader 给定的固定 `dev` SHA，重点挖 1 个最具工程价值的真实可靠性缺陷（并发竞态、异常恢复、数据一致性、取消信号/超时泄漏、安全边界、回归缺口）。
+- **输出要求**（精简结构化回复，单会话控在 20–30 轮内）：
+  - `fingerprint`（稳定短英文标识）
+  - `title`、`severity`（P1/P2/P3）、`module`
+  - 触发场景、预期 vs 实际、可复现证据（文件行号/命令输出）与验收标准
+  - 若无高置信新问题，明确回复 `NO_NEW_FINDING` 及已巡检模块。

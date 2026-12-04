@@ -21,14 +21,14 @@
 
 ## LAYOUT-001 · 验证多 raw 页身份
 
-- 状态：todo；结论类型：静态推断，尚未复现。
+- 状态：done（离线实现与回归）；2026-12-04 复核 dev 已含 PR #10，并整合 `866f685` 的 `layout.refill` RPC 回归，本次版面回放 exit 0。交付及真实环境边界见[收口记录](2026-12-04-v130-backlog-cleanup.md)。
 - 范围：[IR](../../lib/layout-ir.js)、[refill](../../lib/layout.js)、[离线重建](../../scripts/quality/rebuild-layout.mjs)。
 - 下一步：用临时库构造至少两批各自从 1 编号的 raw，并加入旧历史 raw；追踪全篇页号及 `rawRef` 如何进入 published IR、refill 和 rebuild。
 - 验收：能够复现或排除错配；若需修复，验证多批、历史归档、旧版兼容与标注迁移，不调用真实付费云服务。
 
 ## LAYOUT-002 · 验证取消与缺页补充路径
 
-- 状态：todo；结论类型：静态推断。
+- 状态：done（离线回归）；2026-12-04 已复现并修复 VL submit/poll/fetch 漏传 signal，取消测试 16 PASS / 0 FAIL、exit 0。真实云端仍未验收，见[收口记录](2026-12-04-v130-backlog-cleanup.md)。
 - 范围：[layout.js](../../lib/layout.js)、[ocr.js](../../lib/ocr.js)、[批处理](../../scripts/batch-layout.mjs)。
 - 下一步：用注入的假 submit/poll/fetch 分别在各阶段取消；构造缺页响应确认普通 runner 的 VL 候选和页完整性门禁先后顺序。
 - 验收：明确各入口实际取消范围和 VL 可达性；只有证据支持时才更新“全链路”说明。
