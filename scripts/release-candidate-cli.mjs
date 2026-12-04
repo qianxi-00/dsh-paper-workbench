@@ -162,7 +162,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     return resolveTag(found, version, sha)
   }
   function registryStatus(version) {
-    const result = run('npm', ['view', `dsh-paper-workbench@${version}`, '--json', '--registry', 'https://registry.npmjs.org'], { encoding: 'utf8', env: publicCommandEnv(env) })
+    const result = run('npm', ['view', `dsh-paper-workbench@${version}`, '--json', '--prefer-online', '--registry', 'https://registry.npmjs.org'], { encoding: 'utf8', env: publicCommandEnv(env) })
     need(!result.error, 'registry query process failed')
     if (result.status !== 0) {
       let code; for (const text of [result.stdout, result.stderr]) { try { code ||= JSON.parse(text).error?.code } catch {} }
@@ -174,14 +174,33 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     return meta
   }
   const registry = version => { const meta = registryStatus(version); need(meta, 'registry version missing'); return meta }
-  function smoke(version, integrity) {
+  function waitForRegistry(version, attempts = 8, delayMs = 5000) {
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      const meta = registryStatus(version)
+      if (meta) return meta
+      if (attempt < attempts) sleep(delayMs)
+    }
+    throw new Error('registry version missing')
+  }
+  const safeSmokeDetail = err => String(err?.message || '').replace(/(?<![A-Za-z0-9_])(?:npm_[A-Za-z0-9_=-]+|gh[pousr]_[A-Za-z0-9_]+)/g, '[REDACTED]').replace(/\s+/g, ' ').trim().slice(0, 200)
+  function smoke(version, integrity, { waitAfterPublish = false } = {}) {
     need(process.platform === 'win32', 'real Windows install smoke required')
-    const meta = registry(version)
+    const meta = waitAfterPublish ? waitForRegistry(version) : registry(version)
     need(meta.dist.integrity === integrity, 'registry integrity mismatch')
     const temp = mkdtempSync(path.join(os.tmpdir(), 'pb-canary-smoke-'))
     try {
       const cleanEnv = publicCommandEnv(env)
-      const pack = json('npm', ['pack', `dsh-paper-workbench@${version}`, '--ignore-scripts', '--json', '--pack-destination', temp, '--registry', 'https://registry.npmjs.org'], { env: cleanEnv })
+      const packArgs = ['pack', `dsh-paper-workbench@${version}`, '--ignore-scripts', '--json', '--prefer-online', '--pack-destination', temp, '--registry', 'https://registry.npmjs.org']
+      let pack
+      for (let attempt = 1; attempt <= (waitAfterPublish ? 4 : 1); attempt++) {
+        try {
+          pack = json('npm', packArgs, { env: cleanEnv })
+          break
+        } catch (err) {
+          if (!waitAfterPublish || attempt >= 4) throw err
+          sleep(5000)
+        }
+      }
       need(Array.isArray(pack) && pack.length === 1 && path.basename(pack[0].filename) === pack[0].filename, 'registry package download failed')
       const file = path.join(temp, pack[0].filename)
       need(packageIntegrity(readFileSync(file)) === integrity, 'downloaded registry integrity mismatch')
@@ -309,7 +328,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
   function verifyRegistryAndRelease(p) {
     const meta = registry(p.formalVersion)
     need(meta.dist.integrity === p.packageIntegrity.stable, 'stable registry integrity mismatch')
-    const tags = json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--registry', 'https://registry.npmjs.org'], { env })
+    const tags = json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--prefer-online', '--registry', 'https://registry.npmjs.org'], { env })
     need(tags.latest === p.formalVersion, 'stable latest dist-tag mismatch')
     tag(p.formalVersion, p.prodSha)
     const release = optional(`repos/${REPO}/releases/tags/v${p.formalVersion}`)
@@ -375,8 +394,12 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
         }
         publishPackage({ file: pack.files.canary, version: canaryVersion, tag: 'canary', token: env.NPM_TOKEN, run, env, beforePublish: () => { const current = production(ref); validateReleaseEnvelope(state, context(current, 'canary')) } })
         let probe
-        try { probe = smoke(canaryVersion, pack.packageIntegrity.canary) }
-        catch { persistEvent(release, state, 'probe', { status: 'unhealthy', registryIntegrity: null, install: false, windowsSmoke: false, platform: process.platform }, identity, signer); throw new Error('canary registry/install/Windows smoke failed; latest untouched, new canary version required') }
+        try { probe = smoke(canaryVersion, pack.packageIntegrity.canary, { waitAfterPublish: true }) }
+        catch (err) {
+          persistEvent(release, state, 'probe', { status: 'unhealthy', registryIntegrity: null, install: false, windowsSmoke: false, platform: process.platform }, identity, signer)
+          const detail = safeSmokeDetail(err)
+          throw new Error(detail ? `canary registry/install/Windows smoke failed; latest untouched, new canary version required (${detail})` : 'canary registry/install/Windows smoke failed; latest untouched, new canary version required')
+        }
         state = persistEvent(release, state, 'probe', probe, identity, signer)
         return { state, projection: validateReleaseEnvelope(state, context(identity, 'probe')) }
       } finally { rmSync(temp, { recursive: true, force: true }) }
@@ -390,7 +413,11 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
       need(!['unhealthy', 'gap'].includes(p.health) && !(p.health === 'unknown' && state.events.length), 'failed/gap candidate requires new version/restarted clock')
       let probe
       try { probe = smoke(p.canaryVersion, p.packageIntegrity.canary) }
-      catch { persistEvent(release, state, 'probe', { status: 'unhealthy', registryIntegrity: null, install: false, windowsSmoke: false, platform: process.platform }, identity, signer); throw new Error('probe unhealthy; stable/latest forbidden') }
+      catch (err) {
+        persistEvent(release, state, 'probe', { status: 'unhealthy', registryIntegrity: null, install: false, windowsSmoke: false, platform: process.platform }, identity, signer)
+        const detail = safeSmokeDetail(err)
+        throw new Error(detail ? `probe unhealthy; stable/latest forbidden (${detail})` : 'probe unhealthy; stable/latest forbidden')
+      }
       state = persistEvent(release, state, 'probe', probe, identity, signer)
       p = validateReleaseEnvelope(state, context(identity, phase === 'stable' ? 'stable' : 'probe'))
       if (phase === 'probe') return { state, projection: p }
@@ -439,10 +466,10 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
             need(distTags().latest === p.lastStable.version, 'latest changed during publish registry lookup')
             need(clock() - p.stableIntent.observedAt <= FRESH_SMOKE, 'final fresh evidence expired at npm publish boundary')
           } })
-          present = registry(p.formalVersion)
+          present = waitForRegistry(p.formalVersion)
           need(present.dist.integrity === p.packageIntegrity.stable, 'published stable registry integrity mismatch')
         }
-        const probe = smoke(p.formalVersion, p.packageIntegrity.stable)
+        const probe = smoke(p.formalVersion, p.packageIntegrity.stable, { waitAfterPublish: true })
         tag(p.formalVersion, ref, true)
         const stableTag = `v${p.formalVersion}`
         let published = optional(`repos/${REPO}/releases/tags/${stableTag}`)
@@ -483,7 +510,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
       need(registry(p.formalVersion).dist.integrity === p.packageIntegrity.stable, 'rollback only after verified stable registry publication')
       need(registry(p.lastStable.version).dist.integrity === p.lastStable.integrity, 'rollback previous stable integrity mismatch')
       tag(p.lastStable.version, p.lastStable.sha)
-      const tags = json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--registry', 'https://registry.npmjs.org'], { env })
+      const tags = json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--prefer-online', '--registry', 'https://registry.npmjs.org'], { env })
       need([p.formalVersion, p.lastStable.version].includes(tags.latest), 'rollback cannot overwrite a later release')
       if (!p.rollbackIntent) {
         state = persistEvent(release, state, 'rollback-intent', { operationId: digest({ candidateId: p.id, phase: 'rollback' }), registryIntegrity: p.packageIntegrity.stable, targetVersion: p.lastStable.version, latest: tags.latest }, identity, signer)
