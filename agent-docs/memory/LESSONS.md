@@ -38,3 +38,8 @@
 - **Seen**：1（2026-12-04 `v130-test-qa` 独立 QA 检出）
 - **现象**：(1) `scripts/loop/market.mjs` 在 Windows 用 `spawnSync('npm', ..., { shell: false })` 触发 `ENOENT`；(2) `scripts/loop/cleanup.mjs` 将本地与远端已合并分支混用同一短名集合，且允许 `explicitBranches` 绕过核心/前缀红线；(3) `scripts/loop/v4.mjs` 未在模块 API 层硬拦 `maxConcurrency > 6`。
 - **规避做法**：所有跨平台调用 `npm` 统一经 `process.execPath` 执行 `npm-cli.js`（对齐 `release-candidate-cli.mjs`）；清理计划严格分离 `mergedLocalBranches` / `mergedRemoteBranches` 并禁止任何参数覆盖核心分支或前缀红线；硬上限在函数边界 fail closed。
+
+### L-007：十进制字号差的包含边界需要按数值尺度补偿浮点舍入
+- **Seen**：1（2026-12-04 #64）
+- **现象**：`10.8 - 10.2` 得到 `0.6000000000000014`，同页与跨页正文合并直接比较默认 `0.6` 时均误拒绝；自定义 `0.2` 对 `10.2/10.4` 也复现。公开 `mergeBlocks` 回归在旧实现得到 8 个预期失败。
+- **规避做法**：复用共享字号差比较，仅补偿与操作数字号尺度相称的机器舍入误差；不要放宽产品容差，也不要把自定义阈值或缺失字号的 `bodySize` 粗略取整。正反方向、包含边界、超阈值、非两位小数配置和其他结构限制都通过公开接口验证。

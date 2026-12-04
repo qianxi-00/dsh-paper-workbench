@@ -173,6 +173,61 @@ async function main() {
     eq(paragraphs[0].kind, 'heading')
   })
 
+  // 同页与跨页共享字号容差，必须保留十进制包含边界和自定义阈值的精度。
+  for (const crossPage of [false, true]) {
+    for (const [left, right, opts, merged] of [
+      [10.2, 10.8, {}, true],
+      [10.2, 10.79, {}, true],
+      [10.2, 10.81, {}, false],
+      [10, 10.6, {}, true],
+      [10.2, 10.4, { mergeSizeDelta: 0.2 }, true],
+      [10.2, 10.8, { mergeSizeDelta: 0.599 }, false],
+      [10.2, 10.79, { mergeSizeDelta: 0.595 }, true],
+      [10.2, 10.81, { mergeSizeDelta: 0.605 }, false],
+      [10.2, 10.2, { mergeSizeDelta: 0 }, true],
+      [10.2, 10.21, { mergeSizeDelta: 0 }, false],
+    ]) {
+      for (const [firstSize, secondSize] of [[left, right], [right, left]]) {
+        await check(`mergeBlocks 字号边界：${crossPage ? '跨页' : '同页'} ${firstSize}→${secondSize} delta=${opts.mergeSizeDelta ?? 0.6}`, () => {
+          const first = { ...block('The method carries', 200, { size: firstSize, y2: 212 }), kind: 'body' }
+          const second = { ...block('evidence forward', 214, { size: secondSize, y2: 226 }), kind: 'body' }
+          const pages = crossPage ? [page(1, [first]), page(2, [second])] : [page(1, [first, second])]
+          const before = structuredClone(pages)
+          const paragraphs = mergeBlocks(pages, { bodySize: 10, crossPage, ...opts })
+          eq(pages, before, '不得修改输入')
+          eq(texts(paragraphs), merged ? ['The method carries evidence forward'] : ['The method carries', 'evidence forward'])
+          eq(paragraphs[0].crossPage, crossPage && merged)
+        })
+      }
+    }
+
+    await check(`mergeBlocks 字号边界：${crossPage ? '跨页' : '同页'} 缺失字号保留 bodySize 小数精度`, () => {
+      const first = { ...block('The method carries', 200, { size: 0, y2: 212 }), kind: 'body' }
+      const second = { ...block('evidence forward', 214, { size: 10.8, y2: 226 }), kind: 'body' }
+      const pages = crossPage ? [page(1, [first]), page(2, [second])] : [page(1, [first, second])]
+      eq(texts(mergeBlocks(pages, { bodySize: 10.205, crossPage, mergeSizeDelta: 0.596 })), ['The method carries evidence forward'])
+      eq(texts(mergeBlocks(pages, { bodySize: 10.205, crossPage, mergeSizeDelta: 0.594 })), ['The method carries', 'evidence forward'])
+    })
+  }
+
+  for (const [name, firstChanges, secondChanges, crossPage] of [
+    ['句末标点', { text: 'The method carries.' }, {}, false],
+    ['正文类型不一致', {}, { kind: '' }, false],
+    ['图注类型', {}, { kind: 'caption' }, false],
+    ['列不重叠', {}, { x: 540, x2: 600 }, false],
+    ['纵向间距过大', {}, { y: 240, y2: 252 }, false],
+    ['跨页句末标点', { text: 'The method carries.' }, {}, true],
+    ['跨页大写开头', {}, { text: 'Evidence forward' }, true],
+    ['跨页列表类型', {}, { kind: 'list' }, true],
+  ]) {
+    await check('mergeBlocks 十进制字号边界仍受其他限制：' + name, () => {
+      const first = { ...block('The method carries', 200, { size: 10.2, y2: 212 }), kind: 'body', ...firstChanges }
+      const second = { ...block('evidence forward', 214, { size: 10.8, y2: 226 }), kind: 'body', ...secondChanges }
+      const pages = crossPage ? [page(1, [first]), page(2, [second])] : [page(1, [first, second])]
+      eq(texts(mergeBlocks(pages, { bodySize: 10, crossPage })), [first.text, second.text])
+    })
+  }
+
   await check('mergeBlocks 同页合并：列不重叠不合并（双栏），间距过大不合并', () => {
     const twoColumns = [
       page(1, [
