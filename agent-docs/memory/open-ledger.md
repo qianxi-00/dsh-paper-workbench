@@ -147,3 +147,14 @@
 - **已知状态刷新**：#98 的 PR #108 已于 `2026-12-04T17:29:18Z` 合入上述 dev，Issue 仍 OPEN/fixed-in-dev；其两个指纹改为 MERGED，等待包含修复的正式发布。#105/PR106、#107/PR110 仍在各自 Close 流程，不重复派工；#109 两项保持待处理。
 - **覆盖边界**：仅进行 Leader 状态排查与账本维护，未运行业务测试、未产生新复现、未刷新任何模块的深度巡检日期。上一轮及更早的 INCOMPLETE 记录继续保留，不将本轮作为重试或补完。
 - **每日汇总**：实际回读 PR #81 的 mergedAt 为 `2026-12-04T04:03:17Z`，且文件清单含 open-ledger；没有已合并的 agent/loop-memory 汇总 PR。本轮不足 24h，仅同步固定滚动分支，不新提汇总 PR。最早 `2026-12-05T04:03:17Z`（CST 12:03:17）且有未汇总内容时再提一张账本 PR 到 dev。
+
+<!-- loop-open:open-20261204T1830Z -->
+
+### 2026-12-04 18:30 UTC · open-20261204T1830Z（CST 12-05 02:30）
+
+- **固定基线**：开轮 fetch 后锁定 `dev@eceaf9b6e8d7a03153dc1654945066a91d1fae1b` / tree `8a78134ee2ddebc6fbe3d479faa3d92343d27d6d`。
+- **并发决定：DEFERRED_CAPACITY**。Leader 正式取得守卫槽时登记为 4/6；派发前 Orca `agent list` 实际显示 5 个 working 会话（Leader、Close、Close Release、两个独立 Close QA），仅余 1 个实际执行位置，两路同时启动将达到 7，超过硬顶 6。`guard --role open-a` 虽取得第 5 个登记槽，仍未启动 chat，随后已释放该预留。本轮没有启动 open-a/open-b 新 chat；守卫登记与活跃 Bot chat 快照有差异时按更保守的实际并发控制，不以登记余量推断可派发两路。
+- **全量去重输入**：读取 `origin/dev` 与 `origin/agent/loop-memory` 的 open-ledger/LESSONS；保存 GitHub 全状态 44 张 Issue（37 OPEN、7 CLOSED）和 66 张 PR 的完整正文、状态与标签，开放 PR 为 #106、#110。查重包含 fixed-in-dev、needs-human、已关闭/重复记录，特别纳入 #78 七项与 #87，以及 #98、#103、#105、#107、#109。没有新候选，不注册占位 fingerprint，不新建 Issue，不重复派发在途修复。
+- **覆盖边界**：仅完成 Leader 状态排查、清单去重与账本维护，没有业务复现或业务测试，不将本轮标成完成巡检后的 NO_NEW_FINDING，也不刷新模块深度巡检日期。更早的 INCOMPLETE 原始记录保留，不重试原样任务。未运行 cleanup 或变更其他轮次槽位。
+- **每日汇总**：通过 PR #81 的真实 `merged_at=2026-12-04T04:03:17Z`、文件清单及 dev 上 open-ledger 路径历史确认最近账本合入；尚不足 24h，且无其他已合并的 agent/loop-memory 汇总 PR。本轮仅推送固定滚动分支。最早 `2026-12-05T04:03:17Z`（CST 12:03:17）且存在未汇总内容时再提一张 PR 到 dev。两分支现有 LESSONS 没有 Seen ≥ 3 的条目。
+- **执行证据**：`open-20261204T1830Z/` 保存固定基线、GitHub 清单、两分支记忆副本、Orca 活跃会话与 Loop 登记快照。收口释放本轮 Leader 槽，保留其他轮次的登记与工作。
