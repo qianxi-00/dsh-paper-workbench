@@ -129,6 +129,96 @@ async function fixture(search = '?embed=1&native=1', transport = async () => und
 let passed = 0
 async function check(name, run) { await run(); console.log('PASS  ' + name); passed++ }
 
+const bookmarkReply = value => ({ ok: true, json: async () => ({ ok: true, value }) })
+const missingDocBookmarks = async url => {
+  if (url.endsWith('/library.get')) return bookmarkReply({ meta: { ...paper }, outline: [{ title: 'Methods', page: 3 }], notes: { highlights: [] } })
+  if (url.endsWith('/doc.get')) return { ok: true, json: async () => ({ ok: false, error: 'SYNTHETIC_DOC_UNAVAILABLE' }) }
+}
+for (const activation of ['click', 'Enter', ' ']) {
+  await check('missing doc bookmark mounts original page via ' + JSON.stringify(activation), async () => {
+    const f = await fixture(undefined, missingDocBookmarks)
+    await f.open()
+    const jump = f.document.querySelector('.outline-jump')
+    await jump.emit(activation === 'click' ? 'click' : 'keydown', { key: activation })
+    await f.settle()
+    assert.equal(f.api.state.tab, 'page')
+    assert.ok(f.document.querySelector('.page-wrap[data-page="3"]'))
+    assert.deepEqual(f.requests.filter(item => item.url.endsWith('/pdf.text')).at(-1).args.pages, [3])
+    assert.equal(f.messages.findLast(item => item.data.type === 'reader-state').data.paper.page, 3)
+  })
+}
+await check('a missing chapter target cannot publish a completed reader location', async () => {
+  const f = await fixture(undefined, missingDocBookmarks)
+  await f.open()
+  // Simulate a removed target/current paper after the control was rendered.
+  const jump = f.document.querySelector('.outline-jump')
+  const count = f.messages.length
+  f.api.state.current = null
+  await jump.emit('click'); await f.settle()
+  assert.equal(f.messages.length, count)
+  assert.equal(f.api.state.page, 1)
+})
+await check('bookmark fallback waits for the original page before publishing its location', async () => {
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  const f = await fixture(undefined, async (url, init) => {
+    if (url.endsWith('/pdf.text') && JSON.parse(init.body).pages[0] === 3) {
+      await pending
+      return bookmarkReply({ pages: [{ w: 600, h: 800, blocks: [] }] })
+    }
+    return missingDocBookmarks(url)
+  })
+  await f.open()
+  const count = f.messages.length
+  await f.document.querySelector('.outline-jump').emit('click'); await f.settle()
+  assert.equal(f.document.querySelector('.page-wrap[data-page="3"]'), null)
+  assert.equal(f.messages.length, count, 'no completed location while the target has not mounted')
+  release(); await f.settle()
+  assert.ok(f.document.querySelector('.page-wrap[data-page="3"]'))
+  assert.equal(f.messages.at(-1).data.paper.page, 3)
+})
+await check('original-page navigation aligns the page inside an offset scroll container', async () => {
+  // Model a scroll container below a 200px toolbar; offsetTop is relative to
+  // its outer offset parent, whereas the visible page position is container-local.
+  const rect = Element.prototype.getBoundingClientRect
+  Object.defineProperty(Element.prototype, 'offsetTop', { configurable: true, get() {
+    return this.classList.contains('page-wrap') ? 200 + (Number(this.getAttribute('data-page')) - 1) * 100 : 200
+  } })
+  Element.prototype.getBoundingClientRect = function () {
+    if (this.classList.contains('page-scroll')) return { top: 200, left: 0 }
+    if (this.classList.contains('page-wrap')) return { top: this.offsetTop - this.parentElement.scrollTop, left: 0 }
+    return rect.call(this)
+  }
+  try {
+    const f = await fixture(undefined, missingDocBookmarks); await f.open()
+    await f.document.querySelector('.outline-jump').emit('click'); await f.settle()
+    const scroll = f.document.querySelector('.page-scroll')
+    const page = f.document.querySelector('.page-wrap[data-page="3"]')
+    assert.equal(page.getBoundingClientRect().top, scroll.getBoundingClientRect().top)
+    assert.equal(scroll.scrollTop, 200)
+  } finally {
+    Element.prototype.getBoundingClientRect = rect
+    delete Element.prototype.offsetTop
+  }
+})
+await check('normal chapter and original-page bookmarks retain their navigation', async () => {
+  const f = await fixture(); await f.open()
+  const methods = f.document.querySelectorAll('.outline-item').find(node => node.getAttribute('title') === 'Methods')
+  await methods.querySelector('.outline-jump').emit('click'); await f.settle()
+  assert.equal(f.api.state.tab, 'compare')
+  assert.equal(f.document.getElementById('sec-s2').scrolled, true)
+  const p = await fixture(undefined, missingDocBookmarks); await p.open()
+  await p.button('先看原文页').emit('click'); await p.settle()
+  await p.document.querySelector('.outline-jump').emit('click'); await p.settle()
+  assert.ok(p.document.querySelector('.page-wrap[data-page="3"]'))
+  const requests = p.requests.length
+  for (const page of [0, -1, 2.5]) await p.receive({ type: 'reader-navigate', paperId: paper.id, page })
+  assert.equal(p.requests.length, requests)
+  await p.receive({ type: 'reader-navigate', paperId: paper.id, page: 7 })
+  assert.equal(p.api.state.page, 6)
+  assert.ok(p.document.querySelector('.page-wrap[data-page="6"]'))
+})
+
 await check('native boot emits reader state without mounting or loading legacy conversations', async () => {
   const f = await fixture()
   assert.equal(f.document.querySelector('.chat'), null)
