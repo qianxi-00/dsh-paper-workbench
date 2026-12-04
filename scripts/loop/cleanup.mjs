@@ -3,10 +3,11 @@
 // Never force-deletes unmerged branches, non-Loop branches, active workers, or dirty tracked worktrees.
 import fs from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { CORE_BRANCHES, LOOP_BRANCH_PREFIXES, REPO_ID, need } from './protocol.mjs'
-import { ORCA } from './env.mjs'
+import { CORE_BRANCHES, LOOP_BRANCH_PREFIXES, REPO_ID, ROLE_BOTS, need } from './protocol.mjs'
+import { ORCA, childEnvironment } from './env.mjs'
 
 function norm(p) { return path.resolve(p).toLowerCase() }
 export function isLoopBranch(branch, prefixes = LOOP_BRANCH_PREFIXES) {
@@ -24,6 +25,8 @@ export function planWorkspaceCleanup({
   workers = [],
   explicitBranches = new Set(),
   prefixes = LOOP_BRANCH_PREFIXES,
+  safetyIssues = [],
+  completedBranches = null,
 }) {
   const localMerged = mergedLocalBranches instanceof Set ? mergedLocalBranches : mergedBranches
   const remoteMerged = mergedRemoteBranches instanceof Set ? mergedRemoteBranches : mergedBranches
@@ -58,28 +61,38 @@ export function planWorkspaceCleanup({
       skippedNonLoop.push({ path: wt.path, branch: wt.branch, reason: 'non-loop branch prefix' })
       continue
     }
-    if (activeWorktreeSet.has(norm(wt.path))) {
-      skippedActive.push({ path: wt.path, branch: wt.branch, reason: 'active Orca worker running' })
+    if (safetyIssues.length || wt.activeReason || activeWorktreeSet.has(norm(wt.path))) {
+      skippedActive.push({ path: wt.path, branch: wt.branch, reason: [...safetyIssues, wt.activeReason || 'active Orca worker/chat or v4 guard'].join('; ') })
       continue
     }
-    if (wt.dirtyTracked) {
+    if (wt.dirtyTracked !== false) {
       skippedDirty.push({ path: wt.path, branch: wt.branch, reason: 'uncommitted tracked changes (redline protected)' })
       continue
     }
-    if (wt.branch && !localMerged.has(wt.branch)) {
-      skippedUnmerged.push({ path: wt.path, branch: wt.branch, reason: 'branch not merged into dev/prod/main' })
+    if (wt.headMerged === false || (wt.branch && !localMerged.has(wt.branch)) || (!wt.branch && wt.headMerged !== true)) {
+      skippedUnmerged.push({ path: wt.path, branch: wt.branch, reason: 'HEAD/branch not proven merged into refreshed origin/dev' })
+      continue
+    }
+    if (wt.taskCompleted !== true) {
+      skippedActive.push({ path: wt.path, branch: wt.branch, reason: 'Loop task incomplete or completion identity unknown' })
+      continue
+    }
+    if (!wt.branch && !isLoopBranch(wt.loopBranch, prefixes)) {
+      skippedNonLoop.push({ path: wt.path, branch: null, reason: 'detached HEAD has no verified Loop checkpoint identity' })
       continue
     }
     removeWorktrees.push({ path: wt.path, branch: wt.branch || null })
   }
 
   const protectedBranchSet = new Set([
+    ...worktrees.filter(w => !removeWorktrees.some(r => norm(r.path) === norm(w.path))).map(w => w.loopBranch),
     ...skippedDirty.map(s => s.branch),
     ...skippedActive.map(s => s.branch),
     ...skippedUnmerged.map(s => s.branch),
   ].filter(Boolean))
 
   for (const branch of localBranches) {
+    if (safetyIssues.length || (completedBranches && !completedBranches.has(branch))) continue
     if (CORE_BRANCHES.has(branch) || protectedBranchSet.has(branch)) continue
     if (!isLoopBranch(branch, prefixes)) {
       if (explicitBranches.has(branch)) skippedNonLoop.push({ path: null, branch, reason: 'non-loop branch prefix (explicit override blocked)' })
@@ -93,6 +106,7 @@ export function planWorkspaceCleanup({
   }
 
   for (const branch of remoteBranches) {
+    if (safetyIssues.length || (completedBranches && !completedBranches.has(branch))) continue
     if (CORE_BRANCHES.has(branch) || protectedBranchSet.has(branch)) continue
     if (!isLoopBranch(branch, prefixes)) {
       if (explicitBranches.has(branch)) skippedNonLoop.push({ path: null, branch, reason: 'non-loop remote branch prefix (explicit override blocked)' })
@@ -120,35 +134,41 @@ export function planWorkspaceCleanup({
     skippedUnmerged,
     skippedActive,
     skippedNonLoop,
-    hasAlerts: skippedDirty.length > 0,
+    hasAlerts: skippedDirty.length > 0 || skippedActive.length > 0 || safetyIssues.length > 0,
+    safetyIssues,
   }
 }
 
 function git(cwd, args) {
-  const res = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 30000, shell: false, windowsHide: true })
+  const res = spawnSync('git', ['-c', 'http.sslBackend=openssl', ...args], { cwd, env: childEnvironment({}), encoding: 'utf8', timeout: 30000, shell: false, windowsHide: true })
   return { ok: res.status === 0, stdout: (res.stdout || '').trim(), stderr: (res.stderr || '').trim() }
 }
 
-export function inspectGitRepo(repoRoot, baseRefs = ['dev', 'origin/dev', 'origin/main', 'origin/prod']) {
+export function inspectGitRepo(repoRoot, baseRefs = ['origin/dev']) {
   const top = git(repoRoot, ['rev-parse', '--show-toplevel'])
   need(top.ok, `Not a git repo: ${repoRoot}`)
-  const mainWorktreePath = top.stdout
-  const wtRaw = git(mainWorktreePath, ['worktree', 'list', '--porcelain']).stdout
+  const listed = git(repoRoot, ['-c', 'core.quotePath=false', 'worktree', 'list', '--porcelain', '-z'])
+  need(listed.ok, 'Cannot inspect Git worktree registration')
+  const wtRaw = listed.stdout
   const worktrees = []
   let cur = null
-  for (const line of wtRaw.split(/\r?\n/)) {
+  for (const line of wtRaw.split('\0')) {
     if (line.startsWith('worktree ')) {
       if (cur) worktrees.push(cur)
-      cur = { path: line.slice(9).trim(), branch: null, dirtyTracked: false }
+      cur = { path: line.slice(9), branch: null, dirtyTracked: null, head: null }
+    } else if (cur && line.startsWith('HEAD ')) {
+      cur.head = line.slice(5)
     } else if (cur && line.startsWith('branch refs/heads/')) {
       cur.branch = line.slice('branch refs/heads/'.length).trim()
     }
   }
   if (cur) worktrees.push(cur)
+  const mainWorktreePath = worktrees[0]?.path
+  need(mainWorktreePath, 'Cannot identify main Git worktree')
   for (const wt of worktrees) {
     if (norm(wt.path) === norm(mainWorktreePath) || !fs.existsSync(wt.path)) continue
     const st = git(wt.path, ['status', '--porcelain', '--untracked-files=no'])
-    wt.dirtyTracked = st.ok && st.stdout.length > 0
+    wt.dirtyTracked = st.ok ? st.stdout.length > 0 : null
   }
 
   const localBranches = git(mainWorktreePath, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).stdout.split(/\r?\n/).filter(Boolean)
@@ -165,53 +185,116 @@ export function inspectGitRepo(repoRoot, baseRefs = ['dev', 'origin/dev', 'origi
       if (line.startsWith('origin/') && line !== 'origin/HEAD') mergedRemoteBranches.add(line.slice('origin/'.length))
     }
   }
+  for (const wt of worktrees) wt.headMerged = baseRefs.some(base => git(mainWorktreePath, ['merge-base', '--is-ancestor', wt.head, base]).ok)
   return { mainWorktreePath, worktrees, localBranches, remoteBranches, mergedLocalBranches, mergedRemoteBranches }
 }
 
-function listOrcaWorkers() {
-  if (!fs.existsSync(ORCA)) return []
-  const res = spawnSync(ORCA, ['orchestration', 'worker-list', '--json'], { encoding: 'utf8', timeout: 10000, shell: false, windowsHide: true })
-  if (res.status !== 0) return []
-  try {
-    const parsed = JSON.parse(res.stdout)
-    return (parsed?.result?.workers || parsed?.workers || []).map(w => ({
-      dispatchId: w.dispatchId || w.id,
-      state: w.state,
-      liveness: w.liveness,
-      activity: w.activity,
-      terminalState: w.terminalState,
-      worktreePath: typeof w.workspace === 'string' && w.workspace.includes('::') ? w.workspace.split('::')[1] : w.worktreePath || null,
-    }))
-  } catch { return [] }
+function orca(args) {
+  return spawnSync(ORCA, args, { env: childEnvironment({}), encoding: 'utf8', timeout: 20000, shell: false, windowsHide: true })
 }
 
-export function runCleanup({ repoRoot, apply = false, deleteRemote = true, explicitBranches = [] }) {
+function runtimeSnapshot() {
+  const res = orca(['worktree', 'ps', '--json'])
+  need(res.status === 0, 'Orca activity query failed; preserving workspaces')
+  const parsed = JSON.parse(res.stdout)
+  need(parsed.ok === true && Array.isArray(parsed.result?.worktrees) && parsed.result.truncated === false && Array.isArray(parsed.result.hostScope?.omittedHostIds) && !parsed.result.hostScope.omittedHostIds.length, 'Orca activity snapshot incomplete; preserving workspaces')
+  return parsed.result.worktrees
+}
+
+function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
+  const safetyIssues = []
+  if (refresh && !git(repoRoot, ['fetch', '--prune', 'origin']).ok) safetyIssues.push('Cannot refresh origin refs; merge identity unknown')
   const inspected = inspectGitRepo(repoRoot)
-  const workers = listOrcaWorkers()
-  const plan = planWorkspaceCleanup({ ...inspected, workers, explicitBranches: new Set(explicitBranches) })
-  const executed = { removedWorktrees: [], removedLocalBranches: [], removedRemoteBranches: [], errors: [] }
+  if (!git(repoRoot, ['rev-parse', '--verify', 'origin/dev^{commit}']).ok) safetyIssues.push('origin/dev missing; merge identity unknown')
+  let state = { activeSessions: {}, claims: {}, checkpoints: {} }, runtime = []
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'))
+    need(parsed?.schemaVersion === 4 && ['activeSessions', 'claims', 'checkpoints'].every(k => parsed[k] && typeof parsed[k] === 'object' && !Array.isArray(parsed[k])), 'Invalid Loop state')
+    need(['activeSessions', 'claims', 'checkpoints'].every(k => Object.values(parsed[k]).every(v => v && typeof v === 'object' && !Array.isArray(v))), 'Invalid Loop identity record')
+    state = parsed
+  } catch { safetyIssues.push('Loop state missing/unreadable; task and guard identity unknown') }
+  try { runtime = runtimeSnapshot() } catch (err) { safetyIssues.push(err.message) }
+  const botNames = new Set(Object.values(ROLE_BOTS).map(b => b.name))
+  const activePaths = new Map()
+  for (const guard of Object.values(state.activeSessions || {})) {
+    if (typeof guard?.worktree === 'string' && guard.worktree) activePaths.set(norm(guard.worktree), 'active v4 guard')
+    else safetyIssues.push('Active v4 guard has no worktree mapping; preserving all Loop workspaces')
+  }
+  for (const row of runtime) {
+    if (row.repoId !== REPO_ID && !(row.botHome && botNames.has(row.bot))) continue
+    const agents = row.agents || []
+    const idle = ['inactive', 'done'].includes(row.status) && row.terminalVerdict === 'none' && agents.every(a => a.state === 'done')
+    if (!idle) {
+      if (row.botHome || !row.path) safetyIssues.push('Dedicated Bot chat active/uncertain with no worktree mapping; preserving all Loop workspaces')
+      else activePaths.set(norm(row.path), 'Orca chat/terminal active or liveness uncertain')
+    }
+  }
+  const claims = Object.values(state.claims || {}), checkpoints = Object.values(state.checkpoints || {})
+  const terminal = c => ['DONE', 'COMPLETED', 'CLEANUP_READY'].includes(c.stage)
+  const completedBranches = new Set()
+  for (const branch of [...inspected.localBranches, ...inspected.remoteBranches]) {
+    const records = claims.filter(c => c.branch === branch)
+    if (records.length && records.every(c => c.status === 'DONE')) completedBranches.add(branch)
+  }
+  for (const wt of inspected.worktrees) {
+    wt.activeReason = activePaths.get(norm(wt.path))
+    const cps = checkpoints.filter(c => c.worktree && norm(c.worktree) === norm(wt.path))
+    const matching = claims.filter(c => (c.worktree && norm(c.worktree) === norm(wt.path)) || (wt.branch && c.branch === wt.branch))
+    wt.taskCompleted = matching.length > 0 && matching.every(c => c.status === 'DONE') && cps.every(terminal)
+    if (!wt.branch) {
+      const cp = cps.find(c => c.sha === wt.head && terminal(c) && isLoopBranch(c.branch))
+      wt.loopBranch = cp?.branch
+      wt.taskCompleted = wt.taskCompleted && Boolean(cp) && matching.every(c => c.branch === cp.branch)
+    }
+  }
+  return { inspected, runtime, plan: planWorkspaceCleanup({ ...inspected, safetyIssues, completedBranches, explicitBranches: new Set(explicitBranches) }) }
+}
+
+export function runCleanup({ repoRoot, dir = path.join(os.homedir(), 'loop/dsh-paper-workbench/v4'), apply = false, deleteRemote = true, explicitBranches = [] }) {
+  const { inspected, plan } = cleanupInspection(repoRoot, dir, explicitBranches, true)
+  const executed = { removedWorktrees: [], removedLocalBranches: [], removedRemoteBranches: [], worktreeResults: [], errors: [] }
+  const observed = (wt, rows) => {
+    let gitRegistered = null
+    try { gitRegistered = inspectGitRepo(repoRoot).worktrees.some(w => norm(w.path) === norm(wt.path)) }
+    catch (err) { executed.errors.push(err.message) }
+    return {
+      directoryExists: fs.existsSync(wt.path), gitFileExists: fs.existsSync(path.join(wt.path, '.git')), gitRegistered,
+      orcaRegistered: rows === null ? null : rows.some(w => w.repoId === REPO_ID && w.path && norm(w.path) === norm(wt.path)),
+    }
+  }
   if (apply) {
     for (const wt of plan.removeWorktrees) {
-      let ok = false
-      if (fs.existsSync(ORCA)) {
-        const orcaRes = spawnSync(ORCA, ['worktree', 'remove', '--id', `${REPO_ID}::${wt.path.replace(/\\/g, '/')}`, '--json'], { encoding: 'utf8', timeout: 20000, shell: false, windowsHide: true })
-        ok = orcaRes.status === 0
+      const fresh = cleanupInspection(repoRoot, dir, explicitBranches, true)
+      const original = inspected.worktrees.find(w => norm(w.path) === norm(wt.path))
+      if (!fresh.plan.removeWorktrees.some(w => norm(w.path) === norm(wt.path)) || fresh.inspected.worktrees.find(w => norm(w.path) === norm(wt.path))?.head !== original.head) {
+        executed.errors.push(`worktree ${wt.path}: eligibility changed before removal; preserved`); continue
       }
-      if (!ok) {
-        const g = git(inspected.mainWorktreePath, ['worktree', 'remove', wt.path])
-        ok = g.ok
-        if (!ok) executed.errors.push(`worktree ${wt.path}: ${g.stderr}`)
-      }
+      const before = observed(wt, fresh.runtime)
+      if (before.gitRegistered !== true) { executed.errors.push(`worktree ${wt.path}: cannot verify registration before removal`); break }
+      const command = before.orcaRegistered ? 'orca worktree rm' : 'git worktree remove'
+      const res = before.orcaRegistered
+        ? orca(['worktree', 'rm', '--worktree', `id:${REPO_ID}::${wt.path.replace(/\\/g, '/')}`, '--json'])
+        : git(inspected.mainWorktreePath, ['worktree', 'remove', wt.path])
+      let rows = null
+      try { rows = runtimeSnapshot() } catch (err) { executed.errors.push(err.message) }
+      const after = observed(wt, rows)
+      const ok = (res.status === 0 || res.ok === true) && Object.values(after).every(v => v === false)
+      executed.worktreeResults.push({ path: wt.path, command, before, after, ok, exitCode: res.status ?? (res.ok ? 0 : 1), error: res.stderr || '' })
       if (ok) executed.removedWorktrees.push(wt.path)
+      else { executed.errors.push(`worktree ${wt.path}: ${res.stderr || 'removal incomplete; inspect remaining disk/Git/Orca state'}`); break }
     }
-    git(inspected.mainWorktreePath, ['worktree', 'prune'])
+    // No prune, force, or fallback after a failed removal: it can already have side effects.
+    if (executed.errors.length) return { mode: 'apply', plan, executed }
+    const freshPlan = cleanupInspection(repoRoot, dir, explicitBranches, true).plan
     for (const b of plan.removeLocalBranches) {
+      if (!freshPlan.removeLocalBranches.includes(b)) continue
       const g = git(inspected.mainWorktreePath, ['branch', '-d', b])
       if (g.ok) executed.removedLocalBranches.push(b)
       else executed.errors.push(`local branch ${b}: ${g.stderr}`)
     }
     if (deleteRemote) {
       for (const b of plan.removeRemoteBranches) {
+        if (!freshPlan.removeRemoteBranches.includes(b)) continue
         const g = git(inspected.mainWorktreePath, ['push', 'origin', '--delete', b])
         if (g.ok) executed.removedRemoteBranches.push(b)
         else executed.errors.push(`remote branch ${b}: ${g.stderr}`)
@@ -228,7 +311,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const rootIdx = args.indexOf('--repo-root')
   const repoRoot = rootIdx >= 0 && args[rootIdx + 1] ? args[rootIdx + 1] : process.cwd()
   const branchIdx = args.indexOf('--branch')
+  const dirIdx = args.indexOf('--dir')
+  const dir = dirIdx >= 0 ? args[dirIdx + 1] : undefined
   const explicitBranches = branchIdx >= 0 && args[branchIdx + 1] ? [args[branchIdx + 1]] : []
-  try { console.log(JSON.stringify(runCleanup({ repoRoot, apply, deleteRemote: !noRemote, explicitBranches }), null, 2)) }
+  try { const result = runCleanup({ repoRoot, dir, apply, deleteRemote: !noRemote, explicitBranches }); console.log(JSON.stringify(result, null, 2)); if (result.executed.errors.length) process.exitCode = 1 }
   catch (err) { console.error(JSON.stringify({ error: err.message })); process.exitCode = 1 }
 }

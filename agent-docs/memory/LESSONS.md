@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-008：清理必须证明会话静止、精确 HEAD 已合入及任务完成，失败后逐项记录实际副作用
+- **Seen**：1（2026-12-05 #107）
+- **现象**：cleanup 只查询旧 worker dispatch，漏掉专属 Bot chat 与 v4 guard；`branch:null` 又跳过合并校验，活跃 detached QA 因而进入清理。Orca 失败后继续 Git 删除并 prune，没有检查剩余状态，导致 `Permission denied` 后目录虽残留，`.git` 和 Git/Orca 登记已丢失。
+- **规避做法**：读取完整 Orca worktree/chat 活跃快照和 Loop guard/claim/checkpoint；身份缺失、查询失败或未完成时保留。每次 apply 前重新刷新远端并验证精确 HEAD 的可达性，不能拿本地 dev 或同名远端分支短名代替。失败后不 fallback、不 force、不 prune，记录每一步的目录/`.git`/Git/Orca 前后状态，未知明确写 null。用临时 Git 仓库、临时 `--dir` 和受控 Orca 响应复现活跃/未合入/部分失败，同时保留已完成且已合入的正常放行对照。
+
 ### L-001：取消信号（AbortSignal）必须贯穿主路径与所有降级/补页分支
 - **Seen**：2（2026-11-26 #12；2026-12-04 baseline QA3）
 - **现象**：主 OCR 路径已支持 `AbortSignal`，但 `lib/layout.js` 启用 VL 补页降级时未向 VL `submit`/`poll`/`fetch` 透传 `signal`，导致取消后请求挂起。
