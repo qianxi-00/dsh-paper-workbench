@@ -6,7 +6,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { test } from 'node:test'
+import childProcess from 'node:child_process'
+import { syncBuiltinESMExports } from 'node:module'
+import { test, mock } from 'node:test'
 import { EXECUTION_DEFAULTS } from './loop/protocol.mjs'
 import {
   acquireMergeLock,
@@ -26,6 +28,7 @@ import {
 } from './loop/v4.mjs'
 import { inspectGitRepo, isLoopBranch, planWorkspaceCleanup, runCleanup } from './loop/cleanup.mjs'
 import { buildCompareUrl, checkBruceEligibility, patchAwesomeYaml, resolveNpmCommand, shouldSubmitMarketPr } from './loop/market.mjs'
+import './fixtures/cleanup-regression.mjs'
 
 function mkTemp(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix)) }
 
@@ -110,7 +113,7 @@ test('cleanup planner protects dirty tracked worktrees, unmerged branches, activ
     mainWorktreePath: '/repo/main',
     worktrees: [
       { path: '/repo/main', branch: 'dev', dirtyTracked: true },
-      { path: '/repo/wt-merged-clean', branch: 'agent/fix-1', dirtyTracked: false },
+      { path: '/repo/wt-merged-clean', branch: 'agent/fix-1', dirtyTracked: false, taskCompleted: true },
       { path: '/repo/wt-merged-dirty', branch: 'agent/fix-2', dirtyTracked: true },
       { path: '/repo/wt-unmerged', branch: 'agent/wip-3', dirtyTracked: false },
       { path: '/repo/wt-active', branch: 'agent/fix-4', dirtyTracked: false },
@@ -143,6 +146,12 @@ test('real temporary Git repo cleanup removes only merged clean Loop worktrees a
   const wtClean = path.join(base, 'wt-clean')
   const wtDirty = path.join(base, 'wt-dirty')
   const wtUnmerged = path.join(base, 'wt-unmerged')
+  const dir = path.join(base, 'loop')
+  const realSpawn = childProcess.spawnSync
+  const orcaMock = mock.method(childProcess, 'spawnSync', (cmd, args, opts) => String(cmd).toLowerCase().includes('orca')
+    ? { status: 0, stdout: JSON.stringify({ ok: true, result: { worktrees: [], truncated: false, hostScope: { omittedHostIds: [] } } }), stderr: '' }
+    : realSpawn(cmd, args, opts))
+  syncBuiltinESMExports()
   const git = (cwd, ...args) => {
     const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
     assert.equal(r.status, 0, `git ${args.join(' ')} failed: ${r.stderr}`)
@@ -155,6 +164,14 @@ test('real temporary Git repo cleanup removes only merged clean Loop worktrees a
     git(mainRepo, 'config', 'user.email', 'test@example.invalid')
     fs.writeFileSync(path.join(mainRepo, 'a.txt'), 'init\n')
     git(mainRepo, 'add', '.'); git(mainRepo, 'commit', '-m', 'init')
+    const remote = path.join(base, 'origin.git')
+    git(mainRepo, 'init', '--bare', remote); git(mainRepo, 'remote', 'add', 'origin', remote); git(mainRepo, 'push', '-u', 'origin', 'dev')
+    fs.mkdirSync(dir)
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ schemaVersion: 4, activeSessions: {}, checkpoints: {}, claims: {
+      clean: { branch: 'agent/merged-clean', worktree: wtClean, status: 'DONE' },
+      dirty: { branch: 'agent/merged-dirty', worktree: wtDirty, status: 'DONE' },
+      wip: { branch: 'agent/unmerged-wip', worktree: wtUnmerged, status: 'ACTIVE' },
+    } }))
 
     // Merged & clean
     git(mainRepo, 'worktree', 'add', '-b', 'agent/merged-clean', wtClean, 'dev')
@@ -166,12 +183,12 @@ test('real temporary Git repo cleanup removes only merged clean Loop worktrees a
     fs.writeFileSync(path.join(wtUnmerged, 'b.txt'), 'wip\n')
     git(wtUnmerged, 'add', '.'); git(wtUnmerged, 'commit', '-m', 'wip')
 
-    const dry = runCleanup({ repoRoot: mainRepo, apply: false, deleteRemote: false })
+    const dry = runCleanup({ repoRoot: mainRepo, dir, apply: false, deleteRemote: false })
     assert.deepEqual(dry.plan.removeWorktrees.map(w => w.branch), ['agent/merged-clean'])
     assert.deepEqual(dry.plan.skippedDirty.map(s => s.branch), ['agent/merged-dirty'])
     assert.deepEqual(dry.plan.skippedUnmerged.map(s => s.branch), ['agent/unmerged-wip'])
 
-    const applied = runCleanup({ repoRoot: mainRepo, apply: true, deleteRemote: false })
+    const applied = runCleanup({ repoRoot: mainRepo, dir, apply: true, deleteRemote: false })
     assert.equal(applied.executed.removedWorktrees.length, 1)
     assert.deepEqual(applied.executed.removedLocalBranches, ['agent/merged-clean'])
     assert.equal(fs.existsSync(wtClean), false)
@@ -179,6 +196,7 @@ test('real temporary Git repo cleanup removes only merged clean Loop worktrees a
     assert.equal(fs.existsSync(wtUnmerged), true)
     assert.ok(inspectGitRepo(mainRepo).localBranches.includes('agent/merged-dirty'))
   } finally {
+    orcaMock.mock.restore(); syncBuiltinESMExports()
     fs.rmSync(base, { recursive: true, force: true })
   }
 })

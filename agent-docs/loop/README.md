@@ -41,11 +41,17 @@ node scripts/loop/v4.mjs dedupe --fingerprint FP --title T [--issue N] [--round 
 node scripts/loop/v4.mjs env-check
 node scripts/loop/v4.mjs release-verify --state FILE --phase canary|probe|stable|close
 
-node scripts/loop/cleanup.mjs [--repo-root PATH] [--apply] [--no-remote] [--branch B]
+node scripts/loop/cleanup.mjs [--repo-root PATH] [--dir LOOP_STATE_DIR] [--apply] [--no-remote] [--branch B]
 node scripts/loop/market.mjs --version X.Y.Z [--apply] [--force-patch]
 ```
 
 默认轻量状态目录为 `~/loop/dsh-paper-workbench/v4`（测试必须传临时 `--dir`，严禁污染真实状态目录）。`npm test` 与 `posttest` 通过 [run-tests.mjs](../../scripts/run-tests.mjs) 按 worker 独立临时目录并发执行（PR #88 提速改造）。
+
+cleanup 的 dry-run 也会刷新 `origin` 引用；fetch 失败或缺少 `origin/dev` 时保留。清理要求 HEAD 已合入刷新后的 `origin/dev`、tracked 文件干净、匹配的 claim 全部为 `DONE`，且该工作区 checkpoint（如有）为 `DONE` / `COMPLETED` / `CLEANUP_READY`。detached QA 还要求同一路径、精确 HEAD 的终态 Loop checkpoint 和相同分支 claim。`ready-for-qa` 不表示任务完成。状态缺失、Bot chat 活跃性查询失败或 guard/chat 无法映射到工作区时保留并报告原因；无法映射的活跃专属 Bot/guard 会保守阻止本次全部 Loop 清理。
+
+同仓库 Orca 行即使空闲，也必须具备绝对 path 映射；缺失时保留全部 Loop 清理目标。保留工作区时，同路径 checkpoint 已知的 Loop 分支一并保留，未终态或陈旧 SHA 不能削弱引用保护；这些关联信息不放宽上述删除资格。
+
+apply 在每次移除前重新核验。只对已登记工作区调用无 force 的 `orca worktree rm`，其失败后不再尝试 Git 删除或 prune。`executed.worktreeResults` 记录命令及执行前后目录、`.git`、Git 和 Orca 登记状态；查询失败或快照 path 映射不完整以 `null` 表示未知。出现部分失败即停止后续分支删除，CLI 返回非零；目录残留和 `Permission denied` 均不能证明“没有影响”。
 
 ## 4. 严格合并队列、两阶段生命周期、熔断与自动清理
 
