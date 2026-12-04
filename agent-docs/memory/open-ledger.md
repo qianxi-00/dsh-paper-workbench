@@ -23,6 +23,8 @@
 | `reader-review-busy-orphaned-after-paper-switch` | OPEN | [#103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103) / B | 自检切篇后busy无人释放，旧成功/失败/ABA均卡住，重开不恢复，新实例恢复；原版DOM/VM+真实review存储，无串篇，真宿主未验 | 2026-12-04 |
 | `annotation-notes-fallback-resurrects-concurrent-delete-clear` | OPEN | [#103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103) / C | 独立QA原API+SQLite检出同篇并发读使delete/clear的旧notes标注复活；顺序与跨篇对照正常，真实UI重叠窗口未验 | 2026-12-04 |
 
+| `settings-topics-custom-alias-shadowed-by-canonical-key` | OPEN | [#105](https://github.com/qianxi-00/dsh-paper-workbench/issues/105) | 设置页首次关键词保存正常，后续替换/清空被已有customKeywords屏蔽仍提示成功；原DOM/VM+真实API/配置/Feed查询，串行可复现，与#8不同；真宿主未验 | 2026-12-04 |
+
 ## 已知外部限制 / 不重复开单（WONTFIX / EXTERNAL）
 
 | 主题 | 原因 | 复核条件 |
@@ -44,6 +46,8 @@
 | `lib/store.js` 元信息失败一致性 | 2026-12-04 | 仅meta成功/索引ENOSPC、正常并发、新进程与后续页码，见#103 A；真实满盘/断电/跨进程写未验 |
 | `assets/app/app.js` 译文自检生命周期 | 2026-12-04 | 原DOM/VM下晚成功/失败/ABA与正常时序，见#103 B；真实浏览器/DSH未验 |
 | `lib/store.js` 标注notes迁移/删除并发 | 2026-12-04 | 复用独立QA原API+SQLite既有证据，见#103 C；doc.get/UI重叠只静态定位 |
+
+| `assets/app/app.js` 设置保存 / `lib/index.js` topics合并 / `lib/arxiv.js` 主题归一化 | 2026-12-04 | 关键词首次、替换、清空和canonical/无关patch对照；见#105，真实宿主和跨进程未验 |
 
 ## Open 轮次记录
 
@@ -92,3 +96,16 @@
 - **去重/唯一建单**：启动与轮末读取40 Issues/62 PR完整正文、状态、标签，以及两分支账本/LESSONS；Issue21变更正文已重读。排除 #78七项、#87/PR101、#98两项、#39/PR48、#41/PR47、#8/PR82及关闭/fixed-in-dev/needs-human。三个v4 dedupe均duplicate:false；本轮只建 [合并Issue #103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103)，保留三个独立fingerprint/验收与四份内联原探针。Leader只审核报告、日志、脚本和身份，未跑业务测试；不能把同轮三个独立根因当同类Seen计数。
 - **隔离/边界**：Open A/B导入前隔离HOME/USERPROFILE/数据与白名单无凭据环境、networkAttempts=0；A/B源快照220文件完整性无差异，C使用QA隔离合成库。没有真实文库、Vault、付费OCR/模型。仅登记，未修复；不外推线上发生率，不宣称全模块全覆盖。上一轮策略INCOMPLETE记录保留且本轮不重试原任务。
 - **每日汇总**：最近账本合入PR81为 `2026-12-04T04:03:17Z`，不足24h，仅同步固定 `agent/loop-memory`，不创建汇总PR；最早 `2026-12-05T04:03:17Z` 且有未汇总内容时再提一张PR到dev。保护分支未直接推送，其他轮次槽位不触碰。
+
+<!-- loop-open:open-20261204T143037Z -->
+
+### 2026-12-04 14:30 UTC · open-20261204T143037Z
+
+- **固定基线**：`dc27e77c1b72f4956e9e898edd311b6e7b764497`，tree `0292c61a87487979b0c064e2275b42be53610508`。开轮fetch后锁定同一dev SHA，收口fetch时未漂移；不将当前开发PR分支能力当基线。
+- **模型/并发**：open-a/open-b分别在专属Bot folder新开chat，显式`codex + xingchiapi/gpt-6.1-sol + xhigh`；实际turn_context同时核验预检与正式回合。登记峰值4/6，结合同期Close QA实时观察最多5/6；没有裸worker或嵌套subagent。角色槽在结束/中断后释放，Leader分阶段释放再恢复收口，不动其他轮次槽位。
+- **Open A**：INCOMPLETE，原生错误`Codex stopped this response after a safety check. Review your request and send again.`；rollout错误`Request blocked by cyber policy.`（`cyber_policy`）。仅保存身份、固定基线与只读准备事实，没有完整业务复现或候选报告；未重试，不记为NO_NEW_FINDING，不更新模块深度巡检完成日期。
+- **Open B**：NEW_FINDING / P2，`settings-topics-custom-alias-shadowed-by-canonical-key` → [#105](https://github.com/qianxi-00/dsh-paper-workbench/issues/105)。原设置页首次保存正常，随后通过`topics.custom`替换/清空均成功提示却保留旧词；真实settings API、config.json、重开输入框及search.latest主题继续使用旧词。根因是锁内合并保留既有`customKeywords`并在归一化时压过本次`custom`，严格串行即可发生，不重复#8配置并发问题。
+- **证据与对照**：完整未改app.js运行于仓库原DOM/VM夹具，原createApi/settings存储和原Feed归一化/查询构造；仅平台、doctor/目录与上游空Atom响应使用模拟。主复现exit1、15 PASS/4 FAIL（同一根因），首次UI保存、canonical customKeywords API更新、无关feedSource修改及无效源拒绝对照通过；原config-concurrency 18/18、arxiv-feed 12/12。Leader审核脚本、日志、RPC证据与220文件完整性，不运行业务测试。
+- **全量去重/唯一建单**：轮首实际41张全状态Issue/62张PR，轮末41张Issue/63张PR；此前调度摘要称40张为计数错误，原始文件未漏取。Issue正文/状态/标签未变，新增PR104只处理既有#103。读取dev与滚动分支账本/LESSONS，拆分#78七项，排除关闭/fixed-in-dev/needs-human、#87/PR101、#98、#103/PR104、#64/PR102及#8/PR82；v4 dedupe为duplicate:false。本轮只创建[#105](https://github.com/qianxi-00/dsh-paper-workbench/issues/105)，原始复现和准备脚本、stdout与完整验收清单随Issue保存。
+- **隔离/边界**：子进程导入前隔离HOME/USERPROFILE/APPDATA/LOCALAPPDATA/临时目录与数据目录，白名单无凭据环境，networkAttempts=0；合成空Atom，不访问真实文库/PDF/Vault/付费OCR/模型或真实外部数据库。220文件导出及复核零差异。未验真实浏览器/DSH宿主、Node20/22、其他OS、跨进程配置更新及真实上游结果；不外推线上发生率，尚未修复。
+- **每日汇总**：最近账本合入仍为PR81的`2026-12-04T04:03:17Z`，本轮不足24h，仅更新`agent/loop-memory`；最早`2026-12-05T04:03:17Z`且有未汇总内容时提一张汇总PR到dev。
