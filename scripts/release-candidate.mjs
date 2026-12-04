@@ -11,8 +11,10 @@ export const PROTOCOL = 'orca-release/v1'
 export const WORKFLOW = '.github/workflows/release.yml'
 export const REQUIRED_CHECKS = Object.freeze(['ubuntu-latest', 'windows-latest', 'macos-latest'].flatMap(os => ['20', '22'].map(v => `${os} / Node ${v}`)))
 export const MAX_PROBE_GAP = 135 * 60000 // two-hour Close plus at most 15 minutes runner/queue jitter
+export const PATCH_CANARY_WINDOW = 2 * 3600000
+export const PATCH_MAX_PROBE_GAP = 75 * 60000 // hourly Close probes plus at most 15 minutes runner/queue jitter
+export const MINOR_CANARY_WINDOW = 86400000
 export const FRESH_SMOKE = 5 * 60000
-const DAY = 86400000
 const sha = /^[a-f0-9]{40}$/
 const sri = /^sha512-[A-Za-z0-9+/]{86}==$/
 const fail = message => { throw new Error(message) }
@@ -55,7 +57,25 @@ export function publicCommandEnv(env = process.env) {
 export function parseVersion(value) {
   const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/.exec(value || '')
   need(match && (!match[4] || match[4].split('.').every(s => !/^\d+$/.test(s) || s === '0' || !s.startsWith('0'))), 'invalid SemVer version')
-  return { version: value, core: match.slice(1, 4).join('.'), prerelease: match[4] || null, build: match[5] || null }
+  return {
+    version: value,
+    core: match.slice(1, 4).join('.'),
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: match[4] || null,
+    build: match[5] || null,
+  }
+}
+
+export function canaryPolicyFor(formalVersion, lastStableVersion) {
+  const formal = parseVersion(formalVersion)
+  const lastStable = parseVersion(lastStableVersion)
+  need(!formal.prerelease && !formal.build && !lastStable.prerelease && !lastStable.build, 'valid formal release versions required')
+  if (formal.major > lastStable.major) return { tier: 'major', canaryWindowMs: MINOR_CANARY_WINDOW, maxProbeGapMs: MAX_PROBE_GAP }
+  if (formal.major === lastStable.major && formal.minor > lastStable.minor) return { tier: 'minor', canaryWindowMs: MINOR_CANARY_WINDOW, maxProbeGapMs: MAX_PROBE_GAP }
+  if (formal.major === lastStable.major && formal.minor === lastStable.minor && formal.patch > lastStable.patch) return { tier: 'patch', canaryWindowMs: PATCH_CANARY_WINDOW, maxProbeGapMs: PATCH_MAX_PROBE_GAP }
+  fail('formal version must exceed lastStable version')
 }
 
 export function signEnvelope(kind, payload, { keyId, issuer, privateKey }) {
@@ -133,6 +153,8 @@ export function validateReleaseEnvelope(state, context = {}) {
   need(['canary', 'probe', 'stable', 'close'].includes(context.phase), 'explicit release phase required')
   need(state?.schemaVersion === 1 && state.protocol === PROTOCOL && Array.isArray(state.events), 'unknown candidate state')
   const p = validateCandidate(state.candidate, context)
+  const policy = canaryPolicyFor(p.formalVersion, p.lastStable.version)
+  const windowHours = policy.canaryWindowMs / 3600000
   let previous = envelopeDigest(state.candidate), lastTime = 0, canaryStartedAt = null, health = 'unknown', stableIntent = null, stable = null, closed = null, aborted = null, rollbackIntent = null, rolledBack = null
   for (const [index, envelope] of state.events.entries()) {
     need(['probe', 'stable-intent', 'stable-aborted', 'stable', 'close', 'rollback-intent', 'rollback'].includes(envelope.kind), 'unknown candidate evidence')
@@ -145,12 +167,12 @@ export function validateReleaseEnvelope(state, context = {}) {
       const good = event.status === 'healthy' && event.platform === 'win32' && event.registryIntegrity === p.packageIntegrity.canary && event.install === true && event.windowsSmoke === true
       if (health !== 'unhealthy' && health !== 'gap') {
         if (!good) health = event.status === 'unknown' ? 'unknown' : 'unhealthy'
-        else if (lastTime && event.observedAt - lastTime > MAX_PROBE_GAP) health = 'gap'
+        else if (lastTime && event.observedAt - lastTime > policy.maxProbeGapMs) health = 'gap'
         else if (health !== 'unknown' || canaryStartedAt === null) health = 'healthy'
       }
       if (good && canaryStartedAt === null && index === 0) canaryStartedAt = event.observedAt
     } else if (envelope.kind === 'stable-intent') {
-      need(!stableIntent && !stable && health === 'healthy' && canaryStartedAt !== null && event.observedAt >= canaryStartedAt + DAY && event.observedAt - lastTime <= FRESH_SMOKE, 'stable intent before healthy 24h/fresh smoke')
+      need(!stableIntent && !stable && health === 'healthy' && canaryStartedAt !== null && event.observedAt >= canaryStartedAt + policy.canaryWindowMs && event.observedAt - lastTime <= FRESH_SMOKE, `stable intent before healthy ${windowHours}h/fresh smoke`)
       need(event.operationId === digest({ candidateId: p.id, phase: 'stable' }) && event.packageIntegrity === p.packageIntegrity.stable && event.prodSha === p.prodSha && event.testedTree === p.testedTree && event.registryBefore?.formalAbsent === true && event.registryBefore.latest === p.lastStable.version, 'stable operation intent identity mismatch')
       validateChecks(event.checks, p.prodSha, p.testedTree)
       stableIntent = { ...event, envelopeDigest: envelopeDigest(envelope) }
@@ -177,12 +199,12 @@ export function validateReleaseEnvelope(state, context = {}) {
     lastTime = event.observedAt
     previous = envelopeDigest(envelope)
   }
-  if (health === 'healthy' && !stable && !stableIntent && context.now - lastTime > MAX_PROBE_GAP) health = 'gap'
-  const projection = { ...p, canaryStartedAt, eligibleAt: canaryStartedAt === null ? null : canaryStartedAt + DAY, health, stableIntent, aborted, stable, rollbackIntent, rolledBack, closeReady: !!closed && !rollbackIntent, lastEvidenceAt: lastTime || null }
+  if (health === 'healthy' && !stable && !stableIntent && context.now - lastTime > policy.maxProbeGapMs) health = 'gap'
+  const projection = { ...p, canaryStartedAt, eligibleAt: canaryStartedAt === null ? null : canaryStartedAt + policy.canaryWindowMs, health, stableIntent, aborted, stable, rollbackIntent, rolledBack, closeReady: !!closed && !rollbackIntent, lastEvidenceAt: lastTime || null }
   if (context.phase === 'stable') need(!aborted && !rollbackIntent, 'stable intent aborted or rollback pending; new candidate required')
   if (context.phase === 'stable' && !stable && !stableIntent) {
     need(health === 'healthy' && canaryStartedAt !== null, `canary probe 健康门禁: ${health}`)
-    need(context.now >= canaryStartedAt + DAY, 'canary must complete 24 hours')
+    need(context.now >= canaryStartedAt + policy.canaryWindowMs, `canary must complete ${windowHours} hours`)
     need(context.now - lastTime <= FRESH_SMOKE, 'final fresh smoke / 新鲜探针 required')
   }
   if (context.phase === 'close') need(closed && !rollbackIntent, 'close gate: stable registry + GitHub release/tag + prod/main sync evidence missing')
@@ -241,6 +263,48 @@ export function comparePayloads(stable, canary) {
   return { equal: true, businessDigest: digest(a), fileCount: Object.keys(a).length, allowedMetadata: ['package.json.version'] }
 }
 
+function sanitizeNpmText(text, token) {
+  let s = String(text || '')
+  if (typeof token === 'string' && token.length >= 6) s = s.replaceAll(token, '[REDACTED]')
+  return s
+    .replace(/(?<![A-Za-z0-9_])npm_[A-Za-z0-9_=-]+/g, '[REDACTED]')
+    .replace(/(?<![A-Za-z0-9_])gh[pousr]_[A-Za-z0-9_]+/g, '[REDACTED]')
+    .replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^\s/@]+@)/g, '$1[REDACTED]@')
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [REDACTED]')
+    .replace(/\b(Authorization)\s*:\s*[^\r\n,;]+/gi, '$1: [REDACTED]')
+    .replace(/\b(_authToken|_auth|NODE_AUTH_TOKEN|NPM_TOKEN|GH_TOKEN|GITHUB_TOKEN|authToken|access_token|password|passwd|secret|token)"?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi, '$1=[REDACTED]')
+}
+
+function publishErrorHint(result, token) {
+  const raw = [result?.stderr, result?.stdout, result?.error?.message].filter(Boolean).join('\n')
+  const safe = sanitizeNpmText(raw, token)
+  const lines = safe.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+  let code = result?.error?.code && !/^(?:0|\d+)$/.test(String(result.error.code)) ? String(result.error.code) : ''
+  let jsonSummary = ''
+  for (const stream of [result?.stderr, result?.stdout]) {
+    try {
+      const parsed = JSON.parse(String(stream || ''))
+      if (typeof parsed?.error?.code === 'string' && !code) code = parsed.error.code
+      if (typeof parsed?.error?.summary === 'string' && !jsonSummary) jsonSummary = sanitizeNpmText(parsed.error.summary, token)
+    } catch {}
+  }
+  if (!code) {
+    const match = /(?:^|\b)(?:npm\s+(?:error|ERR!)\s+code\s+|code\s*[:=]\s*["']?)(E[A-Z0-9_]{2,}|E\d{3})\b/i.exec(safe)
+      || /\b(E401|E403|E404|E409|E422|EOTP|ENEEDAUTH|E400|E500)\b/.exec(safe)
+    if (match) code = match[1].toUpperCase()
+  }
+  const cleanedLines = lines.map(l => l.replace(/^npm\s+(?:error|ERR!)\s+/i, '').trim()).filter(Boolean)
+  const detail = jsonSummary || cleanedLines.find(l => !/^code\s+E[A-Z0-9_]+$/i.test(l)) || (code ? '' : cleanedLines[0] || '')
+  const parts = []
+  if (typeof result?.status === 'number') parts.push(`exit ${result.status}`)
+  else if (result?.signal) parts.push(`signal ${result.signal}`)
+  if (code) parts.push(code)
+  if (detail) parts.push(detail.replace(/\s+/g, ' '))
+  if (!parts.length) return ''
+  const combined = sanitizeNpmText(parts.join(', '), token)
+  return combined.length > 200 ? combined.slice(0, 197) + '...' : combined
+}
+
 export function publishPackage({ file, version, tag, token, run = spawnSync, env = process.env, beforePublish }) {
   need(token, 'NPM_TOKEN missing; refusing publish')
   const parsed = parseVersion(version)
@@ -264,9 +328,12 @@ export function publishPackage({ file, version, tag, token, run = spawnSync, env
     const config = path.join(dir, 'npmrc')
     writeFileSync(config, '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n', { mode: 0o600 })
     beforePublish?.()
-    const provenance = Object.fromEntries(Object.entries(env).filter(([name]) => /^(?:ACTIONS_ID_TOKEN_REQUEST_(?:URL|TOKEN)|GITHUB_(?:ACTIONS|REPOSITORY|REPOSITORY_ID|REPOSITORY_OWNER|REPOSITORY_OWNER_ID|REF|SHA|RUN_ID|RUN_ATTEMPT|WORKFLOW_REF|WORKFLOW_SHA|SERVER_URL|API_URL|JOB))$/.test(name)))
+    const provenance = Object.fromEntries(Object.entries(env).filter(([name]) => /^(?:CI|RUNNER_ENVIRONMENT|ACTIONS_ID_TOKEN_REQUEST_(?:URL|TOKEN)|GITHUB_(?:ACTIONS|REPOSITORY|REPOSITORY_ID|REPOSITORY_OWNER|REPOSITORY_OWNER_ID|REPOSITORY_VISIBILITY|EVENT_NAME|REF|REF_NAME|REF_TYPE|SHA|RUN_ID|RUN_ATTEMPT|WORKFLOW|WORKFLOW_REF|WORKFLOW_SHA|SERVER_URL|API_URL|JOB))$/.test(name)))
     const result = run('npm', ['publish', path.resolve(file), '--ignore-scripts', '--access', 'public', '--provenance', '--tag', tag, '--registry', registry], { encoding: 'utf8', env: { ...publicCommandEnv(env), ...provenance, NODE_AUTH_TOKEN: token, NPM_CONFIG_USERCONFIG: config } })
-    need(!result.error && result.status === 0, 'npm publish failed; reconcile registry before retry')
+    if (result.error || result.status !== 0) {
+      const hint = publishErrorHint(result, token)
+      fail(hint ? `npm publish failed; reconcile registry before retry (${hint})` : 'npm publish failed; reconcile registry before retry')
+    }
     return { existing: false, integrity }
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }

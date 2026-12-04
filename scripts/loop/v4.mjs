@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Lightweight Orca Loop v4 state, concurrency guard, claim lock, checkpoint & release seam.
+// Lightweight Orca Loop v4.1 state, concurrency guard, claim lock, merge lock, rework breaker, checkpoint & release seam.
 // GitHub Issues/PRs/CI remain the source of truth; local JSON holds only minimal coordination locks.
 import fs from 'node:fs'
 import os from 'node:os'
@@ -13,6 +13,9 @@ export const DEFAULT_DIR = path.join(os.homedir(), 'loop', 'dsh-paper-workbench'
 const STATE_FILE = 'state.json'
 const LOCK_FILE = 'lock.json'
 const PHASE_RANK = { canary: 1, probe: 2, stable: 3, close: 4 }
+const MERGE_LOCK_TTL_MS = 30 * 60000
+const REWORK_CIRCUIT_BREAK_COUNT = 3
+const FEAT_COMMIT_RE = /^feat(?:\([^)]+\))?!?:/im
 
 export function emptyState() {
   return {
@@ -22,6 +25,9 @@ export function emptyState() {
     claims: {},
     checkpoints: {},
     openDedupe: {},
+    mergeLock: null,
+    priorityMerge: null,
+    reworks: {},
     candidate: null,
     candidates: {},
   }
@@ -51,7 +57,33 @@ export function readState(dir = DEFAULT_DIR) {
   if (!fs.existsSync(file)) return emptyState()
   const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
   need(parsed?.schemaVersion === 4, `Unsupported Loop v4 state schemaVersion: ${parsed?.schemaVersion}`)
-  return parsed
+  return {
+    ...emptyState(),
+    ...parsed,
+    activeSessions: parsed.activeSessions || {},
+    claims: parsed.claims || {},
+    checkpoints: parsed.checkpoints || {},
+    openDedupe: parsed.openDedupe || {},
+    mergeLock: parsed.mergeLock ?? null,
+    priorityMerge: parsed.priorityMerge ?? null,
+    reworks: parsed.reworks || {},
+    candidates: parsed.candidates || {},
+  }
+}
+
+function normalizePositiveInt(value, label) {
+  if (typeof value === 'boolean' || value === null || value === undefined || (typeof value === 'string' && !value.trim())) {
+    throw new Error(`Valid positive ${label} required`)
+  }
+  const num = Number(value)
+  need(Number.isSafeInteger(num) && num > 0, `Valid positive ${label} required`)
+  return String(num)
+}
+
+function isMergeLockActive(lock, nowMs = Date.now()) {
+  if (!lock || typeof lock !== 'object') return false
+  const exp = Date.parse(lock.expiresAt)
+  return Number.isFinite(exp) && exp > nowMs
 }
 
 export function withLock(dir, fn) {
@@ -221,6 +253,237 @@ export function recordOpenFinding(dir, { fingerprint, title, issue = null, round
   })
 }
 
+export function acquireMergeLock(dir, { pr, roundId, driftCount = 0, nowMs }) {
+  const prKey = normalizePositiveInt(pr, 'PR number')
+  need(typeof roundId === 'string' && roundId.trim(), 'roundId required')
+  const rid = roundId.trim()
+  if (typeof driftCount === 'boolean') throw new Error('driftCount must be a non-negative integer')
+  const drift = Number(driftCount ?? 0)
+  need(Number.isSafeInteger(drift) && drift >= 0, 'driftCount must be a non-negative integer')
+  if (typeof nowMs === 'boolean') throw new Error('Valid nowMs timestamp required')
+  const now = nowMs === undefined || nowMs === null ? Date.now() : Number(nowMs)
+  need(Number.isFinite(now) && now >= 0, 'Valid nowMs timestamp required')
+  const nowIso = new Date(now).toISOString()
+
+  return withLock(dir, (state) => {
+    if (state.mergeLock && !isMergeLockActive(state.mergeLock, now)) {
+      state.mergeLock = null
+    }
+
+    if (state.priorityMerge && state.priorityMerge.pr !== prKey) {
+      return {
+        ok: false,
+        blockedByPriorityPr: state.priorityMerge.pr,
+        reason: `Blocked by priority merge PR #${state.priorityMerge.pr} (round ${state.priorityMerge.roundId}, driftCount=${state.priorityMerge.driftCount})`,
+      }
+    }
+
+    if (drift >= 2 && (!state.priorityMerge || state.priorityMerge.pr === prKey)) {
+      const sameRound = state.priorityMerge?.pr === prKey && state.priorityMerge.roundId === rid
+      state.priorityMerge = {
+        pr: prKey,
+        roundId: rid,
+        driftCount: drift,
+        recordedAt: sameRound && state.priorityMerge.recordedAt ? state.priorityMerge.recordedAt : nowIso,
+      }
+    }
+
+    if (state.mergeLock) {
+      if (state.mergeLock.pr === prKey && state.mergeLock.roundId === rid) {
+        return {
+          ok: true,
+          idempotent: true,
+          mergeLock: state.mergeLock,
+          priorityMerge: state.priorityMerge,
+        }
+      }
+      return {
+        ok: false,
+        holderPr: state.mergeLock.pr,
+        reason: `dev-merge lock currently held by PR #${state.mergeLock.pr} (round ${state.mergeLock.roundId}, expiresAt ${state.mergeLock.expiresAt})`,
+      }
+    }
+
+    state.mergeLock = {
+      pr: prKey,
+      roundId: rid,
+      acquiredAt: nowIso,
+      expiresAt: new Date(now + MERGE_LOCK_TTL_MS).toISOString(),
+    }
+    return {
+      ok: true,
+      mergeLock: state.mergeLock,
+      priorityMerge: state.priorityMerge,
+    }
+  })
+}
+
+export function releaseMergeLock(dir, { pr, roundId = null, ok = true }) {
+  const prKey = normalizePositiveInt(pr, 'PR number')
+  let rid = null
+  if (roundId !== null && roundId !== undefined) {
+    need(typeof roundId === 'string' && roundId.trim(), 'roundId must be a non-empty string')
+    rid = roundId.trim()
+  }
+  return withLock(dir, (state) => {
+    let released = false
+    if (state.mergeLock) {
+      if (state.mergeLock.pr !== prKey) {
+        return {
+          ok: false,
+          holderPr: state.mergeLock.pr,
+          reason: `Cannot release dev-merge lock held by PR #${state.mergeLock.pr} (round ${state.mergeLock.roundId})`,
+        }
+      }
+      if (rid !== null && state.mergeLock.roundId !== rid) {
+        return {
+          ok: false,
+          holderPr: state.mergeLock.pr,
+          reason: `Cannot release dev-merge lock held by PR #${state.mergeLock.pr} round ${state.mergeLock.roundId} from round ${rid}`,
+        }
+      }
+      state.mergeLock = null
+      released = true
+    }
+
+    let clearedPriority = false
+    if (ok && state.priorityMerge?.pr === prKey) {
+      state.priorityMerge = null
+      clearedPriority = true
+    }
+
+    return {
+      ok: true,
+      released,
+      clearedPriority,
+      mergeLock: state.mergeLock,
+      priorityMerge: state.priorityMerge,
+    }
+  })
+}
+
+export function recordRework(dir, { issue, roundId = null, reason = '' }) {
+  const key = normalizePositiveInt(issue, 'issue number')
+  let rid = null
+  if (roundId !== null && roundId !== undefined) {
+    need(typeof roundId === 'string' && roundId.trim(), 'roundId must be a non-empty string')
+    rid = roundId.trim()
+  }
+  if (reason !== null && reason !== undefined && typeof reason !== 'string') {
+    throw new Error('reason must be a string')
+  }
+  const reasonText = typeof reason === 'string' ? reason.trim() : ''
+  const nowIso = new Date().toISOString()
+
+  return withLock(dir, (state) => {
+    const prev = state.reworks[key] || { count: 0, history: [], circuitBroken: false, updatedAt: null }
+    const count = (Number(prev.count) || 0) + 1
+    const history = Array.isArray(prev.history) ? [...prev.history] : []
+    history.push({ roundId: rid, reason: reasonText, at: nowIso })
+    const circuitBroken = count >= REWORK_CIRCUIT_BREAK_COUNT
+    state.reworks[key] = { count, history, circuitBroken, updatedAt: nowIso }
+
+    if (circuitBroken && state.claims[key] && state.claims[key].status === 'ACTIVE') {
+      state.claims[key].status = 'BLOCKED'
+      state.claims[key].reason = reasonText || `Rework circuit broken after ${count} attempts`
+      state.claims[key].updatedAt = nowIso
+    }
+
+    return {
+      ok: true,
+      issue: key,
+      reworkCount: count,
+      circuitBroken,
+      recommendedLabel: circuitBroken ? 'needs-human' : null,
+    }
+  })
+}
+
+export function resetRework(dir, { issue }) {
+  const key = normalizePositiveInt(issue, 'issue number')
+  return withLock(dir, (state) => {
+    const existed = Boolean(state.reworks[key])
+    delete state.reworks[key]
+    return {
+      ok: true,
+      issue: key,
+      reset: existed,
+      reworkCount: 0,
+      circuitBroken: false,
+    }
+  })
+}
+
+function extractLabelNames(labels) {
+  if (!Array.isArray(labels)) return []
+  return labels
+    .map(l => (typeof l === 'string' ? l : l && typeof l.name === 'string' ? l.name : ''))
+    .map(s => s.trim().toLowerCase())
+    .filter(Boolean)
+}
+
+function isFeatCommit(commit) {
+  if (typeof commit === 'string') return FEAT_COMMIT_RE.test(commit.trimStart())
+  if (!commit || typeof commit !== 'object') return false
+  for (const field of [commit.subject, commit.title, commit.message]) {
+    if (typeof field === 'string' && FEAT_COMMIT_RE.test(field.trimStart())) return true
+  }
+  if (typeof commit.type === 'string' && /^feat$/i.test(commit.type.trim())) return true
+  return false
+}
+
+export function planNextRelease({ currentVersion, commits = [], patchesSinceMinor = 0, labels = [] } = {}) {
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(typeof currentVersion === 'string' ? currentVersion.trim() : '')
+  need(match, `Invalid SemVer currentVersion: ${currentVersion}`)
+  const major = Number(match[1])
+  const minor = Number(match[2])
+  const patch = Number(match[3])
+  const normalizedCurrent = match[0]
+
+  need(Array.isArray(commits), 'commits must be an array')
+  need(Array.isArray(labels), 'labels must be an array')
+  if (typeof patchesSinceMinor === 'boolean') throw new Error('patchesSinceMinor must be a non-negative integer')
+  const patchCount = Number(patchesSinceMinor ?? 0)
+  need(Number.isSafeInteger(patchCount) && patchCount >= 0, 'patchesSinceMinor must be a non-negative integer')
+
+  if (commits.length === 0) {
+    return {
+      tier: 'none',
+      nextVersion: normalizedCurrent,
+      canaryHours: 0,
+      marketPr: false,
+      reasons: ['no unreleased commits'],
+    }
+  }
+
+  const reasons = []
+  if (commits.some(isFeatCommit)) reasons.push('feat commit present')
+  if (patchCount >= 5) reasons.push(`patchesSinceMinor (${patchCount}) >= 5`)
+  const normalizedLabels = new Set([
+    ...extractLabelNames(labels),
+    ...commits.flatMap(c => (c && typeof c === 'object' ? extractLabelNames(c.labels) : [])),
+  ])
+  if (normalizedLabels.has('release:minor')) reasons.push('release:minor label present')
+
+  if (reasons.length > 0) {
+    return {
+      tier: 'minor',
+      nextVersion: `${major}.${minor + 1}.0`,
+      canaryHours: 24,
+      marketPr: true,
+      reasons,
+    }
+  }
+
+  return {
+    tier: 'patch',
+    nextVersion: `${major}.${minor}.${patch + 1}`,
+    canaryHours: 2,
+    marketPr: false,
+    reasons: [`${commits.length} non-feat commit(s); patchesSinceMinor=${patchCount}`],
+  }
+}
+
 // Monotonic candidate event-digest prefix guard (anti-fork / anti-truncation seam for canonical release-candidate.mjs).
 export function recordCandidateGate(state, { envelope, phase, validated }) {
   need(envelope?.candidate?.payload?.id && validated?.id === envelope.candidate.payload.id, 'Candidate identity mismatch')
@@ -275,18 +538,26 @@ function parseFlags(args) {
   return out
 }
 
-const HELP = `Orca Loop v4 lightweight coordinator (GitHub is truth; local dir holds minimal locks/checkpoints)
+const HELP = `Orca Loop v4.1 lightweight coordinator (GitHub is truth; local dir holds minimal locks/checkpoints)
 node scripts/loop/v4.mjs <command> [--dir DIR] [options]
 Commands:
-  status                               Show active claims, concurrency usage (<=6), checkpoints & candidate
+  status                               Show active claims, concurrency usage (<=6), locks, reworks & candidate
   guard --role ROLE --round R --session ID [--release]
                                        Enforce <=6 concurrent sessions & return pinned codex/gpt-6.1-sol/xhigh spec
   claim --issue N --round R [--branch B] [--worktree W] [--session ID]
   unclaim --issue N [--status DONE|RELEASED|BLOCKED] [--reason TEXT]
+  merge-lock --pr N --round R [--drift-count K] [--release] [--failed]
+                                       Acquire/release serial dev-merge lock with priorityMerge protection (30m TTL)
+  rework --issue N [--round R] [--reason TEXT] [--reset]
+                                       Track per-issue rework attempts & circuit-break at >=3 (needs-human)
+  release-plan --current X.Y.Z [--commits-json FILE] [--patches-since-minor N] [--labels-json FILE]
+                                       Plan none/patch (2h canary)/minor (24h canary + market PR) release tier
   checkpoint --key K --role ROLE --stage S --summary TEXT --next TEXT [--issue N] [--branch B] [--sha SHA] [--worktree W] [--turns N] [--reason R]
   dedupe --fingerprint FP --title T [--issue N] [--round R]
   env-check                            Verify 14-var magpie Library presence (names/booleans only)
   release-verify --state FILE --phase canary|probe|stable|close`
+
+export function usage() { return HELP }
 
 export async function main(argv) {
   const [cmd, ...rest] = argv
@@ -296,7 +567,9 @@ export async function main(argv) {
 
   if (cmd === 'status') {
     const state = readState(dir)
+    const now = Date.now()
     const activeClaims = Object.values(state.claims).filter(c => c.status === 'ACTIVE')
+    const reworkEntries = Object.entries(state.reworks || {})
     return {
       dir,
       schemaVersion: state.schemaVersion,
@@ -307,6 +580,17 @@ export async function main(argv) {
       activeClaims,
       checkpoints: state.checkpoints,
       openDedupeCount: Object.keys(state.openDedupe).length,
+      mergeLock: isMergeLockActive(state.mergeLock, now) ? state.mergeLock : null,
+      priorityMerge: state.priorityMerge ?? null,
+      reworks: {
+        totalTracked: reworkEntries.length,
+        circuitBrokenIssues: reworkEntries.filter(([, r]) => r?.circuitBroken).map(([issue]) => issue),
+        byIssue: Object.fromEntries(reworkEntries.map(([issue, r]) => [issue, {
+          count: r.count,
+          circuitBroken: Boolean(r.circuitBroken),
+          updatedAt: r.updatedAt || null,
+        }])),
+      },
       candidate: state.candidate,
     }
   }
@@ -317,6 +601,41 @@ export async function main(argv) {
   }
   if (cmd === 'claim') return claimIssue(dir, { issue: flags.issue, roundId: flags.round, branch: flags.branch || null, worktree: flags.worktree || null, ownerSession: flags.session || null })
   if (cmd === 'unclaim') return releaseClaim(dir, { issue: flags.issue, status: flags.status || 'DONE', reason: flags.reason || '' })
+  if (cmd === 'merge-lock') {
+    const res = flags.release
+      ? releaseMergeLock(dir, { pr: flags.pr, roundId: flags.round ?? null, ok: !flags.failed })
+      : acquireMergeLock(dir, { pr: flags.pr, roundId: flags.round, driftCount: flags['drift-count'] ?? 0 })
+    if (!res.ok) throw new Error(res.reason)
+    return res
+  }
+  if (cmd === 'rework') {
+    if (flags.reset) return resetRework(dir, { issue: flags.issue })
+    return recordRework(dir, { issue: flags.issue, roundId: flags.round ?? null, reason: typeof flags.reason === 'string' ? flags.reason : '' })
+  }
+  if (cmd === 'release-plan') {
+    need(typeof flags.current === 'string' && flags.current.trim(), 'release-plan requires --current X.Y.Z')
+    let commits = []
+    if (flags['commits-json'] !== undefined) {
+      need(typeof flags['commits-json'] === 'string' && flags['commits-json'].trim(), '--commits-json requires a file path')
+      const rawCommits = JSON.parse(fs.readFileSync(path.resolve(flags['commits-json']), 'utf8'))
+      need(Array.isArray(rawCommits), '--commits-json must contain a JSON array')
+      commits = rawCommits
+    }
+    let labels = []
+    if (flags['labels-json'] !== undefined) {
+      need(typeof flags['labels-json'] === 'string' && flags['labels-json'].trim(), '--labels-json requires a file path')
+      const rawLabels = JSON.parse(fs.readFileSync(path.resolve(flags['labels-json']), 'utf8'))
+      need(Array.isArray(rawLabels), '--labels-json must contain a JSON array')
+      labels = rawLabels
+    }
+    need(flags['patches-since-minor'] === undefined || typeof flags['patches-since-minor'] !== 'boolean', '--patches-since-minor requires a number')
+    return planNextRelease({
+      currentVersion: flags.current,
+      commits,
+      patchesSinceMinor: flags['patches-since-minor'] ?? 0,
+      labels,
+    })
+  }
   if (cmd === 'checkpoint') return saveCheckpoint(dir, { key: flags.key, issue: flags.issue, role: flags.role, stage: flags.stage, branch: flags.branch || null, sha: flags.sha || null, worktree: flags.worktree || null, turnsUsed: flags.turns ?? null, reason: flags.reason || 'handoff', summary: flags.summary, nextStep: flags.next })
   if (cmd === 'dedupe') return recordOpenFinding(dir, { fingerprint: flags.fingerprint, title: flags.title, issue: flags.issue, roundId: flags.round })
   if (cmd === 'env-check') return { repo: REPO, names: diagnostics(loadLibrary()), releaseTrustedKeysPresent: Boolean(process.env.RELEASE_TRUSTED_KEYS) }
