@@ -12,7 +12,7 @@ import { REPO_ID } from '../loop/protocol.mjs'
 
 const spawn = childProcess.spawnSync
 function fixture() {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cleanup-107-')))
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cleanup-107-')))
   const repo = path.join(root, 'repo'), remote = path.join(root, 'origin.git'), dir = path.join(root, 'loop')
   fs.mkdirSync(repo); fs.mkdirSync(dir)
   const git = (cwd, ...args) => {
@@ -59,7 +59,7 @@ function fixture() {
       throw new Error(`Unexpected Orca command: ${args.join(' ')}`)
     }
     if (cmd === 'git') {
-      assert.ok(path.resolve(options.cwd).startsWith(root + path.sep), 'Git must stay in temporary repository')
+      assert.ok(fs.realpathSync.native(options.cwd).startsWith(root + path.sep), 'Git must stay in temporary repository')
       assert.ok(!args.some(a => ['--force', '-D', '-f'].includes(a)), 'no forced removal')
       if (fault === 'permission' && args.includes('remove')) return result(1, '', 'Permission denied')
       if (fault === 'post-inspect' && removed && args.includes('list')) return result(1, '', 'Git inspection unavailable')
@@ -81,9 +81,29 @@ function fixture() {
       git(wt, 'checkout', '--detach')
       state.checkpoints.qa = { worktree: wt, branch, sha: git(wt, 'rev-parse', 'HEAD'), stage: 'DONE' }
     },
-    close() { patch.mock.restore(); syncBuiltinESMExports(); assert.ok(root.startsWith(fs.realpathSync(os.tmpdir()) + path.sep)); fs.rmSync(root, { recursive: true, force: true }) },
+    close() { patch.mock.restore(); syncBuiltinESMExports(); assert.ok(root.startsWith(fs.realpathSync.native(os.tmpdir()) + path.sep)); fs.rmSync(root, { recursive: true, force: true }) },
   }
 }
+
+test('cleanup #107: canonical cwd aliases stay contained and links outside the temporary root are rejected', () => {
+  const f = fixture(), alias = f.root + '-alias', escape = path.join(f.root, 'escape')
+  try {
+    fs.writeFileSync(path.join(f.dir, 'state.json'), JSON.stringify(f.state))
+    fs.symlinkSync(f.repo, alias, 'junction')
+    const r = runCleanup({ repoRoot: alias, dir: f.dir, apply: false, deleteRemote: false })
+    assert.deepEqual(r.plan.removeWorktrees.map(w => path.resolve(w.path)), [f.wt])
+    fs.symlinkSync(os.tmpdir(), escape, 'junction')
+    assert.throws(() => childProcess.spawnSync('git', ['status'], { cwd: escape }), /Git must stay in temporary repository/)
+    f.remains()
+  } finally {
+    if (fs.existsSync(alias)) {
+      assert.equal(fs.realpathSync.native(alias), fs.realpathSync.native(f.repo))
+      fs.unlinkSync(alias)
+    }
+    if (fs.existsSync(escape)) fs.unlinkSync(escape)
+    f.close()
+  }
+})
 
 test('cleanup #107: apply rechecks activity and stops before deletion when a Bot starts after planning', () => {
   const f = fixture()
