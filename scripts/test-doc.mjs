@@ -186,6 +186,7 @@ async function main() {
       [10.2, 10.81, { mergeSizeDelta: 0.605 }, false],
       [10.2, 10.2, { mergeSizeDelta: 0 }, true],
       [10.2, 10.21, { mergeSizeDelta: 0 }, false],
+      [10.2, 1e308, {}, false], // 规范化乘 100 溢出时，仍须保留旧有的字号差拒绝。
     ]) {
       for (const [firstSize, secondSize] of [[left, right], [right, left]]) {
         await check(`mergeBlocks 字号边界：${crossPage ? '跨页' : '同页'} ${firstSize}→${secondSize} delta=${opts.mergeSizeDelta ?? 0.6}`, () => {
