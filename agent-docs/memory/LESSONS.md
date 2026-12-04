@@ -38,3 +38,8 @@
 - **Seen**：1（2026-12-04 `v130-test-qa` 独立 QA 检出）
 - **现象**：(1) `scripts/loop/market.mjs` 在 Windows 用 `spawnSync('npm', ..., { shell: false })` 触发 `ENOENT`；(2) `scripts/loop/cleanup.mjs` 将本地与远端已合并分支混用同一短名集合，且允许 `explicitBranches` 绕过核心/前缀红线；(3) `scripts/loop/v4.mjs` 未在模块 API 层硬拦 `maxConcurrency > 6`。
 - **规避做法**：所有跨平台调用 `npm` 统一经 `process.execPath` 执行 `npm-cli.js`（对齐 `release-candidate-cli.mjs`）；清理计划严格分离 `mergedLocalBranches` / `mergedRemoteBranches` 并禁止任何参数覆盖核心分支或前缀红线；硬上限在函数边界 fail closed。
+
+### L-007：论文修改回包必须绑定论文 ID 与打开代次，切篇同时移除可操作浮窗
+- **Seen**：1（2026-12-04 #87）
+- **现象**：标注修改请求虽发往原论文，迟到成功回包仍可替换新论文列表，失败提示也会串篇；A→B→A 时仅比较论文 ID 不能排除旧打开代次。真实浏览器补测还发现只清空浮窗引用会遗留可操作 DOM，继续保存可将旧标注写入当前论文。
+- **规避做法**：保存、删除、段落清除和全部清空复用同一个 ID + `openSeq` 回包守卫，成功状态、渲染与失败反馈一并校验；保留已提交请求对原论文的有效写入。开始打开论文时先关闭旧浮窗，再重置状态。用不同正文/段落键/revision 的论文验证正常、迟到、失败与重开时序，核验真实隔离持久化，并用真实浏览器补充 DOM 生命周期检查。
