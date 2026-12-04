@@ -19,8 +19,8 @@
 | `actions-retention-workflow-dispatch-release` | FIXED | Loop v4 | `scripts/cleanup-actions.mjs` 已增加 14 天 `workflow_dispatch` Release 保留窗口，待随 `v1.3.0` 合入 `main` 生效 | 2026-12-04 |
 | `loop-open-round-8b8b14c3-7-findings` | OPEN | #78 | 2026-12-02 组合 Open 报告（7 项发现），重复发现直接补充证据至 #78，勿重复开单 | 2026-12-04 |
 | `reader-annotation-mutation-stale-response-cross-paper` | MERGED | [#87](https://github.com/qianxi-00/dsh-paper-workbench/issues/87) / [PR101](https://github.com/qianxi-00/dsh-paper-workbench/pull/101) | 迟到标注回包串篇经独立QA PASS和6矩阵绿后合入dev；Issue仍OPEN/fixed-in-dev，待正式发版；新存储notes并发候选单列#103 C | 2026-12-04 |
-| `doc-cache-stale-text-promoted-after-extraction-failure` | OPEN | [#98](https://github.com/qianxi-00/dsh-paper-workbench/issues/98) / A | PDF替换抽取失败后旧正文绑定新PDF身份；恢复/清内存/重启仍旧正文。固定 dev `9ba0e81`，真实PyMuPDF+真实存储隔离复现与正常对照成立；未验UI和下游译文/标注 | 2026-12-04 |
-| `reader-annotation-content-hash-conflates-distinct-occurrences` | OPEN | [#98](https://github.com/qianxi-00/dsh-paper-workbench/issues/98) / B | 同篇重复正文只按内容hash归属批注，p3批注在p1+p3显示且跳p1；唯一段落对照通过，持久化不变。固定 dev `9ba0e81`，原DOM/VM+真实API；真浏览器/宿主待验 | 2026-12-04 |
+| `doc-cache-stale-text-promoted-after-extraction-failure` | MERGED | [#98](https://github.com/qianxi-00/dsh-paper-workbench/issues/98) / A / [PR108](https://github.com/qianxi-00/dsh-paper-workbench/pull/108) | 失败恢复修复已合入 dev@eceaf9b；Issue仍OPEN/fixed-in-dev，待正式发布；原复现与后续Close验收边界分别保留 | 2026-12-05 |
+| `reader-annotation-content-hash-conflates-distinct-occurrences` | MERGED | [#98](https://github.com/qianxi-00/dsh-paper-workbench/issues/98) / B / [PR108](https://github.com/qianxi-00/dsh-paper-workbench/pull/108) | 重复正文批注实例定位修复已合入 dev@eceaf9b；Issue仍OPEN/fixed-in-dev，待正式发布；译文内容键继续共享，歧义须复核 | 2026-12-05 |
 
 | `store-update-meta-index-write-failure-splits-authority` | MERGED | [#103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103) / A / [PR104](https://github.com/qianxi-00/dsh-paper-workbench/pull/104) | 单篇meta成功而索引写失败造成get/list持久分叉，新进程仍在，页码保存覆盖分类；真实API+合成文件单点ENOSPC，正常对照通过，真满盘/UI未验 | 2026-12-05 |
 | `reader-review-busy-orphaned-after-paper-switch` | MERGED | [#103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103) / B / [PR104](https://github.com/qianxi-00/dsh-paper-workbench/pull/104) | 自检切篇后busy无人释放，旧成功/失败/ABA均卡住，重开不恢复，新实例恢复；原版DOM/VM+真实review存储，无串篇，真宿主未验 | 2026-12-05 |
@@ -136,3 +136,14 @@
 - **去重与唯一建单**：启动全43实际Issue/64 PR，建单前最新全43 Issue/65 PR（新增PR108仅修#98）。读取两分支账本/LESSONS，拆分#78七项，纳入已关闭/fixed-in-dev/needs-human及#27/PR33、#87、#98/PR108、#103/PR104、#105/PR106、#107。A与#27大小写、#39回收站写失败、#41数据库内存发布、#103跨文件提交机制不同；B不涉及标注/切篇/缓存。两个v4 dedupe均duplicate:false并关联Issue109；本轮仅创建一张[合并Issue #109](https://github.com/qianxi-00/dsh-paper-workbench/issues/109)，保留两套独立fingerprint/验收与完整原始复现脚本（正文33383字符）。创建后首次REST集合未见新单，随即用gh issue list/view精确确认#109并比对完整正文；没有重发create。
 - **隔离与边界**：两路业务导入前隔离HOME/USERPROFILE/APPDATA/LOCALAPPDATA/TEMP/数据根，无凭据白名单子进程，networkAttempts=0；无真实文库/个人Vault/外部DB/付费OCR或模型。A运行真实API+合成磁盘数据，B运行原前端+合成API；仅Windows/Node24，真浏览器/DSH及其他OS未验，未代跑完整测试或cleanup。复现exit1表示检出缺陷，尚未修复；不宣称模块全覆盖。上一轮INCOMPLETE记录继续保留，本轮未重试其任务，不刷新那些区域的深度巡检日期。
 - **每日汇总**：最近账本合入PR81仍为`2026-12-04T04:03:17Z`，不足24h，本轮仅推送固定`agent/loop-memory`；最早`2026-12-05T04:03:17Z`（CST12:03:17）且有未汇总内容时提一张账本PR到dev。
+
+<!-- loop-open:open-20261204T173038Z -->
+
+### 2026-12-04 17:30 UTC · open-20261204T173038Z（CST 12-05 01:30）
+
+- **固定基线**：开轮 fetch 后锁定 `dev@eceaf9b6e8d7a03153dc1654945066a91d1fae1b` / tree `8a78134ee2ddebc6fbe3d479faa3d92343d27d6d`；不以主 checkout 的旧 HEAD 代替远端基线。
+- **并发决定：DEFERRED_CAPACITY**。Leader 取得槽位时实际总数为 6/6。收口前一次只读快照短暂显示 4 槽，但正式 `guard --role open-a` 原子申请返回 `Concurrency cap reached (6/6); deferring open-a to protect upstream 10-session limit`，未取得角色槽位。因此本轮没有启动 open-a/open-b 新 chat、裸 worker 或嵌套 subagent，也没有占用或释放其他轮次槽位。瞬时状态快照不视为调度授权，以原子守卫结果为准。
+- **查重输入**：读取 dev 与固定滚动分支的 open-ledger/LESSONS；保存 GitHub 全状态 44 张 Issue（37 OPEN、7 CLOSED）与 66 张 PR（开放 #106、#110）清单及正文。纳入 fixed-in-dev/needs-human/已关闭项，单独复核 #78 七项既有指纹及 #87 的 fixed-in-dev 进展。没有产生新候选，未调用 dedupe 注册假指纹、未新建 Issue；不得把本轮记为完成巡检后的 NO_NEW_FINDING。
+- **已知状态刷新**：#98 的 PR #108 已于 `2026-12-04T17:29:18Z` 合入上述 dev，Issue 仍 OPEN/fixed-in-dev；其两个指纹改为 MERGED，等待包含修复的正式发布。#105/PR106、#107/PR110 仍在各自 Close 流程，不重复派工；#109 两项保持待处理。
+- **覆盖边界**：仅进行 Leader 状态排查与账本维护，未运行业务测试、未产生新复现、未刷新任何模块的深度巡检日期。上一轮及更早的 INCOMPLETE 记录继续保留，不将本轮作为重试或补完。
+- **每日汇总**：实际回读 PR #81 的 mergedAt 为 `2026-12-04T04:03:17Z`，且文件清单含 open-ledger；没有已合并的 agent/loop-memory 汇总 PR。本轮不足 24h，仅同步固定滚动分支，不新提汇总 PR。最早 `2026-12-05T04:03:17Z`（CST 12:03:17）且有未汇总内容时再提一张账本 PR 到 dev。
