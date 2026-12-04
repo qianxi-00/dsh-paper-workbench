@@ -24,7 +24,11 @@ export function commandRun(bin, args, options = {}) {
   finally { if (cache) rmSync(cache, { recursive: true, force: true }) }
 }
 
-export function createReleaseClient({ run = commandRun, env = process.env, clock = Date.now } = {}) {
+function syncSleep(ms) {
+  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+export function createReleaseClient({ run = commandRun, env = process.env, clock = Date.now, sleep = syncSleep } = {}) {
   const keys = () => { let value; try { value = JSON.parse(env.RELEASE_TRUSTED_KEYS || '') } catch {}; need(value && Object.keys(value).length, 'RELEASE_TRUSTED_KEYS missing (independent pinned trust required)'); return value }
   const successful = (bin, args, opts) => { const result = run(bin, args, opts); need(!result.error && result.status === 0, `${bin} ${args[0]} failed; inspect command evidence (credential values suppressed)`); return result.stdout }
   const json = (bin, args, opts) => { try { return JSON.parse(successful(bin, args, opts)) } catch (error) { throw new Error(`invalid/failed ${bin} JSON response: ${error.message}`) } }
@@ -245,6 +249,16 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     need(found.length === 1, 'unknown/ambiguous candidate; no caller JSON accepted')
     return found[0]
   }
+  function waitForCandidateRelease(version, attempts = 4, delayMs = 1500) {
+    need(/^\d+\.\d+\.\d+-canary\.\d+$/.test(version || ''), 'explicit candidate canary version required')
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      const found = releases().filter(r => r.tag_name === `v${version}`)
+      if (found.length === 1) return found[0]
+      need(found.length === 0, 'unknown/ambiguous candidate; no caller JSON accepted')
+      if (attempt < attempts) sleep(delayMs)
+    }
+    throw new Error('unknown/ambiguous candidate; no caller JSON accepted')
+  }
   function persistEvent(release, state, kind, payload, identity, signer) {
     const observedAt = clock()
     const event = signEnvelope(kind, { ...payload, candidateId: state.candidate.payload.id, sequence: state.events.length + 1, previousEventDigest: envelopeDigest(state.events.at(-1) || state.candidate), observedAt }, signer)
@@ -355,7 +369,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
           tag(canaryVersion, ref, true)
           // Immutable signed intent is durable BEFORE npm. Lost POST response is reconciled.
           try { gh(`repos/${REPO}/releases`, { method: 'POST', body: { tag_name: `v${canaryVersion}`, target_commitish: ref, name: `orca-rc:${state.candidate.payload.id}`, body: canonical(state), draft: true, prerelease: true } }) } catch {}
-          release = candidateRelease(canaryVersion)
+          release = waitForCandidateRelease(canaryVersion)
           const restored = readCandidate(release, identity)
           need(canonical(restored) === canonical(state), 'candidate create uncertain/conflict')
         }
