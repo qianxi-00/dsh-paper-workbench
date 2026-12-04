@@ -955,7 +955,7 @@ try {
           return commandRun(bin, args, options)
         } })
         const runWorkflow = () => client.workflow({ phase: 'canary', ref: sha, snapshot, canaryNumber: '94', qaRun: '124' })
-        if (viewMisses >= 8) {
+        if (viewMisses >= 30) {
           const expected = process.platform === 'win32'
             ? /canary registry\/install\/Windows smoke failed.*registry version missing/
             : /canary registry\/install\/Windows smoke failed.*real Windows install smoke required/
@@ -971,7 +971,7 @@ try {
         }
       }
       runCdnLagFixture({ viewMisses: 2, packMisses: 1 })
-      runCdnLagFixture({ viewMisses: 8 })
+      runCdnLagFixture({ viewMisses: 30 })
     })
   }
 } finally {
