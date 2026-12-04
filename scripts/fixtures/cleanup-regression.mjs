@@ -11,7 +11,7 @@ import { emptyState } from '../loop/v4.mjs'
 import { REPO_ID } from '../loop/protocol.mjs'
 
 const spawn = childProcess.spawnSync
-function fixture() {
+function fixture(transform = value => value) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cleanup-107-')))
   const repo = path.join(root, 'repo'), remote = path.join(root, 'origin.git'), dir = path.join(root, 'loop')
   fs.mkdirSync(repo); fs.mkdirSync(dir)
@@ -41,7 +41,7 @@ function fixture() {
       if (args[0] === 'worktree' && args[1] === 'ps') {
         if (queryFailure) return result(1, '', 'runtime unavailable')
         if (lateActive && ++snapshots > 1) active = true
-        return result(0, JSON.stringify(snapshot()))
+        return result(0, JSON.stringify(transform(snapshot())))
       }
       if (args[0] === 'worktree' && ['remove', 'rm'].includes(args[1])) {
         const target = args.find(a => a.includes('::'))?.split('::')[1]
@@ -68,7 +68,7 @@ function fixture() {
   })
   syncBuiltinESMExports()
   const write = () => fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state))
-  const run = apply => { write(); return runCleanup({ repoRoot: repo, dir, apply, deleteRemote: false }) }
+  const run = (apply, deleteRemote = false) => { write(); return runCleanup({ repoRoot: repo, dir, apply, deleteRemote }) }
   const remains = () => {
     assert.ok(fs.existsSync(path.join(wt, '.git')), '.git must remain')
     assert.ok(git(repo, 'worktree', 'list', '--porcelain').includes(wt.replaceAll('\\', '/')), 'Git registration must remain')
@@ -123,6 +123,64 @@ test('cleanup #107: a path-mapped guard also protects the Loop branch of a detac
     assert.deepEqual(r.executed.removedLocalBranches, [])
     assert.ok(f.git(f.repo, 'show-ref', '--heads').includes('refs/heads/agent/qa-107'))
     f.remains()
+  } finally { f.close() }
+})
+
+for (const stage of ['ready-for-qa', 'DONE']) {
+  test(`cleanup #107: active detached checkpoint branches survive ${stage} or stale completion identity locally and remotely`, () => {
+    const f = fixture()
+    try {
+      f.detached(); f.guard()
+      f.state.checkpoints.qa.stage = stage
+      if (stage === 'DONE') f.state.checkpoints.qa.sha = '0'.repeat(40)
+      const related = 'agent/qa-107-related'
+      f.git(f.repo, 'branch', related)
+      f.state.checkpoints.related = { worktree: f.wt, branch: related, stage: 'ready-for-qa' }
+      f.state.claims.related = { worktree: f.wt, branch: related, status: 'DONE' }
+      f.git(f.repo, 'push', 'origin', f.branch, related)
+      for (const apply of [false, true]) {
+        const r = f.run(apply, true)
+        assert.deepEqual(r.plan.removeWorktrees, [])
+        assert.deepEqual(r.plan.removeLocalBranches, [])
+        assert.deepEqual(r.plan.removeRemoteBranches, [])
+        assert.deepEqual(r.executed.removedLocalBranches, [])
+        assert.deepEqual(r.executed.removedRemoteBranches, [])
+        for (const branch of [f.branch, related]) {
+          assert.ok(f.git(f.repo, 'show-ref', '--heads').includes('refs/heads/' + branch))
+          assert.ok(f.git(f.repo, 'ls-remote', '--heads', 'origin', branch).includes('refs/heads/' + branch))
+        }
+        f.remains()
+      }
+    } finally { f.close() }
+  })
+}
+
+test('cleanup #107: idle Orca row without path is unknown registration and blocks plan and apply', () => {
+  const f = fixture(snapshot => { delete snapshot.result.worktrees[1].path; return snapshot })
+  try {
+    for (const apply of [false, true]) {
+      const r = f.run(apply)
+      assert.deepEqual(r.plan.removeWorktrees, [])
+      assert.match(r.plan.safetyIssues.join(' '), /path.*mapping|mapping.*path/i)
+      assert.deepEqual(r.executed.removedLocalBranches, [])
+      f.remains()
+    }
+  } finally { f.close() }
+})
+
+test('cleanup #107: missing path in post-removal snapshot reports unknown Orca registration and stops branch cleanup', () => {
+  let snapshots = 0
+  const f = fixture(snapshot => {
+    if (++snapshots >= 3) delete snapshot.result.worktrees[0].path
+    return snapshot
+  })
+  try {
+    const r = f.run(true)
+    assert.deepEqual(r.executed.worktreeResults[0].after, { directoryExists: false, gitFileExists: false, gitRegistered: false, orcaRegistered: null })
+    assert.equal(r.executed.worktreeResults[0].ok, false)
+    assert.match(r.executed.errors.join(' '), /path.*mapping|mapping.*path/i)
+    assert.deepEqual(r.executed.removedLocalBranches, [])
+    assert.ok(f.git(f.repo, 'show-ref', '--heads').includes('refs/heads/' + f.branch))
   } finally { f.close() }
 })
 

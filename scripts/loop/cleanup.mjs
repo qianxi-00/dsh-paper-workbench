@@ -85,7 +85,7 @@ export function planWorkspaceCleanup({
   }
 
   const protectedBranchSet = new Set([
-    ...worktrees.filter(w => !removeWorktrees.some(r => norm(r.path) === norm(w.path))).map(w => w.loopBranch),
+    ...worktrees.filter(w => !removeWorktrees.some(r => norm(r.path) === norm(w.path))).flatMap(w => [w.loopBranch, ...(w.checkpointBranches || [])]),
     ...skippedDirty.map(s => s.branch),
     ...skippedActive.map(s => s.branch),
     ...skippedUnmerged.map(s => s.branch),
@@ -198,6 +198,7 @@ function runtimeSnapshot() {
   need(res.status === 0, 'Orca activity query failed; preserving workspaces')
   const parsed = JSON.parse(res.stdout)
   need(parsed.ok === true && Array.isArray(parsed.result?.worktrees) && parsed.result.truncated === false && Array.isArray(parsed.result.hostScope?.omittedHostIds) && !parsed.result.hostScope.omittedHostIds.length, 'Orca activity snapshot incomplete; preserving workspaces')
+  need(parsed.result.worktrees.every(row => row && (row.repoId !== REPO_ID || (typeof row.path === 'string' && path.isAbsolute(row.path)))), 'Orca worktree path mapping incomplete; registration unknown; preserving workspaces')
   return parsed.result.worktrees
 }
 
@@ -239,6 +240,8 @@ function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
   for (const wt of inspected.worktrees) {
     wt.activeReason = activePaths.get(norm(wt.path))
     const cps = checkpoints.filter(c => c.worktree && norm(c.worktree) === norm(wt.path))
+    // Association protects references even when a checkpoint cannot authorize removal.
+    wt.checkpointBranches = cps.map(c => c.branch).filter(branch => isLoopBranch(branch))
     const matching = claims.filter(c => (c.worktree && norm(c.worktree) === norm(wt.path)) || (wt.branch && c.branch === wt.branch))
     wt.taskCompleted = matching.length > 0 && matching.every(c => c.status === 'DONE') && cps.every(terminal)
     if (!wt.branch) {
@@ -270,7 +273,7 @@ export function runCleanup({ repoRoot, dir = path.join(os.homedir(), 'loop/dsh-p
         executed.errors.push(`worktree ${wt.path}: eligibility changed before removal; preserved`); continue
       }
       const before = observed(wt, fresh.runtime)
-      if (before.gitRegistered !== true) { executed.errors.push(`worktree ${wt.path}: cannot verify registration before removal`); break }
+      if (before.gitRegistered !== true || before.orcaRegistered === null) { executed.errors.push(`worktree ${wt.path}: cannot verify registration before removal`); break }
       const command = before.orcaRegistered ? 'orca worktree rm' : 'git worktree remove'
       const res = before.orcaRegistered
         ? orca(['worktree', 'rm', '--worktree', `id:${REPO_ID}::${wt.path.replace(/\\/g, '/')}`, '--json'])

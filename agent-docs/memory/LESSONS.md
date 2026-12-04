@@ -11,6 +11,7 @@
 
 ### L-012：清理必须证明会话静止、精确 HEAD 已合入及任务完成，失败后逐项记录实际副作用
 - **Seen**：1（2026-12-05 #107）
+- **同任务返工（不重复累计 Seen）**：空闲 Orca 行缺 path 仍是未知身份，必须在共享快照入口拒绝，覆盖计划、执行前和执行后观察；不能用路径 `some()` 的 false 冒充已注销。工作区保留时，同路径 checkpoint 的全部已知 Loop 分支均应保护，不依赖 checkpoint 终态或 SHA 精确匹配；删除资格仍要求终态与精确 HEAD。用已合入分支隔离验证引用保护，另测删除后快照失去 path 时登记为 null、停止分支清理。
 - **现象**：cleanup 只查询旧 worker dispatch，漏掉专属 Bot chat 与 v4 guard；`branch:null` 又跳过合并校验，活跃 detached QA 因而进入清理。Orca 失败后继续 Git 删除并 prune，没有检查剩余状态，导致 `Permission denied` 后目录虽残留，`.git` 和 Git/Orca 登记已丢失。
 - **规避做法**：读取完整 Orca worktree/chat 活跃快照和 Loop guard/claim/checkpoint；身份缺失、查询失败或未完成时保留。每次 apply 前重新刷新远端并验证精确 HEAD 的可达性，不能拿本地 dev 或同名远端分支短名代替。失败后不 fallback、不 force、不 prune，记录每一步的目录/`.git`/Git/Orca 前后状态，未知明确写 null。用临时 Git 仓库、临时 `--dir` 和受控 Orca 响应复现活跃/未合入/部分失败，同时保留已完成且已合入的正常放行对照。跨平台 fixture 的临时根、Git cwd 与删除边界先统一为 native realpath，保留防越界断言，覆盖同仓库目录别名及指向根外的链接，避免 macOS `/var` 与 `/private/var`、Windows 路径别名导致误判。
 
