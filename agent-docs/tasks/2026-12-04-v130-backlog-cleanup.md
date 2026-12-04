@@ -2,6 +2,8 @@
 
 日期：2026-12-04。状态：in_progress。依据：Owner 明确授权独立快速审查、合并、推送和清理；不执行旧 Loop v3 调度仪式，不修改 Loop v4 保护路径，不启动 worker 或 automation。输入为 dev `40f4d975`，业务 PR 合入后的集成基线为 `40baac9b966291db55ad86ca6ef69ad156b30abd`。包版本仍为 1.3.0，此任务不发布 npm 或部署宿主。
 
+交付 PR：[修复 #82](https://github.com/qianxi-00/dsh-paper-workbench/pull/82)。首次 CI 尚在运行时，主会话 [Loop v4 #81](https://github.com/qianxi-00/dsh-paper-workbench/pull/81) 已合入 `dev@7ddd0209826ad2e9c48161c8700859002ede615d`。本分支以 `43c4d6b` 再次同步，仅解 `package.json` 的测试清单与本次项目状态说明两处冲突：使用上游 v4 测试入口并补回配置并发用例，上游 Loop 状态段落完整保留。相对新 dev 的全部指定保护路径无 diff；新基线的全套与 CI 单独验证，不计入首次运行结果。
+
 八个业务 PR 已审查源码 diff、回归内容和六项成功 CI，均无须改动即可合入 dev：
 
 | PR | 内容 | 合并提交 |
@@ -32,7 +34,8 @@
 | `node scripts/test-layout-replay.mjs` | exit 0，包含 RPC 与表格 input 回归 |
 | `node scripts/test-ocr-cancel.mjs` | 修复前 13 PASS / 3 FAIL、exit 1；修复后 16 PASS / 0 FAIL、exit 0 |
 | `node scripts/test-search-pagination.mjs` | exit 0，包含新增 429 恢复及请求间隔检查 |
-| `npm test`（含 posttest） | exit 0，753 秒，源码 HEAD `074471371eb05851a9584d74b974958b9396f286` |
+| `npm test`（含 posttest，v4 合入前） | exit 0，753 秒，源码 HEAD `074471371eb05851a9584d74b974958b9396f286` |
+| `npm test`（含 posttest，v4 合入后） | 重新执行，结果以 PR #82 和交付报告为准 |
 
 全套中 Python PDF 质量 10/10、自检和 posttest 三项均成功；真实 arXiv/OpenAlex 查询成功。明确 SKIP 共五条：未配置 Obsidian Vault、RETRO.pdf 缺失、FlashAttention.pdf 缺失、单栏正文伪表样本缺失、未配置真实 OCR 联调。`paper_search_online` 的外网工具用例另因合成样本模式跳过；不将这些边界描述为真实环境验收。PyMuPDF 的 `fitz` 导入产生弃用警告，未导致测试失败。文档本地链接 37 个目标及 `git diff --check` 通过。
 
@@ -40,4 +43,4 @@
 
 Git 实际登记 27 个 worktree，24 个历史项已通过 `orca worktree remove --force` 删除，保留主目录、本会话和活动 Loop v4。34 个历史本地分支已删除，其中 12 个为旧 `qianxi-00/*`，当前同前缀分支保留；未合并的本地分支已先进入 bundle。按 origin/dev 祖先关系核对并带精确 lease 原子删除 28 个远端已合并分支。4 个退出/失败 worker 的残留资源已回收，另两项确认已释放。根目录误建 CON 文件已按精确路径删除，主目录 status 为空；Loop v4 内容保持独立。
 
-下一步：提交记录、推送本分支，创建指向 dev 的 PR，等待六项 CI 成功后合入；再核对核心分支 SHA、关闭 Issue #7/#8 并报告实时开放事项计数。当前尚无本次修复 PR 的 CI 或合入结论，未验证真实 OCR/VL、模型、宿主 UI、外部数据库或真实 Vault。
+远端验收：等待 PR #82 最新精确 head 的六项 CI 成功后合入，再核对核心分支 SHA、关闭 Issue #7/#8 并报告实时开放事项计数。合并和 CI 的最终状态以该 PR 的 Checks 与 GitHub 时间线为准。未验证真实 OCR/VL、模型、宿主 UI、外部数据库或真实 Vault。
