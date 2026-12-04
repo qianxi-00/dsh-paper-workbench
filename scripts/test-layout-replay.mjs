@@ -1,4 +1,4 @@
-// Public seams: persisted runLayout -> refillText/refreshTables, and rebuild-layout CLI.
+// Public seams: persisted runLayout -> refillText/refreshTables, layout.refill RPC, and rebuild-layout CLI.
 // Catches cross-batch text loss, guessed identities and writes after rejection.
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
@@ -15,7 +15,9 @@ globalThis.fetch = async () => { throw new Error('Network forbidden in replay re
 const store = await import('../lib/store.js')
 const { createLayout } = await import('../lib/layout.js')
 const { createLayoutArchive } = await import('../lib/layout-archive.js')
+const { createApi } = await import('../lib/index.js')
 const archive = createLayoutArchive({ store })
+const api = createApi()
 const repo = fileURLToPath(new URL('../', import.meta.url))
 const cli = path.join(repo, 'scripts/quality/rebuild-layout.mjs')
 const inputs = new Map()
@@ -85,11 +87,11 @@ async function legacy(id, mutate = () => {}) {
   mutate(layout)
   await archive.publishDerived(id, layout, await archive.readInput(id, layout.revision))
 }
-async function refill(f, times = 1) {
+async function refill(f, times = 1, run = () => f.runner.refillText(f.id)) {
   const before = await snapshot(f.id)
   const submissions = f.submits()
   for (let i = 0; i < times; i++) {
-    await f.runner.refillText(f.id)
+    await run()
     assert.deepEqual(content(await archive.readPublished(f.id)), f.expected)
   }
   const after = await snapshot(f.id)
@@ -331,6 +333,22 @@ try {
       const layout = await archive.readPublished(f.id)
       await fs.writeFile(store.paperFile(f.id, 'layout-data/raw/' + layout.rawRefs[0].hash + '.jsonl'), 'corrupt')
       await rejected(f)
+    })
+    // The reader's refill button: the RPC rebuilds doc.json only after a successful replay.
+    await check(`${round}: layout.refill RPC keeps legacy three-batch pages and rebuilds the document from them`, async () => {
+      const f = await fixture({ reverse: true })
+      await legacy(f.id)
+      await refill(f, 2, () => api['layout.refill']({ id: f.id }))
+      const layout = await archive.readPublished(f.id)
+      const doc = JSON.parse(await fs.readFile(store.paperFile(f.id, 'doc.json'), 'utf8'))
+      assert.equal(doc.revision, layout.revision)
+      assert.deepEqual(doc.paragraphs.map(paragraph => [paragraph.page, paragraph.text]), f.expected)
+    })
+    await check(`${round}: layout.refill RPC rejects conflicting sources before rebuilding the document`, async () => {
+      const f = await fixture()
+      const other = await archive.saveRaw(f.id, row('Conflicting current text.', 0), { page: '1-1' })
+      await legacy(f.id, layout => layout.rawRefs.push(other))
+      await rejected(f, () => api['layout.refill']({ id: f.id }))
     })
     await check(`${round}: rebuild CLI rejects ambiguous evidence before --apply writes`, async () => {
       const f = await fixture()
