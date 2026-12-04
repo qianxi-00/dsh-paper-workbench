@@ -522,7 +522,6 @@ try {
       'PYTHONUTF8',
       'PB_CI',
       'npm test',
-      'test-install-agent.mjs',
       'PB_DB_ENGINE',
       'test-db.mjs',
       'npm pack --dry-run',
@@ -532,6 +531,11 @@ try {
     for (const branch of ['dev', 'test', 'prod', 'main']) {
       ok(new RegExp('^\\s*-\\s*' + branch + '\\s*$', 'm').test(yml), 'ci.yml 缺少触发分支：' + branch)
     }
+    const pkg = JSON.parse(readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'))
+    ok(pkg.scripts?.test?.includes('scripts/run-tests.mjs'), 'package.json scripts.test 未接入 run-tests.mjs')
+    const runnerPath = path.join(REPO_ROOT, 'scripts', 'run-tests.mjs')
+    ok(existsSync(runnerPath), '缺少 scripts/run-tests.mjs')
+    ok(readFileSync(runnerPath, 'utf8').includes('scripts/test-install-agent.mjs'), 'run-tests.mjs 未包含 test-install-agent.mjs')
   })
 
   await check('.github/workflows/release.yml 语法合法且接入显式阶段与受信发布门禁', () => {
