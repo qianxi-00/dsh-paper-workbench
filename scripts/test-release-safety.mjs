@@ -879,6 +879,100 @@ try {
       runRetryFixture({ lagReads: 2 })
       runRetryFixture({ lagReads: 4 })
     })
+    check('native canary: 发布后 npm CDN 延迟可见时等待重试并通过冒烟，失败时透出原因且不泄露凭据', () => {
+      const rc = awaitableReleaseModule
+      const runCdnLagFixture = ({ viewMisses = 0, packMisses = 0 } = {}) => {
+        const dir = mkdtempSync(path.join(temp, 'cdn-lag-')), snapshot = path.join(dir, 'snapshot'), build = path.join(dir, 'build')
+        mkdirSync(snapshot); mkdirSync(build)
+        const archive = path.join(dir, 'source.tar')
+        assert.equal(commandRun('git', ['archive', '--format=tar', '--output', archive, 'HEAD'], { cwd: root }).status, 0)
+        assert.equal(commandRun('tar', ['-xf', archive, '-C', snapshot]).status, 0)
+        for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(commandRun('git', args, { cwd: snapshot }).status, 0)
+        const sha = commandRun('git', ['rev-parse', 'HEAD'], { cwd: snapshot }).stdout.trim(), tree = commandRun('git', ['rev-parse', 'HEAD^{tree}'], { cwd: snapshot }).stdout.trim()
+        const formal = JSON.parse(readFileSync(path.join(snapshot, 'package.json'))).version, canary = `${formal}-canary.94`, start = Date.parse('2026-01-01T00:00:00Z')
+        const qa = generateKeyPairSync('ed25519'), releaseKey = generateKeyPairSync('ed25519'), issuer = { repo: rc.REPO, workflow: rc.WORKFLOW, runId: 123, runAttempt: 1, sha: 'c'.repeat(40) }
+        const trustedKeys = { qa: { role: 'qa', publicKey: qa.publicKey.export({ type: 'spki', format: 'pem' }) }, release: { role: 'release', publicKey: releaseKey.publicKey.export({ type: 'spki', format: 'pem' }) } }
+        const checks = { repo: issuer.repo, sha, tree, runId: 456, workflowPath: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', jobs: rc.REQUIRED_CHECKS.map(name => ({ name, status: 'completed', conclusion: 'success', headSha: sha })) }
+        const pack = createReleaseClient().packSnapshot(snapshot, { prodSha: sha, testedTree: tree }, canary, build)
+        const qaEvidence = rc.signEnvelope('qa', { repo: issuer.repo, prodSha: sha, testedTree: tree, verdict: 'PASS', checks, commands: [{ command: 'npm test', exitCode: 0 }], observedAt: start - 1 }, { keyId: 'qa', issuer: { ...issuer, runId: 124 }, privateKey: qa.privateKey })
+        const env = { ...process.env, GH_TOKEN: 'synthetic', NPM_TOKEN: 'synthetic', RELEASE_TRUSTED_KEYS: JSON.stringify(trustedKeys), RELEASE_KEY_ID: 'release', RELEASE_PRIVATE_KEY: releaseKey.privateKey.export({ type: 'pkcs8', format: 'pem' }), GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: issuer.repo, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', GITHUB_WORKFLOW_REF: `${issuer.repo}/.github/workflows/release.yml@refs/heads/main`, GITHUB_SHA: issuer.sha, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1' }
+        const dispatchRequest = rc.dispatchIdentity({ operationId: rc.digest({ test: 'cdn-lag', viewMisses, packMisses }), phase: 'canary', ref: sha, qaRun: '124', canaryNumber: '94' })
+        Object.assign(env, { RELEASE_OPERATION_ID: dispatchRequest.operationId, RELEASE_OPERATION_KEY: dispatchRequest.operationKey, RELEASE_PHASE: 'canary', RELEASE_REF: sha, RELEASE_CANDIDATE: '', RELEASE_QA_RUN: '124', RELEASE_CANARY_NUMBER: '94' })
+        const promotionHeads = [sha, 'a'.repeat(40), 'b'.repeat(40), 'd'.repeat(40)], promotionBases = ['prod', 'test', 'dev'], promotionSources = ['test', 'dev', 'agent/fixture'], promotionBaseHeads = ['1', '2', '3'].map(s => s.repeat(40))
+        const releases = [], stored = new Map(), tags = new Map([['v0.0.1', 'e'.repeat(40)]]), registry = new Map([['0.0.1', { version: '0.0.1', name: 'dsh-paper-workbench', dist: { integrity: pack.packageIntegrity.stable } }]])
+        const sleeps = []
+        let viewPostPublish = 0, packPostPublish = 0, published = false, nextAsset = 1
+        const nativeRun = () => ({ id: 123, repository: { full_name: issuer.repo }, path: issuer.workflow, event: 'workflow_dispatch', head_branch: 'main', head_sha: issuer.sha, run_attempt: 1, display_title: dispatchRequest.marker, created_at: '2026-01-01T00:00:00Z', status: 'in_progress', conclusion: null })
+        const client = createReleaseClient({ env, clock: () => start + 1000, sleep: ms => sleeps.push(ms), run: (bin, args, options = {}) => {
+          const ok = value => ({ status: 0, stdout: typeof value === 'string' ? value : JSON.stringify(value), stderr: '' })
+          if (bin === 'gh') {
+            if (args[0] === 'run' && args[1] === 'download') { const qaDownload = args[args.indexOf('--name') + 1] === 'release-qa'; writeFileSync(path.join(args[args.indexOf('--dir') + 1], qaDownload ? 'qa.json' : 'release-request.json'), JSON.stringify(qaDownload ? qaEvidence : dispatchRequest)); return ok('') }
+            if (args[0] === 'release' && args[1] === 'upload') {
+              const target = releases.find(r => r.tag_name === args[2]), bytes = readFileSync(args[3]), id = nextAsset++, name = path.basename(args[3])
+              stored.set(id, bytes); target.assets.push({ id, name, size: bytes.length }); return ok('')
+            }
+            const endpoint = args[1], url = endpoint.split('?')[0], method = args.includes('--method') ? args[args.indexOf('--method') + 1] : 'GET', body = options.input ? JSON.parse(options.input) : null
+            let value
+            if (url.endsWith('/git/ref/heads/prod')) value = { object: { sha } }
+            else if (url.includes('/git/commits/')) { const commitSha = url.split('/').at(-1), i = promotionHeads.indexOf(commitSha); value = { sha: commitSha, tree: { sha: tree }, parents: (i >= 0 && i < 3 ? [promotionBaseHeads[i], promotionHeads[i + 1]] : ['4'.repeat(40)]).map(s => ({ sha: s })) } }
+            else if (url.includes('/commits/') && url.endsWith('/pulls')) { const i = promotionHeads.indexOf(url.split('/').at(-2)); value = [{ number: 7 + i, base: { ref: promotionBases[i] }, merge_commit_sha: promotionHeads[i], merged_at: '2026-01-01' }] }
+            else if (/\/pulls\/[789]$/.test(url)) { const i = Number(url.split('/').at(-1)) - 7; value = { number: 7 + i, merged: true, merge_commit_sha: promotionHeads[i], base: { ref: promotionBases[i], sha: promotionBaseHeads[i], repo: { full_name: issuer.repo } }, head: { ref: promotionSources[i], sha: promotionHeads[i + 1], repo: { full_name: issuer.repo } } } }
+            else if (url.includes('/actions/workflows/ci.yml/runs')) value = { workflow_runs: [{ id: 456, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: issuer.repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
+            else if (url.includes('/actions/workflows/release.yml/runs')) value = { workflow_runs: [nativeRun()] }
+            else if (url.endsWith('/actions/runs/456/jobs')) value = { jobs: checks.jobs.map(j => ({ ...j, head_sha: sha })) }
+            else if (url.endsWith('/actions/runs/123/jobs')) value = { jobs: [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }] }
+            else if (url.endsWith('/actions/runs/123')) value = nativeRun()
+            else if (url.endsWith('/actions/runs/124')) value = { ...nativeRun(), id: 124, status: 'completed', conclusion: 'success' }
+            else if (url.includes('/git/ref/tags/')) { const name = url.split('/tags/')[1], tagged = tags.get(name); value = tagged ? { ref: `refs/tags/${name}`, object: { type: 'commit', sha: tagged } } : null }
+            else if (url.endsWith('/git/refs') && method === 'POST') { tags.set(body.ref.replace('refs/tags/', ''), body.sha); value = { object: { type: 'commit', sha: body.sha } } }
+            else if (url.includes('/releases/assets/')) { const bytes = stored.get(Number(url.split('/').at(-1))); return ok(bytes.toString('utf8')) }
+            else if (/\/releases\/\d+\/assets$/.test(url)) value = releases.find(r => r.id === Number(url.split('/').at(-2))).assets
+            else if (url.endsWith('/releases') && method === 'POST') { value = { ...body, id: 99, assets: [] }; releases.push(value) }
+            else if (url.endsWith('/releases')) value = releases
+            else throw new Error(`Unexpected synthetic GitHub endpoint ${endpoint}`)
+            if (args.includes('--include')) return value === null ? { status: 1, stdout: 'HTTP/2.0 404 Not Found\n\n{}' } : ok('HTTP/2.0 200 OK\n\n' + JSON.stringify(value))
+            return ok(value)
+          }
+          if (bin === 'npm') {
+            if (args[0] === 'view') {
+              if (args.includes('dist-tags')) return ok({ latest: '0.0.1' })
+              const version = args[1].split('@')[1], meta = registry.get(version)
+              if (published && version === canary && ++viewPostPublish <= viewMisses) return { status: 1, stdout: '{"error":{"code":"E404"}}', stderr: '' }
+              return !meta ? { status: 1, stdout: '{"error":{"code":"E404"}}', stderr: '' } : ok(args.includes('dist.integrity') ? JSON.stringify(meta.dist.integrity) : meta)
+            }
+            if (args[0] === 'publish') { published = true; registry.set(canary, { name: 'dsh-paper-workbench', version: canary, dist: { integrity: pack.packageIntegrity.canary } }); return ok('') }
+            if (args[0] === 'pack' && args[1]?.startsWith('dsh-paper-workbench@')) {
+              if (++packPostPublish <= packMisses) return { status: 1, stdout: '', stderr: 'npm ERR! 404 Not Found' }
+              const dest = args[args.indexOf('--pack-destination') + 1]
+              writeFileSync(path.join(dest, path.basename(pack.files.canary)), readFileSync(pack.files.canary))
+              return ok([{ filename: path.basename(pack.files.canary) }])
+            }
+          }
+          if (bin === 'python') {
+            const real = commandRun(bin, args, options)
+            return real.status === 0 ? { ...real, stdout: 'PyMuPDF 2.2 advisory banner\n' + real.stdout } : real
+          }
+          return commandRun(bin, args, options)
+        } })
+        const runWorkflow = () => client.workflow({ phase: 'canary', ref: sha, snapshot, canaryNumber: '94', qaRun: '124' })
+        if (viewMisses >= 8) {
+          const expected = process.platform === 'win32'
+            ? /canary registry\/install\/Windows smoke failed.*registry version missing/
+            : /canary registry\/install\/Windows smoke failed.*real Windows install smoke required/
+          assert.throws(runWorkflow, expected)
+          return
+        }
+        if (process.platform === 'win32') {
+          const res = runWorkflow()
+          assert.equal(res.projection.health, 'healthy')
+          assert.equal(sleeps.length, viewMisses + packMisses)
+        } else {
+          assert.throws(runWorkflow, /canary registry\/install\/Windows smoke failed/)
+        }
+      }
+      runCdnLagFixture({ viewMisses: 2, packMisses: 1 })
+      runCdnLagFixture({ viewMisses: 8 })
+    })
   }
 } finally {
   rmSync(temp, { recursive: true, force: true })
