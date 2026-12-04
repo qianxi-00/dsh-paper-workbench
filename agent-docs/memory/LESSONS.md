@@ -1,0 +1,35 @@
+# Agent 工程教训库（LESSONS）
+
+本文件借鉴 `yetone/magpie` 的复盘机制，记录 Close 开发、QA 返工、发布验证与运维排查中暴露的真实工程教训。
+
+- **写入时机**：每次 Close 任务（开发返工、QA FAIL 或发版踩坑）结束时，随该任务的 PR 一并追加或更新 `Seen` 计数与证据。
+- **晋升规则**：同一根因在 **≥ 3 个不同日期/任务** 反复出现时，由 `leader` 提炼为硬规则晋升写入根 [AGENTS.md](../../AGENTS.md)，并在本条标注 `Graduated`。
+
+---
+
+## 活跃教训记录
+
+### L-001：取消信号（AbortSignal）必须贯穿主路径与所有降级/补页分支
+- **Seen**：2（2026-11-26 #12；2026-12-04 baseline QA3）
+- **现象**：主 OCR 路径已支持 `AbortSignal`，但 `lib/layout.js` 启用 VL 补页降级时未向 VL `submit`/`poll`/`fetch` 透传 `signal`，导致取消后请求挂起。
+- **规避做法**：修改任何带重试、降级或 fallback 的异步流程时，grep 该函数所有子调用并验证取消信号全链透传，测试需覆盖降级分支而非只测主路径。
+
+### L-002：Actions 定时清理必须同时识别 `workflow_dispatch` 与 `tag push` 两种发布形态
+- **Seen**：1（2026-12-04 Loop v4 审计）
+- **现象**：`scripts/cleanup-actions.mjs` 原先只按 `publishedReleaseTags.has(head_branch)` 保留 Release run，忽略了 `release.yml` 改为 `main` 上 `workflow_dispatch` 后的 24h 灰度链路，存在凌晨误删 `qa`/`canary` 证据产物的风险；且工作流未合入默认分支 `main` 时定时任务不会运行。
+- **规避做法**：任何依赖 GitHub `schedule` 的工作流必须在 `main` 上核验激活状态；清理策略按 14 天时间窗保护 `main` 上的 `workflow_dispatch` Release 链路。
+
+### L-003：`billion-context` 模型条目留空会静默回退到全局 650K 窗口
+- **Seen**：2（2026-12-02 9 次星驰 100 轮 400 报错；2026-12-04 `/__bili/stats` 实测）
+- **现象**：`billion-context.json` 中 `"xingchiapi/gpt-6.1-sol": {}` 为空，导致实际窗口回退为 `650000`（75% = 487.5K 才折叠），短回复高轮数会话在触发折叠前即撞上上游 100 轮上限。
+- **规避做法**：新增或切换上游模型别名时，必须在 `billion-context.json` 的 `http://127.0.0.1:3425` 与 `http://127.0.0.1:3425/v1` 下同时显式配置较小折叠窗口（如 `200000`）并通过 `/__bili/config` 与 `/__bili/stats` 实测确认，同时在长任务中保留 70 轮 checkpoint 换会话兜底。
+
+### L-004：本地状态机不得把编排仪式放大到超过模型单会话承受上限
+- **Seen**：2（2026-12-01/02 Loop v3 多次卡死与 marker/digest 冲突；2026-12-04 架构重构）
+- **现象**：Loop v3 的 1,576 行 CAS/intent/reconcile/digest 仪式导致单轮推进消耗 60–90 轮对话，且极易因旧格式报告或同轮 marker 碰撞永久阻塞；同时缺乏 worktree/分支自动清理，累积出 28 个 worktree 与 37 条本地分支。
+- **规避做法**：以 GitHub Issue/PR/CI 为业务真相源，本机工具（`scripts/loop/v4.mjs`）只保留极简认领锁、并发守卫（≤ 6）、checkpoint 交接和受控发布接缝；每次 Close 合并后必须由 Leader 触发带红线的自动清理。
+
+### L-005：Windows 环境下严禁在 Git Bash 中将交互凭据提示重定向或落盘为 `CON`
+- **Seen**：1（2026-11-18 遗留，2026-12-04 清理）
+- **现象**：仓库根目录曾因 POSIX 工具向 Windows 保留设备名 `CON` 写入凭据提示而残留 69 字节普通文件，常规命令无法删除。
+- **规避做法**：所有脚本子进程固定设置 `GH_PROMPT_DISABLED=1`、`GIT_TERMINAL_PROMPT=0`、`shell: false`；若遇保留名文件需通过 `\\?\` 扩展路径清理。

@@ -35,7 +35,8 @@
 | 中文版 PDF 与补译任务 | [zhpdf.js](lib/zhpdf.js)、[zhpdf-jobs.js](lib/zhpdf-jobs.js)、[pdf_tool.py](assets/pdf_tool.py) | [v6](docs/v6-zhpdf.md)；[生成测试](scripts/test-zhpdf.mjs)、[持久任务测试](scripts/test-zhpdf-jobs.mjs) |
 | 讲解、Agent 工具、工作区技能、Obsidian | [explain.js](lib/explain.js)、[tools.js](lib/tools.js)、[workspace-skills.js](lib/workspace-skills.js)、[obsidian.js](lib/obsidian.js) | [工作区模板](assets/workspace-skills/)；[讲解与技能测试](scripts/test-explain-skills.mjs)、[Obsidian 测试](scripts/test-obsidian.mjs) |
 | 检索、订阅、代理与浏览历史 | [arxiv.js](lib/arxiv.js)、[net.js](lib/net.js)、[history.js](lib/history.js) | [检索分页测试](scripts/test-search-pagination.mjs)、[代理测试](scripts/test-net-proxy.mjs)、[历史测试](scripts/test-browse-history.mjs)、[缓存安全测试](scripts/test-feed-cache-security.mjs) |
-| 安装、自检、维护与发布 | [安装器](scripts/install-agent.mjs)、[自检核心](lib/doctor.js)、[文库审计](scripts/audit-library.mjs)、[批量版面](scripts/batch-layout.mjs) | [CI](.github/workflows/ci.yml)、[发布流水线](.github/workflows/release.yml)；[安装测试](scripts/test-install-agent.mjs)、[发布安全测试](scripts/test-release-safety.mjs) |
+| 安装、自检、维护与发布 | [安装器](scripts/install-agent.mjs)、[自检核心](lib/doctor.js)、[发布控制器](scripts/release-candidate.mjs)、[Actions 清理](scripts/cleanup-actions.mjs)、[文库审计](scripts/audit-library.mjs) | [CI](.github/workflows/ci.yml)、[发布流水线](.github/workflows/release.yml)、[定时清理](.github/workflows/cleanup-actions.yml)；[安装测试](scripts/test-install-agent.mjs)、[发布安全测试](scripts/test-release-safety.mjs)、[保留测试](scripts/test-actions-retention.mjs) |
+| Loop v4 闭环、记忆、清理与市场 PR | [轻量引擎](scripts/loop/v4.mjs)、[环境边界](scripts/loop/env.mjs)、[自动清理](scripts/loop/cleanup.mjs)、[市场 PR](scripts/loop/market.mjs) | [Loop 指南](agent-docs/loop/README.md)、[Open 防重账本](agent-docs/memory/open-ledger.md)、[工程教训库](agent-docs/memory/LESSONS.md)；[Loop v4 测试](scripts/test-loop-v4.mjs)、[环境测试](scripts/test-loop-env.mjs)、[发布接缝测试](scripts/test-loop-release.mjs) |
 
 ## 4. 状态、身份与持久化
 
@@ -118,7 +119,7 @@ export PYTHONUTF8=1 PB_FORCE_SYNTH_SAMPLE=1 PADDLE_OCR_TOKEN=
 npm test
 ```
 
-- `npm test` 还会自动执行 `posttest`，包含中文 PDF 任务和批量版面回归；不维护易过期的测试套件总数。按改动先跑对应脚本，相关检查通过后再按范围跑全套。
+- `npm test` 内置了 Loop v4 引擎/环境/发布接缝回归（`test-loop-v4`、`test-loop-env`、`test-loop-release`），并会自动执行 `posttest`（含 `test-distribution`、`test-zhpdf-jobs`、`test-batch-layout`）；不维护易过期的测试套件总数。按改动先跑对应脚本，相关检查通过后再按范围跑全套。运行 Loop 脚本测试必须传入临时 `--dir`，严禁污染默认运行态目录 `~/loop/dsh-paper-workbench/v4`。
 - 环境诊断用 `npm run doctor`；独立假模型调试用 `npm run dev:mock`。后者仅在未显式配置数据目录时默认使用临时库，启动前仍检查 `DSH_PAPER_WORKBENCH_DATA`。独立服务器不证明 DSH 认证与原生会话接入成功。
 - 全套中部分 arXiv/OpenAlex 用例会联网，失败可能记 SKIP；真实 OCR、真实 Vault 和本机论文样本也可能跳过。逐项阅读跳过原因，不将 exit 0 等同于所有外部能力已验收。
 - 原生会话测试使用假宿主/轻量 DOM，数据库协议测试使用模拟服务；Python 质量测试真实执行 PyMuPDF，但主要使用合成 PDF。当前宿主 Factory、真实上传回执、模型附件、实际数据库及云版面分别需要对应环境验证。
@@ -131,28 +132,33 @@ npm test
 
 | 分类 | 入口与用途 |
 | --- | --- |
-| memory | [架构与源码索引](agent-docs/memory/architecture.md)、[项目状态与证据](agent-docs/memory/project-state.md)：稳定事实、决策依据、已知边界 |
-| plans | [计划规则](agent-docs/plans/README.md)：多步骤工作的范围、依赖、方案与验收；[本轮计划](agent-docs/plans/2026-11-20-agent-docs-and-release-audit.md) |
+| memory | [架构与源码索引](agent-docs/memory/architecture.md)、[项目状态与证据](agent-docs/memory/project-state.md)、[Open 防重账本](agent-docs/memory/open-ledger.md)、[工程教训库](agent-docs/memory/LESSONS.md)：稳定架构、当前基线、防重与持续演进教训 |
+| loop | [Loop v4 指南](agent-docs/loop/README.md)、[Leader 手册](agent-docs/loop/leader.md)、[运维速查](agent-docs/loop/operations.md)：6 Bot 角色契约、并发守卫、100 轮双保险、自动清理与市场 PR 流程 |
+| plans | [计划规则](agent-docs/plans/README.md)：多步骤工作的范围、依赖、方案与验收 |
 | tasks | [任务规则](agent-docs/tasks/README.md)、[维护 backlog](agent-docs/tasks/2026-11-20-maintenance-backlog.md)：状态、阻塞、下一步、验证与交付证据 |
-| handoffs | [交接规则](agent-docs/handoffs/README.md)、[接手快照](agent-docs/handoffs/2026-11-20-project-onboarding.md)：跨会话所需的当前目标、分支、未完事项和引用 |
+| handoffs | [交接规则](agent-docs/handoffs/README.md)、[接手快照](agent-docs/handoffs/2026-11-20-project-onboarding.md)：历史及跨会话接手入口 |
 | operations | [仓库、市场与发布运维](agent-docs/operations/release-and-distribution.md)：远端目录、收录渠道、CI/CD、打包和安装部署 |
 
+- **工作记忆闭环**：`open-a`/`open-b` 启动前必读 [open-ledger.md](agent-docs/memory/open-ledger.md) 与 [LESSONS.md](agent-docs/memory/LESSONS.md)（同时查看 `dev` 与固定滚动分支 `agent/loop-memory`）。Close 教训随业务 PR 一并合入 `dev`；Open 账本每轮写入 `agent/loop-memory`，由 `leader` 每日汇总提一次 PR 合入 `dev`（避免每 2 小时刷爆 6 矩阵 CI）。同一根因在 `LESSONS.md` 累计出现 **≥ 3 次**时，由 `leader` 提 PR 晋升为本文件硬规则。
 - 跨会话或多阶段工作记录计划和任务；简单修改可补现有条目。稳定文件用固定名称，阶段记录用 `YYYY-MM-DD-topic.md`。完成时补命令、退出码、跳过项和交付位置；修复后更新当前状态。
 - 事实、静态推断和待验证项分开，注明日期、分支/提交及来源。根指南保留约束与入口，详细事实只在对应文档维护，避免重复和历史堆积。
 - 旧 [docs/plans](docs/plans/) 保留历史入口，新计划放新目录；接口契约仍归 docs，用户指南和 CHANGELOG 保持各自职责。不得把本目录自动部署进论文工作区。
-- 只保存可公开资料，不存凭据、个人路径、聊天全文、论文正文、文库备份、日志转储或临时产物。当前 npm 白名单不含本目录，Git 同步与 npm 打包分别核对；源码安装仍可能带入这些公开文件。
+- 只保存可公开资料，不存凭据、聊天全文、论文正文、文库备份、日志转储或临时产物；文档路径优先使用仓库相对路径或 `~` 脱敏写法。当前 npm 白名单不含本目录，Git 同步与 npm 打包分别核对；源码安装仍可能带入这些公开文件。
 
 ## 9. 宿主加载、Git、市场与发布
 
 - 查明插件通过 link 还是 copy 安装，确认运行进程实际加载的目录。静态阅读器文件通常刷新视图即可生效；服务端和客户端模块需重新加载 bundle 或重启宿主，再在现有 DSH 地址验证。
 - 兼容依据是当前公开服务接口与能力检测。可选服务缺席时走已有 fallback，宿主认证缺席时拒绝访问；涉及 DSH API 先核对当前版本文档，不从仓库路径推断宿主安装布局。
 - 核心分支为 `dev`、`test`、`prod`、`main`，合并方向 `dev → test → prod → main`；`main` 展示稳定发布。日常从 dev 开临时 `agent/<topic>`，不直接向 test/prod/main 提交。提交前核对身份 `Qian Xi <1964055097@qq.com>`，使用语义化前缀说明目的或根因。
-- 本仓库 [CI](.github/workflows/ci.yml) 对四核心分支的 push、目标为这些分支的 PR 和手动运行执行三系统 × Node 20/22 验证。仅 push `agent/*` 不触发该 push CI；文档合入 dev 也会验证。
-- [Release](.github/workflows/release.yml) 仅接受 trusted main 上显式 `workflow_dispatch`，固定 phase、完整 prod SHA/tree、六项最新原生 CI 与持久 operation tuple；独立受保护的 release-qa/release 签发角色和父操作者 pinned public trust 共同校验证据。发布必须有 NPM_TOKEN，缺失即失败；严格 `X.Y.Z-canary.N` 先发布 npm canary/GitHub prerelease，真实 registry integrity、安装及 Windows smoke 通过才开始 86400 秒观察，后续 Close 探针续接。stable 从同一业务快照重打包（仅允许版本元数据差异），核验实际 tag commit/annotated dereference，prod→main 与 stable registry/GitHub/tag 证明齐备后才关闭 Issue。Owner 已核实四核心分支 PR-required、六项 strict checks 与管理员约束，单 owner 的零审批数为刻意配置；本地测试不代替服务端保护、真实发布、安装或 24h 验收，部署前提见[发布运维](agent-docs/operations/release-and-distribution.md)。
-- **分发检查**：涉及市场登记、版本同步或收录结论时，先读 [发布运维](agent-docs/operations/release-and-distribution.md#四源检查与后续版本维护)，再运行其中的只读检查。各源登记方式、当前证据及恢复条件集中维护在那里。
-- 包发布、市场索引刷新、用户机器安装与宿主重载分别验证。当前工作流没有自动更新第三方目录或部署用户 profile 的步骤；一行安装器和本地安装器的来源、版本锁定、link/copy 与校验范围见发布运维。
-- 临时分支合并后清理自身 worktree 和本地/远端临时分支，保留用户未合并工作。推送先确认 Git Forge 授权及任务范围；提交、同步文档、版本发布与本机安装分别按用户授权执行。
+- **Loop v4 自动迭代闭环**：由 Orca 两个每 2 小时定时入口（`Open` / `Close`，`0 */2 * * *` `Asia/Shanghai`，每次新开会话）驱动 6 个固定 Bot 槽位（`leader` / `open-a` / `open-b` / `close` / `close-qa` / `close-release`），详细操作见 [Loop v4 指南](agent-docs/loop/README.md)。
+  - **模型、思考与并发硬约束**：所有 Bot、定时入口与子 worker 统一锁定 `codex` + `xingchiapi/gpt-6.1-sol` + **`xhigh`**；针对上游 10 并发限制，[v4.mjs](scripts/loop/v4.mjs) 将 Loop 总并发硬限在 **≤ 6**（留 4 槽给人工日常与重试），**全面禁止角色内部嵌套拉起 subagent**。
+  - **100 轮上限双保险**：代理层 `billion-context` 为 `xingchiapi/gpt-6.1-sol` 显式配置 `200000` 积极折叠窗口与 3 个备用摘要目标；引擎层支持在接近 70 轮或撞上游 `400` 限制时执行 `v4.mjs checkpoint` 落盘交接，由新 `xhigh` 会话无缝续跑。
+  - **自动清理安全红线**：Close PR 合并后由 `leader` 自动执行 [cleanup.mjs](scripts/loop/cleanup.mjs) 清理已合并 Loop worktree、本地/远端分支并回收退出态 Orca worker，每日巡检扫尾。**严禁硬删**未合并分支、非 Loop 前缀（非 `agent/` / `qianxi-00/loop-`）分支、活跃 worker 占用目录或含未提交源码改动的脏 worktree（一律跳过并置顶告警）。
+- 本仓库为公开开源项目，[CI](.github/workflows/ci.yml) 对四核心分支的 push、目标为这些分支的 PR 和手动运行执行三系统 × Node 20/22 六矩阵验证（含 `test-actions-retention.mjs`）。标准 runner 分钟数免费不限额，主要受并发上限（Free 计划总并发 20、**`macos-latest` 最多 5 并发**）与存储/API 速率限制约束。[cleanup-actions.yml](.github/workflows/cleanup-actions.yml) 每日清理历史 run/artifact/cache（保留 14 天内 `main` 上的 `workflow_dispatch` Release 链路以保护 24h 灰度证据），须合入默认分支 `main` 才会按 schedule 生效。仅 push `agent/*` 不触发 push CI。
+- [Release](.github/workflows/release.yml) 仅接受 trusted `main` 上显式 `workflow_dispatch`，固定 phase、完整 prod SHA/tree、六项最新原生 CI 与持久 operation tuple；独立受保护的 `release-qa` / `release` 签发角色和父操作者 pinned `RELEASE_TRUSTED_KEYS` 共同校验证据。发布必须有 `NPM_TOKEN`，缺失即失败；严格 `X.Y.Z-canary.N` 先发布 npm `canary` / GitHub prerelease，真实 registry integrity、安装及 Windows smoke 通过才开始 86,400 秒观察，后续每 2h Close 探针续接。`stable` 从同一业务快照重打包（仅允许 `package.json.version` 元数据差异），核验实际 tag commit / annotated dereference，`prod→main` 与 stable registry/GitHub/tag 证明齐备后才关闭 Issue。
+- **插件市场自动更新与四源检查**：仅 **Minor / Major 正式版**（如 `1.3.0`、`1.4.0`；Patch 默认跳过）在 `verify-close` 核验通过后，由 `close-release` 在本机运行 [market.mjs](scripts/loop/market.mjs) 自动向 **Awesome DSH Plugin** 提更新 PR（若 `GH_TOKEN` 缺跨仓提 PR 权限，自动退化为推送 fork 分支并输出一键 compare 链接），同时运行 `npm run distribution:check` 四源只读检查并探测 Bruce `≥ 5 stars` 门槛。各源登记方式与恢复条件见 [发布运维](agent-docs/operations/release-and-distribution.md#四源检查与后续版本维护)。
+- 包发布、市场索引刷新、用户机器安装与宿主重载分别验证。临时分支合并后由自动清理或人工按安全红线清理自身 worktree 与本地/远端分支，保留用户未合并工作。推送、发版与本机安装分别按用户授权执行。
 
 ## 10. 当前状态与验证记录
 
-日期化基线、已知风险、真实验收边界和来源统一保存在 [项目状态](agent-docs/memory/project-state.md)，可执行后续项在 [维护任务](agent-docs/tasks/2026-11-20-maintenance-backlog.md)。涉及版面重建、取消/VL、原生 UI 或发行渠道时先核对相应条目及源码；历史通过记录不能替代本次变更的验证。
+日期化基线、已知风险、真实验收边界与持续演进的工作记忆分别保存在 [项目状态](agent-docs/memory/project-state.md)、[Open 防重账本](agent-docs/memory/open-ledger.md)、[工程教训库](agent-docs/memory/LESSONS.md) 与 [Loop v4 指南](agent-docs/loop/README.md)；历史及持续待办见 [维护任务](agent-docs/tasks/2026-11-20-maintenance-backlog.md)。历史通过记录不能替代本次变更的验证。
