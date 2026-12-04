@@ -1885,6 +1885,8 @@ async function loadHealth() {
 
 /** 切论文前只摘除旧界面的 SSE 观察监听（绝不取消后台持续翻译），旧结果不再写当前 state。 */
 function abortPaperWork() {
+  // 自检仍可在后台保存原论文报告；新代次不继承旧请求的忙状态。
+  state.reviewBusy = false
   state.translateTask += 1
   state.translateDetached = true
   if (state.translateAbort) {
