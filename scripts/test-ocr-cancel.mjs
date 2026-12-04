@@ -81,7 +81,7 @@ function downloadAbortableFetch(counter) {
 }
 
 // Keep runner, OCR helpers, parsing and archive real; replace only PDF/transport I/O.
-async function layoutFixture(blockedStage) {
+async function layoutFixture(blockedStage, supplementary = false) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pb-layout-cancel-'))
   const pdfPath = path.join(root, 'input.pdf')
   await fs.writeFile(pdfPath, 'Synthetic PDF consumed only by the fixture adapter')
@@ -100,15 +100,15 @@ async function layoutFixture(blockedStage) {
     },
   }
   const calls = []
-  let phase, blocking = false, seed = true, release = () => {}, notify
+  let phase, vl = false, blocking = false, seed = true, release = () => {}, notify
   const entered = new Promise(resolve => { notify = resolve })
   const fetchImpl = async (url, init) => {
-    const body = phase === 'submit' ? { data: { jobId: 'fixture-job' } }
-      : phase === 'poll' ? { data: { state: 'done', resultUrl: { jsonUrl: 'https://fixture.invalid/result' } } }
-        : { result: { layoutParsingResults: [{ prunedResult: {
-          page_index: 0, width: 600, height: 800,
+    const body = phase.endsWith('submit') ? { data: { jobId: vl ? 'fixture-vl-job' : 'fixture-job' } }
+      : phase.endsWith('poll') ? { data: { state: 'done', resultUrl: { jsonUrl: 'https://fixture.invalid/result' } } }
+        : { result: { layoutParsingResults: Array.from({ length: supplementary && seed ? 2 : 1 }, (_, index) => ({ prunedResult: {
+          page_index: index, width: 600, height: 800,
           parsing_res_list: [{ block_label: 'text', block_content: seed ? 'Previous layout.' : 'Current layout.', block_bbox: [20, 40, 580, 70] }],
-        } }] } }
+        } })) } }
     const response = textResponse(JSON.stringify(body))
     if (!blocking || phase !== blockedStage) return response
     notify()
@@ -120,12 +120,13 @@ async function layoutFixture(blockedStage) {
     })
   }
   const invoke = (stage, helper, options) => {
-    phase = stage
-    calls.push({ stage, signal: options.signal })
+    if (stage === 'submit') vl = options.model === 'PaddleOCR-VL-1.6'
+    phase = (vl ? 'vl-' : '') + stage
+    calls.push({ stage: phase, signal: options.signal })
     return helper({ ...options, fetchImpl, maxRetries: 0 })
   }
   const runner = createLayout({ store, pdf: { async callTool(command, input) {
-    if (command === 'info') return { pages: 1, sizes: [{ n: 1, w: 600, h: 800 }] }
+    if (command === 'info') return { pages: supplementary ? 2 : 1, sizes: [{ n: 1, w: 600, h: 800 }, { n: 2, w: 600, h: 800 }] }
     if (command === 'split') { await fs.writeFile(input.out, 'fixture part'); return { ok: true } }
     if (command === 'page_lines') return { lines: [] }
     throw new Error('Unexpected PDF command: ' + command)
@@ -347,6 +348,36 @@ async function run() {
         assert.deepEqual(f.calls.map(call => call.stage), stage === 'submit' ? ['submit', 'poll', 'fetch'] : ['poll', 'fetch'])
         assert.deepEqual(resumed.blocks.map(block => block.text), ['Current layout.'])
         assert.equal(await f.runner.readPartial('fixture'), null)
+      } finally {
+        clearTimeout(timer)
+        controller.abort()
+        f.release()
+        await work
+        await fs.rm(f.root, { recursive: true, force: true })
+      }
+    })
+  }
+
+  for (const stage of ['submit', 'poll', 'fetch']) {
+    await check('runLayout：VL ' + stage + ' 中取消立即结束且不发布补页结果', async () => {
+      const f = await layoutFixture('vl-' + stage, true)
+      const controller = new AbortController()
+      const work = f.runner.runLayout('fixture', { signal: controller.signal, resume: false, maxCloudPages: 1 })
+        .then(value => ({ value }), error => ({ error }))
+      let timer
+      try {
+        assert.equal(await Promise.race([f.entered.then(() => true), work]), true, '没有到达 VL 阶段')
+        controller.abort()
+        const outcome = await Promise.race([work, new Promise(resolve => { timer = setTimeout(() => resolve({ pending: true }), 1000) })])
+        assert.equal(outcome.pending, undefined, '取消后 VL ' + stage + ' 仍挂起')
+        assert.match(outcome.error?.message || '', /已取消/)
+        const stages = ['submit', 'poll', 'fetch']
+        assert.deepEqual(f.calls.map(call => call.stage), [...stages, ...stages.slice(0, stages.indexOf(stage) + 1).map(value => 'vl-' + value)])
+        assert.ok(f.calls.every(call => call.signal === controller.signal), 'VL 必须透传 caller 的同一个 signal')
+        assert.deepEqual(await f.runner.readLayout('fixture'), f.before)
+        assert.equal(await fs.readFile(f.store.paperFile('fixture', 'layout-data/current.json'), 'utf8'), f.pointer)
+        assert.equal(await fs.readFile(f.store.paperFile('fixture', 'layout.json'), 'utf8'), f.projection)
+        assert.deepEqual((await f.runner.readPartial('fixture')).pages.map(page => page.n), [1], '保留已完成主模型页')
       } finally {
         clearTimeout(timer)
         controller.abort()
