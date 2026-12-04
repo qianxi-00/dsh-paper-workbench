@@ -12,7 +12,7 @@
 ### L-012：清理必须证明会话静止、精确 HEAD 已合入及任务完成，失败后逐项记录实际副作用
 - **Seen**：1（2026-12-05 #107）
 - **现象**：cleanup 只查询旧 worker dispatch，漏掉专属 Bot chat 与 v4 guard；`branch:null` 又跳过合并校验，活跃 detached QA 因而进入清理。Orca 失败后继续 Git 删除并 prune，没有检查剩余状态，导致 `Permission denied` 后目录虽残留，`.git` 和 Git/Orca 登记已丢失。
-- **规避做法**：读取完整 Orca worktree/chat 活跃快照和 Loop guard/claim/checkpoint；身份缺失、查询失败或未完成时保留。每次 apply 前重新刷新远端并验证精确 HEAD 的可达性，不能拿本地 dev 或同名远端分支短名代替。失败后不 fallback、不 force、不 prune，记录每一步的目录/`.git`/Git/Orca 前后状态，未知明确写 null。用临时 Git 仓库、临时 `--dir` 和受控 Orca 响应复现活跃/未合入/部分失败，同时保留已完成且已合入的正常放行对照。
+- **规避做法**：读取完整 Orca worktree/chat 活跃快照和 Loop guard/claim/checkpoint；身份缺失、查询失败或未完成时保留。每次 apply 前重新刷新远端并验证精确 HEAD 的可达性，不能拿本地 dev 或同名远端分支短名代替。失败后不 fallback、不 force、不 prune，记录每一步的目录/`.git`/Git/Orca 前后状态，未知明确写 null。用临时 Git 仓库、临时 `--dir` 和受控 Orca 响应复现活跃/未合入/部分失败，同时保留已完成且已合入的正常放行对照。跨平台 fixture 的临时根与删除边界先统一为 realpath，保留防越界断言，避免 macOS `/var` 与 `/private/var` 别名导致误拒绝。
 
 ### L-001：取消信号（AbortSignal）必须贯穿主路径与所有降级/补页分支
 - **Seen**：2（2026-11-26 #12；2026-12-04 baseline QA3）
@@ -68,3 +68,8 @@
 - **Seen**：1（2026-12-04 #103 C；`scripts/fixtures/store-consistency.mjs`）
 - **现象**：同篇删除最后一条标注或清空后，DB 已空而 notes 镜像尚旧；并发 list/doc.get 将零行误判为未迁移，重新导入已删除标注。镜像写失败或旧笔记写入使问题跨重启延续。
 - **规避做法**：按论文串行化迁移、CRUD 和笔记写入，以独立持久标记区分未迁移与合法空库；删除前也完成合法旧 notes 首次迁移。只有 ENOENT 可视为空笔记，读取/解析失败不能写迁移标记，标记未持久化前不能删除。保留镜像兼容和跨篇并发，回归核对 DB、notes、重复读取和新进程，覆盖读先/删先、首次迁移、编辑与镜像故障。
+
+### L-013：失败降级保留来源身份，内容键与实例定位各自校验
+- **Seen**：1（2026-12-05 #98；`scripts/test-doc-recovery.mjs`、`scripts/test-reader-bridge.mjs`）
+- **现象**：PDF 换源后抽取失败仍用旧正文生成新指纹缓存，解除故障及重启后持续读旧文；重复段落共用译文内容 hash 时，批注渲染、跳转和清除也误按 hash 扩散到其他实例。
+- **规避做法**：提取失败时返回旧文档及旧身份并标 stale，不持久化新身份；没有可用旧文档则报错，普通读取可重试恢复。译文继续共用内容键，批注统一按已确认的 block/page/section 及复核状态解析唯一实例；歧义保留摘录和备注，回原页提示复核。回归覆盖磁盘与重启、同页重复、译文重绘及删除入口，并用真实浏览器补充保存和跳转证据。
