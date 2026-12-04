@@ -137,6 +137,29 @@ export async function checkStoreConsistency(test, store, api) {
       })
     }
   }
+  await test('legacy migration retries unreadable notes and never deletes before its marker is durable', async () => {
+    for (const fault of ['notes-read', 'notes-parse', 'marker-write']) {
+      const id = `annotation-migration-${fault}`
+      await store.addPaper({ id, title: id })
+      await store.writeNotes(id, { highlights: [], annotations: [ann(id)] })
+      const method = fault.startsWith('notes') ? 'readFile' : 'writeFile'
+      const original = fs[method]
+      fs[method] = async (file, ...args) => {
+        if (fault.startsWith('notes') ? String(file) === store.paperFile(id, 'notes.json')
+          : String(file).startsWith(store.paperFile(id, 'annotations-db.json') + '.tmp-')) {
+          if (fault === 'notes-parse') return '{'
+          throw Object.assign(new Error('SYNTHETIC_MIGRATION_IO'), { code: 'EACCES' })
+        }
+        return original(file, ...args)
+      }
+      try { await assert.rejects(api['annotations.clear']({ id }), fault === 'notes-parse' ? SyntaxError : { code: 'EACCES' }) }
+      finally { fs[method] = original }
+      await assert.rejects(fs.stat(store.paperFile(id, 'annotations-db.json')), { code: 'ENOENT' })
+      assert.equal((await store.readAnnotations(id))[0].note, ann(id).note)
+      assert.equal((await api['annotations.clear']({ id })).cleared, 1)
+      assert.deepEqual(await store.readAnnotations(id), [])
+    }
+  })
   await test('legacy notes migrate once; saved edits and intentional empty DB survive stale mirror/reload', async () => {
     const id = 'annotation-legacy'
     await store.addPaper({ id, title: id })
