@@ -1454,7 +1454,11 @@ def self_test():
     started = time.perf_counter()
     if fitz is None:
         return fail("缺少 PyMuPDF(fitz)，请先安装：python -m pip install PyMuPDF")
-    base = Path(tempfile.gettempdir())
+    with tempfile.TemporaryDirectory(prefix="pb-selftest-") as tmpdir:
+        return _run_self_test(Path(tmpdir), started)
+
+
+def _run_self_test(base, started):
     sample = base / "pb-selftest-sample.pdf"
     try:
         _build_sample_pdf(sample)
