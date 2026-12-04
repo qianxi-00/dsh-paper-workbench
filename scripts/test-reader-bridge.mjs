@@ -77,7 +77,7 @@ class Element {
   getBoundingClientRect() { return { left: 30, top: 80 } }
 }
 
-async function fixture(search = '?embed=1&native=1') {
+async function fixture(search = '?embed=1&native=1', transport = async () => undefined) {
   const body = new Element('body'); const html = new Element('html'); html.append(body)
   const app = new Element(); app.id = 'app'; const toast = new Element(); toast.id = 'toast'; body.append(app, toast)
   const document = Object.assign(new Element('document'), { body, documentElement: html, createElement: tag => new Element(tag), createTextNode: text => new Element('#text', text), getElementById: id => html.querySelector('#' + id) })
@@ -90,6 +90,8 @@ async function fixture(search = '?embed=1&native=1') {
   const values = new Map()
   const fetch = async (url, init = {}) => {
     const args = init.body ? JSON.parse(init.body) : {}; requests.push({ url, args })
+    const intercepted = await transport(url, init)
+    if (intercepted !== undefined) return intercepted
     if (url === '/paper-workbench/ai/translate') return { ok: true, headers: { get: () => 'text/event-stream' }, body: { getReader: () => ({ read: async () => ({ done: true }) }) } }
     const method = url.split('/api/')[1]
     const data = {
@@ -477,5 +479,137 @@ await check('compare typography renders algorithm box, equationNumber, footnote 
   const updated = mergeUiState(merged, { dark: 2 })
   assert.equal(updated.dark, 2)
 })
+
+await check('opening another paper removes the previous actionable annotation popover', async () => {
+  const f = await fixture()
+  await f.open(paper.id)
+  f.api.openAnnotationPopover({ id: 'old-a', paragraphKey: 'hash-one', quote: 'First', note: 'A draft', kind: 'comment' })
+  assert.ok(f.document.querySelector('.ann-popover'))
+  await f.open(other.id)
+  assert.equal(f.document.querySelector('.ann-popover'), null, 'old A popover must not remain actionable under B')
+})
+
+// Exercise real annotation persistence; only the response timing/platform is doubled.
+const { mkdtemp, rm } = await import('node:fs/promises')
+const os = await import('node:os')
+const path = await import('node:path')
+const dataRoot = await mkdtemp(path.join(os.tmpdir(), 'pb-reader-annotations-'))
+process.env.DSH_PAPER_WORKBENCH_DATA = dataRoot
+process.env.PYTHONUTF8 = '1'
+process.env.PB_FORCE_SYNTH_SAMPLE = '1'
+process.env.PADDLE_OCR_TOKEN = ''
+const store = await import('../lib/store.js')
+const { createApi } = await import('../lib/index.js')
+const { closeDb } = await import('../lib/db.js')
+const annotationApi = createApi()
+const response = value => ({ ok: true, json: async () => ({ ok: true, value }) })
+const annotation = (id, paragraphKey, quote, note) => ({ id, paragraphKey, quote, note, kind: 'comment', target: 'orig', startOffset: 0, endOffset: quote.length, page: 1 })
+const annA = annotation('ann-a', 'hash-one', 'First', 'A private note')
+const annB = annotation('ann-b', 'hash-b-unrelated', 'Unrelated', 'B original note')
+const ids = items => Array.from(items, item => item.id).sort()
+
+try {
+  for (const meta of [paper, other]) await store.addPaper({ ...meta, srcPath: '' })
+  async function mutationCase(operation, timing, fail = false) {
+    await store.clearAnnotations(paper.id)
+    await store.clearAnnotations(other.id)
+    await store.saveAnnotations(paper.id, annA)
+    await store.saveAnnotations(other.id, annB)
+    let release, reached
+    const gate = new Promise(resolve => { release = resolve })
+    const started = new Promise(resolve => { reached = resolve })
+    let held = false
+    const f = await fixture('?embed=1&native=1', async (url, init) => {
+      const method = String(url).split('/api/')[1]
+      const args = init.body ? JSON.parse(init.body) : {}
+      if (method === 'doc.get') return response({
+        doc: args.id === other.id ? { ...doc, revision: 'revision-b', paragraphs: [{ ...doc.paragraphs[0], hash: 'hash-b-unrelated', text: 'Unrelated paper B content.' }] } : structuredClone(doc),
+        trans: { entries: {} }, annotations: await store.readAnnotations(args.id), studyNotes: [],
+      })
+      if (!method?.startsWith('annotations.')) return undefined
+      const hold = !held && args.id === paper.id
+      if (hold) held = true
+      // Include an in-flight request that executes only after navigation.
+      if (hold && timing === 'execute-after-switch') { reached(); await gate }
+      const failed = fail && args.id === paper.id
+      const value = failed ? null : await annotationApi[method](args)
+      if (hold && timing !== 'execute-after-switch') { reached(); await gate }
+      if (failed) throw new Error('synthetic annotation failure')
+      return response(value)
+    })
+    await f.open(paper.id)
+    let pending
+    if (operation === 'save') {
+      f.api.openAnnotationPopover({ ...annA, note: 'A saved note' })
+      pending = f.button('保存').emit('click')
+    } else if (operation === 'delete') pending = f.api.deleteAnnotationById(annA.id)
+    else if (operation === 'paragraph') pending = f.api.clearParagraphAnnotations(annA.paragraphKey)
+    else pending = f.api.clearAllAnnotations()
+    await started
+    if (timing !== 'same-paper') await f.open(other.id)
+    if (timing === 'reopen') {
+      await store.saveAnnotations(paper.id, annotation('ann-a-new', 'hash-two', 'Second', 'A newer generation note'))
+      await f.open(paper.id)
+    }
+    f.api.state.tab = 'notes'
+    f.api.render(true)
+    const before = ids(f.api.state.annotations)
+    const bodyBefore = f.app.textContent
+    const toastBefore = f.toast.textContent
+    f.api.openAnnotationPopover(timing === 'same-paper' || timing === 'reopen' ? annA : annB)
+    const popover = f.document.querySelector('.ann-popover')
+    release()
+    await pending
+    await f.settle()
+    const savedA = await store.readAnnotations(paper.id)
+    const savedB = await store.readAnnotations(other.id)
+    assert.deepEqual(ids(savedB), ['ann-b'], 'B persistence must never contain A annotations')
+    assert.equal(savedB[0].note, 'B original note')
+    if (timing !== 'same-paper') {
+      assert.deepEqual(ids(f.api.state.annotations), before, `${operation}: old completion must not replace current annotations (${timing})`)
+      assert.equal(f.app.textContent, bodyBefore, 'old response must not repaint current source or notes')
+      assert.equal(f.document.querySelector('.ann-popover'), popover, 'current popover must survive old response')
+      assert.equal(f.toast.textContent, toastBefore, 'old operation must not overwrite current feedback')
+      if (timing !== 'reopen') {
+        const cards = f.document.querySelectorAll('.ann-note-card')
+        assert.equal(cards.length, 1)
+        assert.match(cards[0].textContent, /Unrelated.*B original note/)
+        assert.doesNotMatch(cards[0].textContent, /First|A private|A saved/)
+        // Edit the actual visible B card, then verify its real write cannot copy A to B.
+        f.api.closeAnnotationPopover()
+        await f.button('编辑').emit('click')
+        await f.document.querySelector('.ann-popover textarea').emit('input', { target: { value: 'B edited note' } })
+        // Failure cases keep the fault only for A, so B's own operation stays available.
+        await f.button('保存').emit('click')
+        const editedB = await store.readAnnotations(other.id)
+        assert.deepEqual(ids(editedB), ['ann-b'])
+        assert.equal(editedB[0].note, 'B edited note')
+        assert.equal(editedB[0].paragraphKey, 'hash-b-unrelated')
+      }
+    } else {
+      assert.deepEqual(ids(f.api.state.annotations), fail || operation === 'save' ? ['ann-a'] : [])
+      assert.match(f.toast.textContent, fail ? /失败/ : /已/)
+      if (operation === 'save' && !fail) assert.equal(f.api.state.annotations[0].note, 'A saved note')
+    }
+    assert.deepEqual(ids(savedA), [...(fail || operation === 'save' ? ['ann-a'] : []), ...(timing === 'reopen' ? ['ann-a-new'] : [])].sort())
+    if (!fail && operation === 'save') assert.equal(savedA.find(item => item.id === 'ann-a').note, 'A saved note')
+    if (timing !== 'same-paper') {
+      await f.open(paper.id)
+      assert.deepEqual(ids(f.api.state.annotations), ids(savedA), 'returning to A loads its completed operation')
+    }
+  }
+  // Removing the paper/generation guard should break the corresponding visible-state assertion.
+  for (const operation of ['save', 'delete', 'paragraph', 'all']) {
+    for (const timing of ['same-paper', 'switch', 'reopen']) {
+      for (const fail of [false, true]) await check(`annotation ${operation}: ${timing}, ${fail ? 'failure' : 'success'} preserves paper ownership`, () => mutationCase(operation, timing, fail))
+    }
+  }
+  await check('annotation submitted save executes against original paper after switching', () => mutationCase('save', 'execute-after-switch'))
+} finally {
+  closeDb()
+  const relative = path.relative(os.tmpdir(), dataRoot)
+  assert.ok(relative && !relative.startsWith('..') && !path.isAbsolute(relative))
+  await rm(dataRoot, { recursive: true, force: true })
+}
 
 console.log(`\nPASS ${passed} / FAIL 0`)

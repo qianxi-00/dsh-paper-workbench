@@ -1920,6 +1920,7 @@ async function openPaper(id, options = {}) {
   stopLayoutPoll()
   stopLogPoll()
   hideFloating()
+  closeAnnotationPopover()
   try {
     state.busy = 'open'
     render()
@@ -3502,16 +3503,25 @@ function openAnnotationPopover(annOrDraft, rect = { left: 80, top: 120 }) {
   setTimeout(() => textarea.focus && textarea.focus(), 10)
 }
 
-async function saveRichAnnotation(annotation) {
+async function mutateAnnotations(method, args, successMessage, failureMessage) {
   if (!state.current) return
+  const id = state.current.meta.id
+  const seq = state.openSeq
+  const stale = () => seq !== state.openSeq || state.current?.meta.id !== id
   try {
-    const value = await rpc('annotations.save', { id: state.current.meta.id, annotation })
+    // 已提交的修改仍写原论文；只有同一次打开才能应用回包或展示反馈。
+    const value = await rpc(method, { ...args, id })
+    if (stale()) return
     if (Array.isArray(value && value.annotations)) state.annotations = value.annotations
-    toast('已保存标注')
+    toast(successMessage)
     render(true)
   } catch (error) {
-    toast('保存标注失败：' + error.message)
+    if (!stale()) toast(failureMessage + '：' + error.message)
   }
+}
+
+async function saveRichAnnotation(annotation) {
+  return mutateAnnotations('annotations.save', { annotation }, '已保存标注', '保存标注失败')
 }
 
 async function createRichAnnotation(kind, color = 'yellow', note = '', explicitSnapshot = null) {
@@ -3542,14 +3552,7 @@ async function createRichAnnotation(kind, color = 'yellow', note = '', explicitS
 
 async function deleteAnnotationById(annId) {
   if (!state.current || !annId) return
-  try {
-    const value = await rpc('annotations.delete', { id: state.current.meta.id, ids: [annId] })
-    if (Array.isArray(value && value.annotations)) state.annotations = value.annotations
-    toast('已删除标注')
-    render(true)
-  } catch (error) {
-    toast('删除标注失败：' + error.message)
-  }
+  return mutateAnnotations('annotations.delete', { ids: [annId] }, '已删除标注', '删除标注失败')
 }
 
 async function clearParagraphAnnotations(paragraphKey, rangeFilter = null) {
@@ -3563,27 +3566,13 @@ async function clearParagraphAnnotations(paragraphKey, rangeFilter = null) {
     )
     if (overlapped.length > 0) targetIds = overlapped.map((a) => a.id)
   }
-  try {
-    const value = await rpc('annotations.delete', { id: state.current.meta.id, ids: targetIds })
-    if (Array.isArray(value && value.annotations)) state.annotations = value.annotations
-    toast('已清除该段 ' + targetIds.length + ' 条标注')
-    render(true)
-  } catch (error) {
-    toast('清除标注失败：' + error.message)
-  }
+  return mutateAnnotations('annotations.delete', { ids: targetIds }, '已清除该段 ' + targetIds.length + ' 条标注', '清除标注失败')
 }
 
 async function clearAllAnnotations() {
   if (!state.current) return
   if (!window.confirm('清空这篇论文的原文标注？AI 研读笔记与译文不会受到影响。')) return
-  try {
-    await rpc('annotations.clear', { id: state.current.meta.id })
-    state.annotations = []
-    toast('已清空原文标注')
-    render(true)
-  } catch (error) {
-    toast('清空标注失败：' + error.message)
-  }
+  return mutateAnnotations('annotations.clear', {}, '已清空原文标注', '清空标注失败')
 }
 
 function toggleParaCollapse(collapseId, part = 'all') {
