@@ -2301,7 +2301,7 @@ function render(force = false) {
     // 跳转/缩放：滚到目标页顶部；普通重绘：回到原来的滚动位置
     if (state.pendingPage) {
       const target = pageScroller.querySelector('[data-page="' + state.pendingPage + '"]')
-      if (target) pageScroller.scrollTop = target.offsetTop
+      if (target) pageScroller.scrollTop += target.getBoundingClientRect().top - pageScroller.getBoundingClientRect().top
       state.pageScrollTop = pageScroller.scrollTop
       state.pendingPage = 0
     } else if (previousPageScroll) {

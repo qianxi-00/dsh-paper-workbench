@@ -177,6 +177,30 @@ await check('bookmark fallback waits for the original page before publishing its
   assert.ok(f.document.querySelector('.page-wrap[data-page="3"]'))
   assert.equal(f.messages.at(-1).data.paper.page, 3)
 })
+await check('original-page navigation aligns the page inside an offset scroll container', async () => {
+  // Model a scroll container below a 200px toolbar; offsetTop is relative to
+  // its outer offset parent, whereas the visible page position is container-local.
+  const rect = Element.prototype.getBoundingClientRect
+  Object.defineProperty(Element.prototype, 'offsetTop', { configurable: true, get() {
+    return this.classList.contains('page-wrap') ? 200 + (Number(this.getAttribute('data-page')) - 1) * 100 : 200
+  } })
+  Element.prototype.getBoundingClientRect = function () {
+    if (this.classList.contains('page-scroll')) return { top: 200, left: 0 }
+    if (this.classList.contains('page-wrap')) return { top: this.offsetTop - this.parentElement.scrollTop, left: 0 }
+    return rect.call(this)
+  }
+  try {
+    const f = await fixture(undefined, missingDocBookmarks); await f.open()
+    await f.document.querySelector('.outline-jump').emit('click'); await f.settle()
+    const scroll = f.document.querySelector('.page-scroll')
+    const page = f.document.querySelector('.page-wrap[data-page="3"]')
+    assert.equal(page.getBoundingClientRect().top, scroll.getBoundingClientRect().top)
+    assert.equal(scroll.scrollTop, 200)
+  } finally {
+    Element.prototype.getBoundingClientRect = rect
+    delete Element.prototype.offsetTop
+  }
+})
 await check('normal chapter and original-page bookmarks retain their navigation', async () => {
   const f = await fixture(); await f.open()
   const methods = f.document.querySelectorAll('.outline-item').find(node => node.getAttribute('title') === 'Methods')
