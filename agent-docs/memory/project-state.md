@@ -1,46 +1,40 @@
 # 项目状态与证据快照
 
-核查日期：2026-11-20（Asia/Shanghai）。这里记录本轮调研基线、已验证结果和接续事项，不是远端状态的实时镜像。新任务先读根 [AGENTS.md](../../AGENTS.md)，再按 [资料维护规则](../README.md) 更新有变化的结论。
+核查日期：2026-12-04（Asia/Shanghai）。本页记录当前工程基线、已验证能力与尚未验收边界，不是远端状态的实时镜像；动手前仍应核对实时 Git 与 GitHub 状态。
 
-后续的任务状态、失败/取消运行及 Loop 准入与调度快照见 [2026-11-25 项目任务盘点](2026-11-25-task-run-audit.md)。该报告使用当日 Multica/GitHub 与附件证据，保留本页 11-20 的历史验证范围，不把新任务交付或离线测试视为真实环境已验收。
+## 1. 仓库与版本基线
 
-2026-12-04 的 Owner 授权存量收口见[执行记录](../tasks/2026-12-04-v130-backlog-cleanup.md)：八个业务 PR 已合入 dev，四项补充修复、隔离回归和历史工作区清理分别记录；下表继续保留 11-20 的历史基线。
+- **公开仓库**：[qianxi-00/dsh-paper-workbench](https://github.com/qianxi-00/dsh-paper-workbench)（默认分支 `main`）。
+- **包版本**：`dev` 分支 `package.json` 已为 **`1.3.0`**；已公开发布的 GitHub Release 与 npm `latest` 仍为 **`1.2.0`**（尚未执行首个 `1.3.0-canary.N` 灰度）。
+- **已验证的发布基础设施**：
+  - GitHub 四核心分支保护（PR-required + 6 项 strict CI checks）；
+  - 受保护环境 `release-qa`（含 `RELEASE_QA_PRIVATE_KEY`）、`release`（含 `RELEASE_PRIVATE_KEY`、`RELEASE_KEY_ID`）、仓库 secret `NPM_TOKEN`、仓库变量 `RELEASE_TRUSTED_KEYS` 均已就绪；
+  - `qianxi-00/awesome-dsh-plugin` fork 已存在；v1.2.0 的 Awesome 更新 PR [#17123](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/17123) 已于 2026-11-20 合并。
 
-## 本地与远端
+## 2. Loop v4 轻量闭环改造（2026-12-04）
 
-项目为公开仓库 [qianxi-00/dsh-paper-workbench](https://github.com/qianxi-00/dsh-paper-workbench)，默认分支 `main`。本轮开始时，GitHub 远端只有四个核心分支；本地另有未合并的 Agent 工作分支。不要因为远端分支较少就删除本地未合并工作。
+针对旧 Loop v3 重状态机（1,576 行 CAS/intent/reconcile/digest 仪式导致单轮消耗高、marker/digest 易卡死及 28 个 worktree 堆积）与星驰上游限制，已完成以下改造：
 
-| 远端分支 | 调研开始时的完整提交 | 用途 |
-| --- | --- | --- |
-| dev | `7a9d9e6a85559c941eceb7ee8cacb2a06ae812ae` | 日常开发集成 |
-| test | `a057a55cea5fa91138d721823a13be4574b61fb8` | 由 dev 晋级的集成测试 |
-| prod | `5365e51227cff98f7b4d95629d475919e0a50b1a` | v1.2.0 稳定发布点 |
-| main | `b5aee8b8886c460f734edfc25dbb450c17a17992` | 默认展示分支，由 prod 同步 |
+- **轻量引擎瘦身**：[scripts/loop/v4.mjs](../../scripts/loop/v4.mjs)、[cleanup.mjs](../../scripts/loop/cleanup.mjs)、[market.mjs](../../scripts/loop/market.mjs) 与 [env.mjs](../../scripts/loop/env.mjs) 取代旧 v3 仪式模块，保留受控发布接缝（`release-candidate-cli.mjs`）与 14 项 magpie 白名单。
+- **6 Bot 与并发/思考锁定**：复用现有 6 Bot 槽位，统一锁定 `codex` + `xingchiapi/gpt-6.1-sol` + **`xhigh`**，总并发硬限 **≤ 6**（保护上游 10 并发），禁止嵌套拉起 subagent；旧 3 个废弃自动化已删除，仅保留 Open/Close 两个定时入口（演练验收前保持 `disabled`）。
+- **100 轮上限双保险**：已为本机 `billion-context` 显式配置 `xingchiapi/gpt-6.1-sol` 的 `200000` 积极折叠窗口与 3 个备用摘要模型（已通过 `/__bili/config` 验证热加载生效），并配合 `v4.mjs checkpoint` 70 轮自动交接兜底。
+- **工作记忆与自动清理**：建立 [open-ledger.md](open-ledger.md)（Open 防重账本，走 `agent/loop-memory` 滚动分支每日合入 `dev`）与 [LESSONS.md](LESSONS.md)（Close 教训库，随业务 PR 合入 `dev`，`Seen ≥ 3` 晋升写入 `AGENTS.md`）；Close 合并后自动清理已合并 Loop worktree/分支（带未合并与脏改动防误删红线）。
+- **Actions 清理修复**：[scripts/cleanup-actions.mjs](../../scripts/cleanup-actions.mjs) 新增 14 天 `main` 上 `workflow_dispatch` Release 链路保留规则，待随 `v1.3.0` 合入 `main` 正式激活定时清理。
 
-表中是文档同步前的基线。后续提交会改变分支头，实时位置用 `git ls-remote --heads origin` 或 GitHub API 复核；不要为了记录本文件自己的提交而反复修改快照。
+## 3. 尚未真实验收的边界
 
-- 本地 `agent/fix-retrieval-rate-limit@223e329` 比该 dev 基线多出检索限流修复，涉及 [arxiv.js](../../lib/arxiv.js) 和 [分页测试](../../scripts/test-search-pagination.mjs)，当时未推送。串行礼貌队列和新的退避策略属于该分支，不能声称它们已进入远端稳定版。
-- 本次文档工作从 dev 建立 `agent/agent-memory-guide`，携带上一轮重写的根指南，避免把上述业务修复一并推送。该临时分支的最终合并与清理由本轮任务记录和 Git 状态核对。
-- 开始核查时，本地与远端根目录均为 `.github / assets / docs / lib / scripts / skills` 等项目内容，远端没有 `agent-docs/`。新增目录负责源码开发协作；[论文工作区模板](../../assets/workspace-skills/) 仍属于插件部署材料。
-- 包版本为 1.2.0。各核心分支、v1.2.0 与本地检索分支的工作流、包清单和安装入口在本轮核查时一致。远端目录、市场及运行链接集中在 [发布运维](../operations/release-and-distribution.md)。
+以下仍待真实环境/流程闭环验证，不可由离线夹具通过替代：
+- **首个 `v1.3.0` 全链路发布**：存量收口合入 `dev → test`（QA 复验）`→ prod`（6 矩阵 CI）`→ release.yml (qa → canary → 真实 24h 探针 → stable → main → verify-close)` → Awesome DSH Plugin `v1.3.0` PR 尚未完成。
+- **外部真机与质量评测**：真实 DSH Desktop 原生会话/上传回执、真实付费 OCR、真实 Obsidian Vault、真实 PG/MySQL 服务与复杂论文 [人工 gold](../../docs/quality/README.md) 评测仍未验收。
+- **定时入口启用**：Open/Close 两个自动化保持 `disabled`，须在 `v1.3.0` 闭环及单轮手动演练确认无误后再启用。
 
-## 已有验证与适用范围
+## 4. 业务存量收口（2026-12-04）
 
-2026-11-20，曾在本地 `223e329` 基线上以临时 `DSH_PAPER_WORKBENCH_DATA`、`PB_FORCE_SYNTH_SAMPLE=1`、`PYTHONUTF8=1` 和空 `PADDLE_OCR_TOKEN` 执行 `npm test`，包含 posttest，退出码 0。Python PDF 质量 10 个用例和协处理器自检通过；真实 arXiv/OpenAlex 检索及临时 PDF 下载成功。
+八个业务 PR #20/#24/#25/#43/#44/#50/#62/#63 已合入 dev；过时 #40/#80 已关闭。补充修复与清理的提交、命令、退出码和交付边界见[执行记录](../tasks/2026-12-04-v130-backlog-cleanup.md)，远端交付状态以 [PR #82](https://github.com/qianxi-00/dsh-paper-workbench/pull/82) 及其 Checks 为准。
 
-该结果是历史业务回归证据，不是本次文档分支重新运行的结果。真实 OCR、真实 Obsidian Vault、部分本机论文样本有跳过；本机 DSH 原生 UI、真实 PG/MySQL 服务及复杂论文全库质量未验收。原生桥与数据库协议测试使用夹具或模拟服务，不能替代真实环境验证。
+- **配置并发**：GitHub #8 的 `d6cc460` 已整合；共享队列和两个设置 API 锁内规范化，定向回归 exit 0。
+- **多 raw 页身份**：主要修复已由 #10 合入；本次整合 `866f685` 的 `layout.refill` RPC 回归，并与 #20 的表格 input 身份回归一起通过。
+- **arXiv 限流**：整合 `223e329` 的串行礼貌队列和退避，429 恢复、永久错误不重试及重试后游标回归 exit 0；尚未发布稳定版。
+- **VL 补页取消**：submit/poll/fetch 三处透传调用方 signal，新增回归由 3 FAIL 转为全脚本 16 PASS / 0 FAIL。真实云端取消未验收。
 
-远端各核心分支的既有 CI 和 v1.2.0 Release 运行均核查为成功，详细运行 URL 见 [CI/CD 证据](../operations/release-and-distribution.md)。后续文档提交触发的新 CI 需单独查看，不能沿用这些成功记录。
-
-## 当前已知边界
-
-以下为源码调研得出的待核实事项，未在本轮修复；对应可执行任务见 [维护 backlog](../tasks/2026-11-20-maintenance-backlog.md)。
-
-- **配置并发 patch：已整合进本次收口候选。** GitHub #8 / QIAN-35 的 `d6cc460` 以 `1cdd976` 整合，共享配置读改写队列和两个设置 API 的锁内规范化均保留；本次定向回归 exit 0。原候选红绿证据与历史跳过项见[配置任务记录](../tasks/2026-12-03-config-patch-race.md)，本次完整测试与合入证据见[收口记录](../tasks/2026-12-04-v130-backlog-cleanup.md)。
-- **多 raw 页身份：主要修复已在 dev，补齐 RPC 回归。** GitHub #7 的页级 raw 回放实现已由 PR #10 合入；本次以 `ea92c95` 整合 `866f685`，覆盖 `layout.refill` 成功重建文档以及拒绝后不重建。与 PR #20 的表格离线 input 身份回归一起运行，版面回放 exit 0。真实云端和论文质量仍受[原候选边界](../tasks/2026-11-26-layout-raw-replay.md)约束。
-- **取消与 VL 补页：三个漏传点已修复并离线验证。** `runLayout` 的 VL submit/poll/fetch 透传调用方 signal。真实 runner/OCR helper 配合假传输，在三个阶段取消的新增回归由 3 FAIL 转为全脚本 16 PASS / 0 FAIL，验证立即结束、停止后续阶段、保留已发布版本与主模型断点；不代表真实云端取消验收。
-- **文档漂移。** [v4](../../docs/v4-layout.md) 的坐标描述仍需核对；[v7](../../docs/v7-quality.md) 已随 PR #10 返修候选同步 ir-5、页级 rawRef、旧 ir-4 离线升级及主模型/补充角色边界。旧 head f96a995 的独立结论为 rejected / request changes，新候选待精确 head 补验，不能视为已发布保证。
-- **质量证据边界。** 已有真实语料采集记录，但 [人工 gold](../../docs/quality/README.md) 未完成；行守恒、合成样本和算法 fixture 不能推导真实论文字符召回或表格质量达标。
-- **发行渠道各自推进。** QIAN-25 已增加四源只读检查及时间戳/响应摘要证据。当前各源的收录、固定 tarball、镜像版本与外部依赖统一见 [发布运维](../operations/release-and-distribution.md#四源检查与后续版本维护) 和 [任务记录](../tasks/2026-11-20-distribution-indexes.md)。检查器的 `verified-live` 仅表示目标条目在公开索引中存在且 npm 来源正确，不证明宿主安装、兼容范围或本机 UI 已验收。
-
-修复或重新验收后，用新的提交、命令或运行链接更新条目及任务状态；过期结论可以移入带日期的交接记录，当前入口只保留仍需关注的内容。
+Loop v4 合入前的本次隔离全套 `npm test`（含 posttest）exit 0、753 秒；随后同步 `dev@7ddd020` 的 v4 测试入口，只补回配置并发回归并保留本页上游状态段落。重新集成后的全套和六项 CI 需单独核对，不沿用旧基线证据。

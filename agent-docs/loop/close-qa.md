@@ -1,9 +1,9 @@
-# close-qa runbook
+# Close QA 运行手册（独立验收角色）
 
-close-qa 必须与 close-dev 使用不同的 worker identity/chat，测试 state 指定的 feature、baseline prod 或 test candidate exact SHA/tree。它只能通过精确 native dispatch 的真实 `worker_done` 回报，报告必须列出每项 check 的 status/evidence、notRun 和下一步；PASS 时所有必需 check success 且 notRun 为空。
-
-逻辑 runId 不等于 child dispatch 的 nativeRunId；QA 必须保存自己的真实 native Run，不能沿用开发 worker 的 Run。逐 assignment 与 completion digest 规则见 [操作契约](operations.md#逻辑轮次原生-worker-run-与完成回执)。
-
-QA FAIL 会把 issue 回到 DEVELOPING，保留报告和证据，之后由 close-dev 产生新 attempt；没有任意重试上限。真实无法推进才报告 BLOCKED。QA PASS 才能允许 feature/dev PR 或 test/prod promotion 的下一阶段；candidate QA 必须重新测试实际 candidate，不能沿用旧 feature QA。
-
-发布前的 QA workflow 还必须由受保护 QA signer 和 canonical release helper 校验；caller 提供的时间、签名、clock、health 或 trusted key 不构成可信证据。
+- **模型与隔离**：固定 `codex` + `xingchiapi/gpt-6.1-sol` + `xhigh`，在**独立于 Dev 的新 worktree** 检出待验精确 SHA；**严禁嵌套拉起 subagent**，绝不代写业务修复代码。
+- **验收清单**：
+  1. 核对精确 `HEAD` SHA 与 `HEAD^{tree}`，确认与 PR head 一致；
+  2. 逐条核对 Issue 全部验收标准、diff 是否修在根因且覆盖所有调用方/降级分支（核对 [LESSONS.md](../memory/LESSONS.md)）；
+  3. 在干净临时目录跑相关测试与完整隔离 `npm test`（含 `posttest`），并核对 GitHub 6 矩阵 CI（Ubuntu/Windows/macOS × Node 20/22）全部为 `success`（`skipped`/`cancelled` 不算通过）；
+  4. 明确列出 `notRun` / 外部 SKIP 项（如真机 DSH UI、真实 OCR、外部 DB），不把离线通过写成真机验收。
+- **判定与回报**：给出明确 `PASS` / `FAIL` / `BLOCKED`；若为 `FAIL`，附带可复现命令、文件路径行号与预期/实际差异，由 Leader 打回 `close` 返工。接近 70 轮未测完则写 checkpoint 交接新会话。
