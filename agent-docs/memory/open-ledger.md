@@ -158,3 +158,15 @@
 - **覆盖边界**：仅完成 Leader 状态排查、清单去重与账本维护，没有业务复现或业务测试，不将本轮标成完成巡检后的 NO_NEW_FINDING，也不刷新模块深度巡检日期。更早的 INCOMPLETE 原始记录保留，不重试原样任务。未运行 cleanup 或变更其他轮次槽位。
 - **每日汇总**：通过 PR #81 的真实 `merged_at=2026-12-04T04:03:17Z`、文件清单及 dev 上 open-ledger 路径历史确认最近账本合入；尚不足 24h，且无其他已合并的 agent/loop-memory 汇总 PR。本轮仅推送固定滚动分支。最早 `2026-12-05T04:03:17Z`（CST 12:03:17）且存在未汇总内容时再提一张 PR 到 dev。两分支现有 LESSONS 没有 Seen ≥ 3 的条目。
 - **执行证据**：`open-20261204T1830Z/` 保存固定基线、GitHub 清单、两分支记忆副本、Orca 活跃会话与 Loop 登记快照。收口释放本轮 Leader 槽，保留其他轮次的登记与工作。
+
+
+<!-- loop-open:open-20261204T193300Z -->
+
+### 2026-12-04 19:30 UTC · open-20261204T193300Z（CST 12-05 03:30）
+
+- **固定基线**：开轮 fetch 后锁定 `dev@eceaf9b6e8d7a03153dc1654945066a91d1fae1b` / tree `8a78134ee2ddebc6fbe3d479faa3d92343d27d6d`。该 SHA 的三系统 × Node 20/22 六项 CI 均为 completed/success；主 checkout 保持干净，不以其旧 HEAD 代替远端基线。
+- **并发决定：DEFERRED_CAPACITY**。Leader 取得守卫后登记为 6/6；正式申请 open-a 时返回 `Concurrency cap reached (6/6); deferring open-a to protect upstream 10-session limit`，没有取得角色槽位。同期 Orca 只读快照也显示 6 个 working 会话（3 个 Leader、3 个 Close）。本轮未启动 open-a/open-b chat，不重试抢占容量；没有裸 worker 或嵌套 subagent。
+- **全量去重输入**：保存全状态 44 张 Issue（37 OPEN、7 CLOSED）和 68 张 PR 的完整正文、状态及 Issue 标签，读取 `origin/dev` 与 `origin/agent/loop-memory` 两分支的 open-ledger/LESSONS。开放 PR 为 #106、#110、#111、#112，分别对应 #105、#107、#109、#26；沿用各自 Close 负责会话，不重复派工。查重包含 fixed-in-dev、needs-human、已关闭记录，特别拆分核对 #78 的七项指纹，并纳入 #87、#98、#103 等已合入 dev 的问题。没有新候选，不注册占位 fingerprint，新增 Issue 0 张。
+- **覆盖边界**：本轮仅完成 Leader 状态排查、去重输入核验和滚动账本维护，未运行业务复现或业务测试，不记为完成巡检后的 NO_NEW_FINDING，不刷新模块深度巡检日期。保留更早的 INCOMPLETE 记录及其边界。PR106 的 priorityMerge 继续保留，由原负责会话处理；未运行 cleanup 或变更其他轮次槽位。
+- **每日汇总**：回读 PR #81 的 `mergedAt=2026-12-04T04:03:17Z` 并确认文件清单包含 open-ledger；dev 路径历史没有更新的账本合入，全部 PR 中也没有已合并的 agent/loop-memory 汇总。本轮不足 24h，仅同步固定滚动分支，不提汇总 PR。最早 `2026-12-05T04:03:17Z`（CST 12:03:17）且有未汇总内容时再提一张 PR 到 dev。两分支现有 LESSONS 均无 Seen ≥ 3 条目。
+- **执行证据**：`open-20261204T193309Z/` 保存 GitHub 全量清单、两分支记忆副本、固定基线 CI、并发登记及 Orca 活跃会话快照；本轮跟踪事项为「Open 03:30 并发核验、去重与滚动账本同步」。收口只释放本轮 Leader 槽，open-a 申请被拒且 open-b 未申请，均无本轮 worker 槽待释放。
