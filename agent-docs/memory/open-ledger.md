@@ -9,6 +9,7 @@
 
 | 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
 | --- | --- | --- | --- | --- |
+| `loop-cleanup-unregisters-active-unmerged-detached-bot-qa-worktree` | OPEN | [#107](https://github.com/qianxi-00/dsh-paper-workbench/issues/107) | 真实cleanup注销仍运行且未合入的专属Bot detached QA；Permission denied后Git/Orca登记与.git消失，具体根因待查，仅临时隔离验收，勿重跑真实目录 | 2026-12-05 |
 | `layout-multi-batch-raw-replay-identity` | MERGED | #7 / PR #10 | 多批 OCR 回填页身份丢失与 ir-5 离线回放修复已合入 `dev`，待 `v1.3.0` 正式发版后关单 | 2026-12-04 |
 | `config-concurrent-patch-race` | MERGED/QA | #8 | 并发配置保存互相覆盖，修复分支 `agent/fix-config-patch-race` 已收口进 `v1.3.0` 批次 | 2026-12-04 |
 | `baseline-prod-vl-cancel-signal-not-forwarded` | FIXING | #11 / #12 | 启用 VL 补页时 `lib/layout.js` 未透传 `AbortSignal`，已纳入 `v1.3.0` 收口修复 | 2026-12-04 |
@@ -19,9 +20,9 @@
 | `doc-cache-stale-text-promoted-after-extraction-failure` | OPEN | [#98](https://github.com/qianxi-00/dsh-paper-workbench/issues/98) / A | PDF替换抽取失败后旧正文绑定新PDF身份；恢复/清内存/重启仍旧正文。固定 dev `9ba0e81`，真实PyMuPDF+真实存储隔离复现与正常对照成立；未验UI和下游译文/标注 | 2026-12-04 |
 | `reader-annotation-content-hash-conflates-distinct-occurrences` | OPEN | [#98](https://github.com/qianxi-00/dsh-paper-workbench/issues/98) / B | 同篇重复正文只按内容hash归属批注，p3批注在p1+p3显示且跳p1；唯一段落对照通过，持久化不变。固定 dev `9ba0e81`，原DOM/VM+真实API；真浏览器/宿主待验 | 2026-12-04 |
 
-| `store-update-meta-index-write-failure-splits-authority` | OPEN | [#103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103) / A | 单篇meta成功而索引写失败造成get/list持久分叉，新进程仍在，页码保存覆盖分类；真实API+合成文件单点ENOSPC，正常对照通过，真满盘/UI未验 | 2026-12-04 |
-| `reader-review-busy-orphaned-after-paper-switch` | OPEN | [#103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103) / B | 自检切篇后busy无人释放，旧成功/失败/ABA均卡住，重开不恢复，新实例恢复；原版DOM/VM+真实review存储，无串篇，真宿主未验 | 2026-12-04 |
-| `annotation-notes-fallback-resurrects-concurrent-delete-clear` | OPEN | [#103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103) / C | 独立QA原API+SQLite检出同篇并发读使delete/clear的旧notes标注复活；顺序与跨篇对照正常，真实UI重叠窗口未验 | 2026-12-04 |
+| `store-update-meta-index-write-failure-splits-authority` | MERGED | [#103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103) / A / [PR104](https://github.com/qianxi-00/dsh-paper-workbench/pull/104) | 单篇meta成功而索引写失败造成get/list持久分叉，新进程仍在，页码保存覆盖分类；真实API+合成文件单点ENOSPC，正常对照通过，真满盘/UI未验 | 2026-12-05 |
+| `reader-review-busy-orphaned-after-paper-switch` | MERGED | [#103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103) / B / [PR104](https://github.com/qianxi-00/dsh-paper-workbench/pull/104) | 自检切篇后busy无人释放，旧成功/失败/ABA均卡住，重开不恢复，新实例恢复；原版DOM/VM+真实review存储，无串篇，真宿主未验 | 2026-12-05 |
+| `annotation-notes-fallback-resurrects-concurrent-delete-clear` | MERGED | [#103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103) / C / [PR104](https://github.com/qianxi-00/dsh-paper-workbench/pull/104) | 独立QA原API+SQLite检出同篇并发读使delete/clear的旧notes标注复活；顺序与跨篇对照正常，真实UI重叠窗口未验 | 2026-12-05 |
 
 | `settings-topics-custom-alias-shadowed-by-canonical-key` | OPEN | [#105](https://github.com/qianxi-00/dsh-paper-workbench/issues/105) | 设置页首次关键词保存正常，后续替换/清空被已有customKeywords屏蔽仍提示成功；原DOM/VM+真实API/配置/Feed查询，串行可复现，与#8不同；真宿主未验 | 2026-12-04 |
 
@@ -109,3 +110,15 @@
 - **全量去重/唯一建单**：轮首实际41张全状态Issue/62张PR，轮末41张Issue/63张PR；此前调度摘要称40张为计数错误，原始文件未漏取。Issue正文/状态/标签未变，新增PR104只处理既有#103。读取dev与滚动分支账本/LESSONS，拆分#78七项，排除关闭/fixed-in-dev/needs-human、#87/PR101、#98、#103/PR104、#64/PR102及#8/PR82；v4 dedupe为duplicate:false。本轮只创建[#105](https://github.com/qianxi-00/dsh-paper-workbench/issues/105)，原始复现和准备脚本、stdout与完整验收清单随Issue保存。
 - **隔离/边界**：子进程导入前隔离HOME/USERPROFILE/APPDATA/LOCALAPPDATA/临时目录与数据目录，白名单无凭据环境，networkAttempts=0；合成空Atom，不访问真实文库/PDF/Vault/付费OCR/模型或真实外部数据库。220文件导出及复核零差异。未验真实浏览器/DSH宿主、Node20/22、其他OS、跨进程配置更新及真实上游结果；不外推线上发生率，尚未修复。
 - **每日汇总**：最近账本合入仍为PR81的`2026-12-04T04:03:17Z`，本轮不足24h，仅更新`agent/loop-memory`；最早`2026-12-05T04:03:17Z`且有未汇总内容时提一张汇总PR到dev。
+
+## Open `open-20261204T153039Z`（2026-12-04 23:30 CST，12-05跨日收口）
+
+- **基线与全量去重**：固定 `dev@33f1cb736629896376ad4a358abf1db79db97ac4` / tree `9a09a7efd2ab406b460260ccf3ee1d21acbaa680`；滚动账本输入 `8539fb2b135364148091eeee4f5d6210be778381`。建单前读取并复查全部42张全状态Issue、64张全状态PR与两分支账本/LESSONS，包含fixed-in-dev、needs-human、已关闭条目、#78七项、#87、#98、#103/PR104、#105/PR106。本轮源快照不随随后合入的PR104切换。
+- **Open A：INCOMPLETE**。专属Bot全新chat `d298dc73-3714-4a09-93d7-4e15ac4d85d9`，实际turn_context为 `xingchiapi/gpt-6.1-sol/xhigh`。已有合成Obsidian卡片专项在原生安全检查后未形成合规完整交付；Leader收件回执意外唤醒后再次明确停止，仅归档已有事实与中断错误，最终角色回传INCOMPLETE并释放自身槽。其Markdown报告线索不登记为已确认发现、不建单、不把后续复跑包装为完成，也不刷新该模块深度巡检日期。
+- **Open B：INCOMPLETE**。专属Bot全新chat `2a09a4c4-f09f-4975-91b5-cb6f8998612b`，实际turn_context同为 `xingchiapi/gpt-6.1-sol/xhigh`。220/220固定源文件校验一致；固定版检索分页、浏览历史、原DOM/VM界面及正常/拒绝分页边界检查exit0，检查结果已归档。角色最终assistant文本明确INCOMPLETE，未生成正式report.md、未通过原question回邮，Leader只读核对其done状态后代为释放槽；不得改写成正式NO_NEW_FINDING或完整巡检通过。两路都不重试原任务、不启动嵌套subagent。
+- **独立实际事故 → 本轮唯一新增 [#107](https://github.com/qianxi-00/dsh-paper-workbench/issues/107)，P1**：指纹 `loop-cleanup-unregisters-active-unmerged-detached-bot-qa-worktree`，v4 dedupe首次返回duplicate:false。PR104收口Leader交接及#105负责Leader独立核对均确认：cleanup计划把仍运行、PR106尚未合入的 `qa105-8b66da1`（branch:null）列入移除；虽返回Permission denied，`.git`、Git worktree登记、Orca登记均已消失。具体根因待查，未声称源码已经丢失；不作为#105产品代码失败或推翻#103已通过验收的证据。
+- **事故身份/纠正**：当时活跃guard为 `close-20261204T150000Z-qa105`，PR106 head为 `8b66da194bf2ad3f2049c0ea03cf4f5fe5fe2d16`。00:06更正已纳入Issue：bot chat不支持dispatch专用的--interrupt；旧QA只收到停止/归档question `msg_8f3b2dade927`，不能将投递视为停止完成。Leader只读Git核对固定Open SHA、主checkout HEAD `dc27e77c1b72f4956e9e898edd311b6e7b764497` 与合后 `dev@00b146d6cc86a4ae742ca69629ee9cfd0d5fc83d` 的cleanup脚本blob均为 `e52bb584d02c183ef75fa3bfa31ed59f1a2f5c50`；执行瞬时HEAD未单独取证，不伪称在固定SHA重跑了事故。
+- **去重与验收边界**：#81引入清理契约、#84/L-006修本地/远端合并集合与参数红线，不覆盖本次专属Bot活跃detached QA注销。新Issue给出完整事件、纠正、已知/未知边界，以及临时Git仓库/临时Loop状态/可控Orca响应的验收清单，含活跃/未合入/不确定/脏目录保留、正常放行、权限失败副作用报告；本轮没有再次对真实目录运行cleanup，也没有代跑业务测试。
+- **状态刷新**：PR104已合入 `dev@00b146d6cc86a4ae742ca69629ee9cfd0d5fc83d`，#103新增fixed-in-dev但仍OPEN；其三项表格指纹改为MERGED，等待正式发布。#105/PR106仍在同步/重新验收流程，与本轮事故单分离。
+- **证据**：`C:/Users/15146/loop/dsh-paper-workbench/open-20261204T153039Z/` 下 `created-issue.json`、`final-git-identity.json`、两角色INCOMPLETE归档及原始日志；事故原始交接 `C:/Users/15146/loop/dsh-paper-workbench/close-20261204T140037Z/cleanup-alert.md`。完整事实已内嵌到#107，Orca事项「Open 23:30 固定 dev 巡检、去重与滚动账本同步」保存归档附件。本轮总并发峰值6/6，没有新开额外调查Bot。
+- **每日汇总**：最近账本合入仍为PR81的 `2026-12-04T04:03:17Z`；本轮不足24h，仅同步固定滚动分支 `agent/loop-memory`，不提汇总PR。最早 `2026-12-05T04:03:17Z`（CST 12:03:17）且有未汇总内容时再提一张账本PR到dev。
