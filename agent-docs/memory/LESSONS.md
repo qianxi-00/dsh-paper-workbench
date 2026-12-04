@@ -9,7 +9,7 @@
 
 ## 活跃教训记录
 
-### L-012：清理必须证明会话静止、精确 HEAD 已合入及任务完成，失败后逐项记录实际副作用
+### L-014：清理必须证明会话静止、精确 HEAD 已合入及任务完成，失败后逐项记录实际副作用
 - **Seen**：1（2026-12-05 #107）
 - **同任务返工（不重复累计 Seen）**：空闲 Orca 行缺 path 仍是未知身份，必须在共享快照入口拒绝，覆盖计划、执行前和执行后观察；不能用路径 `some()` 的 false 冒充已注销。工作区保留时，同路径 checkpoint 的全部已知 Loop 分支均应保护，不依赖 checkpoint 终态或 SHA 精确匹配；删除资格仍要求终态与精确 HEAD。用已合入分支隔离验证引用保护，另测删除后快照失去 path 时登记为 null、停止分支清理。
 - **现象**：cleanup 只查询旧 worker dispatch，漏掉专属 Bot chat 与 v4 guard；`branch:null` 又跳过合并校验，活跃 detached QA 因而进入清理。Orca 失败后继续 Git 删除并 prune，没有检查剩余状态，导致 `Permission denied` 后目录虽残留，`.git` 和 Git/Orca 登记已丢失。
@@ -69,6 +69,11 @@
 - **Seen**：1（2026-12-04 #103 C；`scripts/fixtures/store-consistency.mjs`）
 - **现象**：同篇删除最后一条标注或清空后，DB 已空而 notes 镜像尚旧；并发 list/doc.get 将零行误判为未迁移，重新导入已删除标注。镜像写失败或旧笔记写入使问题跨重启延续。
 - **规避做法**：按论文串行化迁移、CRUD 和笔记写入，以独立持久标记区分未迁移与合法空库；删除前也完成合法旧 notes 首次迁移。只有 ENOENT 可视为空笔记，读取/解析失败不能写迁移标记，标记未持久化前不能删除。保留镜像兼容和跨篇并发，回归核对 DB、notes、重复读取和新进程，覆盖读先/删先、首次迁移、编辑与镜像故障。
+
+### L-012：显式配置别名 patch 必须先区分提交键与历史快照
+- **Seen**：1（2026-12-04 #105）
+- **现象**：设置 API 将本次 `topics.custom` 与旧配置的 `customKeywords` 直接合并，再交给 canonical 优先的归一化函数；首次保存后的替换和清空都返回成功但保留旧词。
+- **规避做法**：共享归一化函数继续保持 canonical 优先，调用方在锁内将本次显式 legacy patch 映射为 canonical 候选，覆盖历史值；同时提交两键时明确 canonical 优先，并用 UI/API/磁盘/新进程及下游查询回归覆盖空数组语义。
 
 ### L-013：失败降级保留来源身份，内容键与实例定位各自校验
 - **Seen**：1（2026-12-05 #98；`scripts/test-doc-recovery.mjs`、`scripts/test-reader-bridge.mjs`）
