@@ -9,6 +9,8 @@
 
 | 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
 | --- | --- | --- | --- | --- |
+| `translate-retranslate-resume-drops-intent-and-skips-old-cache` | OPEN | [#114 / A](https://github.com/qianxi-00/dsh-paper-workbench/issues/114) | 重译暂停恢复丢retranslate意图，历史旧译文被当本轮完成；单段/多段/新manager复现，无缓存及不中断对照通过，真冷重启/宿主未验 | 2026-12-05 |
+| `paper-markdown-export-swallows-study-note-read-error` | OPEN | [#114 / B](https://github.com/qianxi-00/dsh-paper-workbench/issues/114) | 单篇Markdown归档在笔记读取EIO后静默漏内容，UI仍成功；原API/存储+完整app DOM/VM，源笔记仍在，真浏览器/OS故障未验 | 2026-12-05 |
 | `conv-create-read-error-overwrites-existing-chat-registry` | OPEN | #109 / A | 会话索引非ENOENT读取错误被当空库，新建成功却覆盖旧对话注册；正常/首次新建对照通过，真实宿主历史删除未证实 | 2026-12-05 |
 | `reader-outline-fallback-missing-doc-updates-focus-without-navigation` | OPEN | #109 / B | 无doc时PDF书签在compare只改页码/宿主焦点而无可见目标；先看原文页可绕行，原版DOM/VM复现，真浏览器未验 | 2026-12-05 |
 | `loop-cleanup-unregisters-active-unmerged-detached-bot-qa-worktree` | OPEN | [#107](https://github.com/qianxi-00/dsh-paper-workbench/issues/107) | 真实cleanup注销仍运行且未合入的专属Bot detached QA；Permission denied后Git/Orca登记与.git消失，具体根因待查，仅临时隔离验收，勿重跑真实目录 | 2026-12-05 |
@@ -51,6 +53,9 @@
 | `lib/store.js` 标注notes迁移/删除并发 | 2026-12-04 | 复用独立QA原API+SQLite既有证据，见#103 C；doc.get/UI重叠只静态定位 |
 
 | `assets/app/app.js` 设置保存 / `lib/index.js` topics合并 / `lib/arxiv.js` 主题归一化 | 2026-12-04 | 关键词首次、替换、清空和canonical/无关patch对照；见#105，真实宿主和跨进程未验 |
+
+| `lib/translate-jobs.js` / `lib/ai.js` 重译暂停恢复 | 2026-12-05 | 旧缓存单段/多段/新manager及正常对照；见#114 A，仅假transport+真实manager/ai/store，真冷重启/宿主未验 |
+| `lib/index.js` / `assets/app/app.js` 研读Markdown归档 | 2026-12-05 | 修订笔记、单次读取失败、真实API/UI处理器与空库对照；见#114 B，真浏览器/OS故障未验 |
 
 ## Open 轮次记录
 
@@ -181,3 +186,16 @@
 - **覆盖边界**：仅进行 Leader 状态排查、去重资料核验和滚动账本维护，没有业务复现或业务测试，不记为完成巡检后的 NO_NEW_FINDING，不更新模块深度巡检日期。保留所有历史 INCOMPLETE 及其验证边界。PR106 的 priorityMerge 留给原负责会话；未执行 cleanup 或改动其他轮次守卫。
 - **每日汇总**：回读 PR #81 的 `mergedAt=2026-12-04T04:03:17Z` 及 open-ledger 文件记录，全部 PR 中没有 agent/loop-memory 汇总 PR；不足 24h，本轮仅更新固定滚动分支。最早 `2026-12-05T04:03:17Z`（CST 12:03:17）且有未汇总内容时再提一张账本 PR 到 dev。两分支当前 LESSONS 均无 Seen ≥ 3 条目。
 - **执行证据**：`open-20261204T203040Z/` 保存固定基线、GitHub 全量快照、两分支账本/教训、CI、Orca 活跃会话与 Loop 守卫快照。收口只释放本轮 Leader 槽；本轮未启动 worker，没有 Open 角色槽待释放。
+
+<!-- loop-open:open-20261204T2130Z -->
+
+### 2026-12-04 21:30 UTC · open-20261204T2130Z（CST 12-05 05:30）
+
+- **固定基线**：`dev@6584e121006aef213827f8e16f1407b32596acbd` / tree `a7282d28430addb662549f941177e2142280f512`；收口重读该 SHA 的三系统 × Node 20/22 六项 CI，均 completed/success。收口时远端 dev 已推进至 `1c151fb92ea8691ff9baad9a112a5ec6c57778f5`，六项 CI 同样全绿；本轮动态证据仍只归属固定基线，不替换测试 SHA、不将开放 PR 能力当作基线已验行为。
+- **接管与并发**：原 Leader `64aeea5f` 空闲回收后回邮唤醒遇 `agent_kept_running_unreachable`，由新 Leader `72286300-d2e2-4302-b428-49f2dcb71f6f` 仅接管收口。预检 status 确认有容量，再取得自身 leader guard，登记为 3/6，外部 worker 0；open-a/open-b 已完成并各自释放预留槽，已核对释放凭据。两路实际 turn_context 的预检及正式回合均为 `codex / xingchiapi/gpt-6.1-sol / xhigh`。没有重跑调研、启动新角色 chat、裸 worker 或嵌套 subagent。
+- **Open A**：NEW_FINDING / P2，`translate-retranslate-resume-drops-intent-and-skips-old-cache` → [#114 / A](https://github.com/qianxi-00/dsh-paper-workbench/issues/114)。真实 manager → ai → store、合成段落及可取消假 transport：已有旧译文的重译在暂停后继续，恢复覆盖原 retranslate 意图，旧缓存被当成本轮已完成，零次调用即 done。单段与多段各 exit 1 / 9 PASS、2 FAIL；新 manager 从持久记录恢复 exit 1 / 10 PASS、2 FAIL；正常暂停恢复10/10、无旧缓存失败恢复7/7、不暂停重译4/4、原专项12/12。后续验收须区分本轮已完成与历史缓存、避免重复重译已完成部分，并补真实进程冷重启；本轮新 manager 不冒充冷重启。
+- **Open B**：NEW_FINDING / P2，`paper-markdown-export-swallows-study-note-read-error` → [#114 / B](https://github.com/qianxi-00/dsh-paper-workbench/issues/114)。真实 API/存储与完整原版 app.js 的原仓 DOM/VM 平台夹具：studyNoteList 单次 EIO 被 paper.exportMarkdown 的 catch 转为空数组，导出漏掉已保存且修订的笔记，真实前端仍下载并提示导出成功。exit 1 / 11 PASS、3 FAIL（同一根因的 API/文件/UI 表象）；正常导出、合法空库、直接 list 拒绝、故障解除后恢复、源笔记仍在均通过。首次笔记页选择器误匹配已在夹具中更正并保留原输出，不作为产品缺陷。
+- **全量去重与唯一建单**：收口读取 GitHub 全状态44张 Issue / 69张 PR完整正文、状态和标签，以及 dev / agent/loop-memory 两分支账本与 LESSONS、#87评论；创建前再次重读全状态Issue，正文/标题无变化。逐项排除 #78 七项、#45/PR50 的 explain 共享 try 丢弃另一成功读取、#87/PR101 切篇迟到标注、#98/PR108 PDF来源/批注实例、#103/PR104 元信息/忙状态/迁移，以及 #109/PR111、#26/PR112、#60/PR113、#34 和 fixed-in-dev/needs-human/已关闭记录。两指纹均无已有登记，仅创建一张合并 Issue [#114](https://github.com/qianxi-00/dsh-paper-workbench/issues/114)，正文分别保留复现、验收、正常对照和关键内联脚本；创建后回读正文逐字一致。随后两次 v4 dedupe 均 duplicate:false，分别关联114；创建后总数45张Issue，不额外顺延候选。
+- **隔离与边界**：两角色固定源码导出均223/223文件一致；无凭据白名单子环境、随机数据目录，外部网络尝试0；B外部进程尝试0。Leader仅审核已有报告、脚本、日志、原始结果和身份，没有重跑业务测试。真实浏览器/DSH、真实用户文库/PDF/Vault、付费模型/OCR、远端数据库、其他OS及完整测试矩阵未验；没有观察到B源数据库笔记丢失。Issue内B复现包装器仅将本机repo路径常量改为可配置路径，该移植改动未另行执行，不记作新增实测。
+- **每日汇总**：实际回读 PR #81 `mergedAt=2026-12-04T04:03:17Z`；全状态PR中无新的 agent/loop-memory 汇总PR。收口时仍早于 `2026-12-05T04:03:17Z`（CST 12:03:17），不足24h，本轮只更新固定滚动分支的 open-ledger，不提汇总PR，不向dev直接推送。两分支 LESSONS 均无 Seen ≥ 3 条目，本轮不调整其计数或晋升AGENTS规则。
+- **证据与收口**：本轮目录 `~/loop/dsh-paper-workbench/open-20261204T2130Z/` 保留两路报告与原始产物；`closeout/` 保存最新GitHub清单、两分支记忆、去重裁决、53份产物SHA256索引、Issue正文及回读、基线/当前dev六CI证据和账本写入回读。checkpoint置为DONE，Orca「完成12月5日05:30 Open巡检与去重记录」闭环；结束仅释放接管Leader自身guard，不触碰任何Close/QA/Close-Release会话、claim或worktree。
