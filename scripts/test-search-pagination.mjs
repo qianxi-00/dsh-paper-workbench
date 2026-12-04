@@ -99,7 +99,8 @@ const retried = await arxiv.searchOnlinePage({ query: 'retry page', source: 'bot
   if (parsed.hostname === 'export.arxiv.org') return new Response(atom(['2611.10023']), { status: 200 })
   return new Response(JSON.stringify({ results: [{ id: 'https://openalex.org/W120', title: 'OpenAlex retry', publication_year: 2026 }] }), { status: 200 })
 } })
-assert.equal(retryRequests[3].searchParams.get('page'), '1', 'failed provider cursor position must not advance')
+const retriedOpenAlexPages = retryRequests.filter(url => url.hostname === 'api.openalex.org').map(url => url.searchParams.get('page'))
+assert.deepEqual(retriedOpenAlexPages, ['1', '1', '1', '1'], 'exhausted retries and the next cursor must keep the failed provider position')
 assert.equal(retried.items.length, 2)
 
 await assert.rejects(arxiv.searchOnlinePage({ query: 'x', source: 'typo', fetchImpl }), /不支持的数据源/)
@@ -216,6 +217,25 @@ const boundary = await arxiv.searchOnlinePage({ query: 'retrieval', source: 'ope
 } })
 assert.equal(boundary.hasMore, false)
 assert.match(boundary.warnings.join(' '), /10000 条/)
+
+const recoveryStarts = []
+const recovered = await arxiv.searchOnlinePage({ query: 'rate limit recovery', source: 'arxiv', limit: 1, fetchImpl: async () => {
+  recoveryStarts.push(Date.now())
+  if (recoveryStarts.length === 1) return new Response('limited', { status: 429, headers: { 'Retry-After': '0.01' } })
+  return new Response(atom(['2611.10401']))
+} })
+assert.equal(recoveryStarts.length, 2, 'transient 429 should recover within the same search')
+assert.ok(recoveryStarts[1] - recoveryStarts[0] >= 3000, 'arXiv retries must retain the polite request interval')
+assert.equal(recovered.items[0].arxivId, '2611.10401')
+assert.deepEqual(recovered.partialErrors, [])
+
+let invalidRequests = 0
+const invalid = await arxiv.searchOnlinePage({ query: 'invalid request', source: 'openalex', fetchImpl: async () => {
+  invalidRequests++
+  return new Response('invalid', { status: 400 })
+} })
+assert.equal(invalidRequests, 1, 'permanent HTTP errors must not be retried')
+assert.match(invalid.partialErrors[0].message, /HTTP 400/)
 
 await fsp.rm(TMP_DATA_DIR, { recursive: true, force: true })
 console.log('PASS searchOnlinePage / fetchTopicFeedPage provider and Feed pagination')
