@@ -510,6 +510,63 @@ const ids = items => Array.from(items, item => item.id).sort()
 
 try {
   for (const meta of [paper, other]) await store.addPaper({ ...meta, srcPath: '' })
+  for (const navigation of ['switch', 'aba', 'reopen']) {
+    for (const fail of [false, true]) {
+      await check(`review ${navigation}/${fail ? 'failure' : 'success'} releases only its generation busy`, async () => {
+        const pending = []
+        const f = await fixture('?embed=1&native=1', async (url, init) => {
+          const args = init.body ? JSON.parse(init.body) : {}
+          if (String(url).endsWith('/doc.get')) return response({
+            doc: await store.readDoc(args.id), trans: await store.readTrans(args.id), annotations: [], studyNotes: [],
+          })
+          if (!String(url).endsWith('/review.run')) return undefined
+          // Execute the production static reviewer and persist against the captured paper.
+          const value = await annotationApi['review.run'](args)
+          return new Promise((resolve, reject) => pending.push({ id: args.id, value, resolve, reject }))
+        })
+        await store.writeDoc(paper.id, doc)
+        await store.writeDoc(other.id, { ...doc, revision: 'revision-b' })
+        for (const id of [paper.id, other.id]) await store.writeTrans(id, { entries: { 'hash-one': `论文 ${id} 的译文`, 'hash-two': '第二段。' } })
+        const storedTranslations = JSON.stringify(await Promise.all([store.readTrans(paper.id), store.readTrans(other.id)]))
+        const otherReport = JSON.stringify(await store.readReview(other.id))
+        await f.open(paper.id)
+        const start = async () => {
+          const count = pending.length
+          const button = f.button('译文自检')
+          assert.ok(!button.disabled, 'new generation must be able to start review')
+          const request = button.emit('click')
+          for (let i = 0; pending.length === count && i < 200; i++) await new Promise(resolve => setTimeout(resolve, 1))
+          assert.equal(pending.length, count + 1)
+          assert.equal(f.api.state.reviewBusy, true)
+          return { request, held: pending.at(-1) }
+        }
+        const old = await start()
+        assert.equal(old.held.id, paper.id)
+        assert.equal(JSON.stringify(await store.readReview(other.id)), otherReport, 'A review must not persist on B')
+        if (navigation !== 'reopen') await f.open(other.id)
+        if (navigation !== 'switch') await f.open(paper.id)
+        assert.equal(f.api.state.reviewBusy, false, 'navigation must release the old busy state')
+        const translationBefore = JSON.stringify(f.api.state.trans)
+        const current = await start()
+        const before = { toast: f.toast.textContent, review: f.api.state.review }
+        if (fail) old.held.reject(new Error('synthetic old review failure'))
+        else old.held.resolve(response(old.held.value))
+        await old.request
+        assert.equal(f.api.state.reviewBusy, true, 'old finally must not release current review')
+        assert.equal(f.toast.textContent, before.toast)
+        assert.equal(f.api.state.review, before.review)
+        assert.equal(JSON.stringify(f.api.state.trans), translationBefore)
+        current.held.resolve(response(current.held.value))
+        await current.request
+        assert.equal(f.api.state.reviewBusy, false)
+        assert.ok(f.api.state.review)
+        assert.match(f.toast.textContent, /自检通过|自检发现/)
+        assert.ok(!f.button('译文自检').disabled)
+        assert.ok(await store.readReview(paper.id), 'original report remains persisted on A')
+        assert.equal(JSON.stringify(await Promise.all([store.readTrans(paper.id), store.readTrans(other.id)])), storedTranslations)
+      })
+    }
+  }
   async function mutationCase(operation, timing, fail = false) {
     await store.clearAnnotations(paper.id)
     await store.clearAnnotations(other.id)
