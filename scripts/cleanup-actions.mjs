@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 const REPOSITORY = 'qianxi-00/dsh-paper-workbench';
 const CORE_BRANCHES = new Set(['dev', 'test', 'prod', 'main']);
 const API_ROOT = 'https://api.github.com';
+const RELEASE_DISPATCH_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 
 function newest(items) {
   return [...items].sort((left, right) => {
@@ -34,7 +35,7 @@ function requireId(item, kind) {
   return String(item.id);
 }
 
-export function planCleanup({ runs, artifacts, caches, openPullBranches, publishedReleaseTags }) {
+export function planCleanup({ runs, artifacts, caches, openPullBranches, publishedReleaseTags, now = Date.now() }) {
   const keepRuns = new Set();
   const completedRuns = runs.filter((run) => run.status === 'completed');
 
@@ -72,6 +73,18 @@ export function planCleanup({ runs, artifacts, caches, openPullBranches, publish
     keepRuns.add(requireId(newest(run), 'Workflow run'));
     const successful = run.filter((item) => item.conclusion === 'success');
     if (successful.length) keepRuns.add(requireId(newest(successful), 'Workflow run'));
+  }
+
+  // Preserve recent workflow_dispatch Release runs on main (qa/canary/probe/stable evidence chain).
+  const nowMs = typeof now === 'number' ? now : Date.parse(now);
+  if (Number.isFinite(nowMs)) {
+    for (const run of completedRuns) {
+      if ((run.workflow_name ?? run.name) !== 'Release') continue;
+      if (run.head_branch !== 'main' || run.event !== 'workflow_dispatch') continue;
+      if (nowMs - Date.parse(run.created_at) <= RELEASE_DISPATCH_RETENTION_MS) {
+        keepRuns.add(requireId(run, 'Workflow run'));
+      }
+    }
   }
 
   const deleteRuns = completedRuns.filter((run) => !keepRuns.has(String(run.id)));

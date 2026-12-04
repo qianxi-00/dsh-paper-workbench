@@ -85,9 +85,15 @@ export function validateChecks(checks, prodSha, testedTree) {
   return checks
 }
 
-export function validatePromotion(pr, { base, head, mergeSha, headSha, testedTree }) {
+export function validatePromotion(pr, { base, head, mergeSha, headSha, mergeCommit, headCommit, testedTree }) {
   need(['dev', 'test', 'prod', 'main'].includes(base) && (base === 'dev' ? /^(?:agent|feat|fix)\//.test(head) : head === ({ test: 'dev', prod: 'test', main: 'prod' })[base]), 'invalid PR promotion direction')
-  need(pr?.merged === true && pr.base?.repo?.full_name === REPO && pr.head?.repo?.full_name === REPO && pr.base.ref === base && pr.head.ref === head && pr.head.sha === headSha && pr.merge_commit_sha === mergeSha && pr.headTree === testedTree, 'PR merge head/SHA/tree mismatch')
+  need(pr?.merged === true && pr.base?.repo?.full_name === REPO && pr.head?.repo?.full_name === REPO && pr.base.ref === base && pr.head.ref === head && sha.test(pr.base.sha) && sha.test(headSha) && sha.test(mergeSha) && pr.head.sha === headSha && pr.merge_commit_sha === mergeSha, 'PR merge head/SHA mismatch')
+  // Only immutable native Git objects prove the historical inputs. A dev/test
+  // merge may retain target-branch content that was absent from its source.
+  need(mergeCommit?.sha === mergeSha && headCommit?.sha === headSha && sha.test(mergeCommit.tree?.sha) && sha.test(headCommit.tree?.sha) && Array.isArray(mergeCommit.parents) && mergeCommit.parents.length === 2 && mergeCommit.parents[0]?.sha === pr.base.sha && mergeCommit.parents[1]?.sha === headSha, 'PR merge commit/parent/tree mismatch')
+  // prod must carry the independently tested test candidate without a new
+  // merge resolution; main must carry that same released snapshot.
+  if (base === 'prod' || base === 'main') need(sha.test(testedTree) && mergeCommit.tree.sha === testedTree && headCommit.tree.sha === testedTree, 'PR tested promotion tree mismatch')
   return pr
 }
 export function validateTag(tag, expectedSha) {

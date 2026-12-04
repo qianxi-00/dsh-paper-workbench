@@ -27,7 +27,7 @@ Git 同步以跟踪文件和目标分支为准，不追踪空目录。[npm 白�
 | --- | --- | --- |
 | GitHub Releases | 正式 `v1.2.0` 已发布 | 本仓库 Release workflow 生成 tarball 与 checksum；[正式版本](https://github.com/qianxi-00/dsh-paper-workbench/releases/tag/v1.2.0) |
 | npm | `latest = 1.2.0`，核查时无 `next` | 同一 Release workflow 在配置发布凭据时推送；[registry](https://registry.npmjs.org/dsh-paper-workbench) |
-| Awesome DSH Plugin | 作者首次投稿及 1.1.2 更新已合并；1.2.0 更新仍待合并 | [收录 PR #16657](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/16657)、[更新 #16763](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/16763)；[1.2.0 更新 #17123](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/17123) 在 QIAN-25 核查时 OPEN，真实四源版本见下文 |
+| Awesome DSH Plugin | 作者首次投稿、1.1.2 与 1.2.0 更新均已合并 | [收录 PR #16657](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/16657)、[更新 #16763](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/16763)、[1.2.0 更新 #17123](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/17123)（2026-11-20T17:24:45Z 已合并）；后续 Minor/Major 版由 `scripts/loop/market.mjs` 自动提更新 PR |
 | dshmarket | 展示同一社区目录数据，不是本仓库另一条发布 job | [数据源说明](https://github.com/dsh-market/dsh-market/blob/b21cf7f1c3e2da777d8e4ecf9460589ed3e1a2e9/README.zh.md#L156)、[实际目录接口](https://awesome-dsh-plugin.com/plugins.json) |
 | DSH「发现」可用索引 | 早期快照中的三个社区端点均为 1.1.2/npm；不代表全部索引源 | [jsDelivr](https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json)、[社区目录站](https://awesome-dsh-plugin.com/index.json)、[市场站](https://dshmarket.com/index.json)；QIAN-25 指定四源的最新实测统一见下文，未操作本机 profile |
 | DSH Get | 有精确条目，标记 11 月 18 日收录、11 月 19 日同步，上游为 Awesome DSH Plugin | [公开条目](https://dshget.com/plugins/qianxi-00/dsh-paper-workbench)；未找到作者逐站投稿证据 |
@@ -116,7 +116,9 @@ node scripts/test-distribution.mjs
 
 [cleanup-actions.yml](../../.github/workflows/cleanup-actions.yml) 每日 `03:17 UTC`（Asia/Shanghai `11:17`）运行，也提供手动 `workflow_dispatch`；手动入口默认 `dry_run=true`。清理脚本固定限定 `qianxi-00/dsh-paper-workbench`，权限为 `actions: write`、`contents: read`，不会访问账号下其他仓库。GitHub 仅在默认分支上运行 schedule，手动触发文件也必须先进入默认分支；进入 `dev` 不代表入口已启用。
 
-“最近一次”按组保留，不代表整个仓库最终只剩一条运行：每个 workflow 保留最近完成的运行及最近成功的运行；CI 对核心分支和开放 PR 分支分别保留最近结果与最近成功结果；已发布 tag 对应的 Release 运行另行保留。所有非 completed 运行均保留。每个 ref 仅保留最近访问的一个 Actions cache，同一 ref 的其他 cache key 可能需要冷启动。GitHub Releases、tags 和 release assets 不在清理范围内。
+“最近一次”按组保留，不代表整个仓库最终只剩一条运行：每个 workflow 保留最近完成的运行及最近成功的运行；CI 对核心分支和开放 PR 分支分别保留最近结果与最近成功结果；已发布 tag 对应的 Release 运行另行保留，且 **`main` 上近 14 天内的 `workflow_dispatch` Release 运行及关联产物全部保留**（保护 24h canary 灰度与 `release-qa` 证据链）。所有非 completed 运行均保留。每个 ref 仅保留最近访问的一个 Actions cache，同一 ref 的其他 cache key 可能需要冷启动。GitHub Releases、tags 和 release assets 不在清理范围内。
+
+> **Minor / Major 发版后自动更新插件市场**：在 `v1.3.0` 及后续 Minor/Major 正式版通过 `verify-close` 后，由 `close-release` 在本机运行 `node scripts/loop/market.mjs --version X.Y.Z --apply`（Patch 版默认跳过）：自动核验 npm `latest` 与 GitHub Release，同步 `qianxi-00/awesome-dsh-plugin` fork、更新 YAML 并提上游 PR（若 `GH_TOKEN` 缺跨仓提 PR 权限，自动退化为推好 fork 分支并输出一键 compare 链接），同步跑 `distribution:check` 并探测 Bruce `≥ 5 stars` 门槛。
 
 Artifact 只有在关联信息能匹配到本轮 runs 快照、且关联 run 已 completed 后，才可能进入删除计划。缺少 run 关联或关联 run 不在快照中的 artifact 一律保守保留；关联的 run 尚未 completed 时，即使 artifact 标记 expired 也保留。summary 分别列出无关联、快照外 run、未完成 run 的产物 ID 与保留原因。已知 completed run 的过期产物，或未被保留策略覆盖的 completed run 产物，才可能删除。列表端点并非原子快照，因此未知关联不能按过期状态推定安全。
 
@@ -130,6 +132,10 @@ Artifact 只有在关联信息能匹配到本轮 runs 快照、且关联 run 已
 4. 后续每两小时 Close 收集真实探针并续接持久候选，无第三个 schedule、AI 等待循环或调用方时间替代。过早、unhealthy、unknown、探针间断或过期最终 smoke 阻止 stable；失败须新 canary 版本重新计时。未对账 intent 保持阻塞，丢回执先按 marker 与完整 tuple 恢复，不能盲目重复 dispatch。
 5. stable 使用 npm `latest`，从同一已测业务快照重新打包；仅允许文档明确的 `package.json.version` 元数据差异，比较实际包内容、模式和 integrity。创建或恢复时验证实际不可变 Git tag ref/commit，annotated tag 逐 OID 解引用并复查 ref 未移动；不能以 Release 的 `target_commitish` 元数据代替 tag 证明。
 6. stable registry、GitHub Release/tarball/checksum/tag 与 prod→main PR/tree 同步全部核验后，才允许 verify-close 和关闭 Issue。回滚使用上一 stable dist-tag 加正常前向 PR，不改旧 npm 版本或移动 tag。打包无额外构建，仍受 package files 白名单约束；第三方目录、用户安装及宿主重载分别验收。
+
+来源链逐级查询唯一的同仓库已合并 PR，并用原生 Git commit 核对 merge SHA、head SHA、有效 tree 和两个有序 parents：第一亲本必须是 PR 的历史 base SHA，第二亲本必须是该 PR 的精确 head SHA。缺失、歧义、方向错误或无法证明精确 head 祖先关系的 squash/rebase 历史均拒绝。feature→dev 与 dev→test 的合并可保留目标分支已有内容，因此历史输入 tree 不要求等于最终候选；test→prod 和 prod→main 仍要求 head/merge tree 均等于已测候选 tree。调用方额外声明的 `headTree`、已验证标志或文件白名单不构成证明；读取链和最新六项精确 prod CI 后会再次检查当前 prod 未改变。
+
+来源链通过只证明上述 PR 与 commit 的关系，不证明合并内容正确。dev→test 产生新 tree 时，必须先对实际 test 候选独立 QA 再晋级；当前 prod CI 不能替代这项测试。发布阶段仍要求独立原生 QA job 完成，并由原有 `release-qa` 签发角色为精确 prod SHA/tree 签名；来源检查没有更改签发来源或授予发布权限。
 
 流程为 `dev → test → prod → main`，核心分支通过 PR。Owner 于 2026-12-01 核实四核心分支实际 PR-required 保护、六项 strict required contexts 与管理员约束；单 owner 无法自批，零审批数是刻意配置。本地验证不等于重新核验服务端设置，也不证明 signer/token 可用、真实 Node20/22 三系统矩阵、registry/canary/Windows/UI/24h 或自动化 enable 已通过。
 
