@@ -18,11 +18,15 @@ export function planWorkspaceCleanup({
   worktrees = [],
   localBranches = [],
   remoteBranches = [],
+  mergedLocalBranches = null,
+  mergedRemoteBranches = null,
   mergedBranches = new Set(),
   workers = [],
   explicitBranches = new Set(),
   prefixes = LOOP_BRANCH_PREFIXES,
 }) {
+  const localMerged = mergedLocalBranches instanceof Set ? mergedLocalBranches : mergedBranches
+  const remoteMerged = mergedRemoteBranches instanceof Set ? mergedRemoteBranches : mergedBranches
   const mainNorm = norm(mainWorktreePath)
   const activeWorktreeSet = new Set(
     workers
@@ -45,7 +49,11 @@ export function planWorkspaceCleanup({
   for (const wt of worktrees) {
     if (norm(wt.path) === mainNorm) continue
     if (wt.branch) wtByBranch.set(wt.branch, wt)
-    const eligibleBranch = !wt.branch || isLoopBranch(wt.branch, prefixes) || explicitBranches.has(wt.branch)
+    if (wt.branch && CORE_BRANCHES.has(wt.branch)) {
+      skippedNonLoop.push({ path: wt.path, branch: wt.branch, reason: 'core branch protected (redline)' })
+      continue
+    }
+    const eligibleBranch = !wt.branch || isLoopBranch(wt.branch, prefixes)
     if (!eligibleBranch) {
       skippedNonLoop.push({ path: wt.path, branch: wt.branch, reason: 'non-loop branch prefix' })
       continue
@@ -58,7 +66,7 @@ export function planWorkspaceCleanup({
       skippedDirty.push({ path: wt.path, branch: wt.branch, reason: 'uncommitted tracked changes (redline protected)' })
       continue
     }
-    if (wt.branch && !mergedBranches.has(wt.branch)) {
+    if (wt.branch && !localMerged.has(wt.branch)) {
       skippedUnmerged.push({ path: wt.path, branch: wt.branch, reason: 'branch not merged into dev/prod/main' })
       continue
     }
@@ -73,8 +81,11 @@ export function planWorkspaceCleanup({
 
   for (const branch of localBranches) {
     if (CORE_BRANCHES.has(branch) || protectedBranchSet.has(branch)) continue
-    if (!isLoopBranch(branch, prefixes) && !explicitBranches.has(branch)) continue
-    if (!mergedBranches.has(branch)) {
+    if (!isLoopBranch(branch, prefixes)) {
+      if (explicitBranches.has(branch)) skippedNonLoop.push({ path: null, branch, reason: 'non-loop branch prefix (explicit override blocked)' })
+      continue
+    }
+    if (!localMerged.has(branch)) {
       if (!wtByBranch.has(branch)) skippedUnmerged.push({ path: null, branch, reason: 'local branch not merged into dev/prod/main' })
       continue
     }
@@ -83,8 +94,14 @@ export function planWorkspaceCleanup({
 
   for (const branch of remoteBranches) {
     if (CORE_BRANCHES.has(branch) || protectedBranchSet.has(branch)) continue
-    if (!isLoopBranch(branch, prefixes) && !explicitBranches.has(branch)) continue
-    if (!mergedBranches.has(branch)) continue
+    if (!isLoopBranch(branch, prefixes)) {
+      if (explicitBranches.has(branch)) skippedNonLoop.push({ path: null, branch, reason: 'non-loop remote branch prefix (explicit override blocked)' })
+      continue
+    }
+    if (!remoteMerged.has(branch)) {
+      skippedUnmerged.push({ path: null, branch: `origin/${branch}`, reason: 'remote branch not merged into dev/prod/main' })
+      continue
+    }
     removeRemoteBranches.push(branch)
   }
 
@@ -138,16 +155,17 @@ export function inspectGitRepo(repoRoot, baseRefs = ['dev', 'origin/dev', 'origi
   const remoteBranches = git(mainWorktreePath, ['for-each-ref', '--format=%(refname:short)', 'refs/remotes/origin']).stdout
     .split(/\r?\n/).filter(Boolean).filter(r => r !== 'origin/HEAD' && r.startsWith('origin/')).map(r => r.slice('origin/'.length))
 
-  const mergedBranches = new Set()
+  const mergedLocalBranches = new Set()
+  const mergedRemoteBranches = new Set()
   for (const base of baseRefs) {
     const check = git(mainWorktreePath, ['rev-parse', '--verify', '--quiet', base])
     if (!check.ok) continue
-    for (const line of git(mainWorktreePath, ['branch', '--merged', base, '--format=%(refname:short)']).stdout.split(/\r?\n/).filter(Boolean)) mergedBranches.add(line)
+    for (const line of git(mainWorktreePath, ['branch', '--merged', base, '--format=%(refname:short)']).stdout.split(/\r?\n/).filter(Boolean)) mergedLocalBranches.add(line)
     for (const line of git(mainWorktreePath, ['branch', '-r', '--merged', base, '--format=%(refname:short)']).stdout.split(/\r?\n/).filter(Boolean)) {
-      if (line.startsWith('origin/') && line !== 'origin/HEAD') mergedBranches.add(line.slice('origin/'.length))
+      if (line.startsWith('origin/') && line !== 'origin/HEAD') mergedRemoteBranches.add(line.slice('origin/'.length))
     }
   }
-  return { mainWorktreePath, worktrees, localBranches, remoteBranches, mergedBranches }
+  return { mainWorktreePath, worktrees, localBranches, remoteBranches, mergedLocalBranches, mergedRemoteBranches }
 }
 
 function listOrcaWorkers() {

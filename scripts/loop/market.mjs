@@ -52,8 +52,23 @@ export function checkBruceEligibility(stars) {
   return { stars: count, threshold: BRUCE_STAR_THRESHOLD, eligible: count >= BRUCE_STAR_THRESHOLD, action: count >= BRUCE_STAR_THRESHOLD ? 'ready-for-packages-mapping-pr' : 'wait-for-stars' }
 }
 
+export function resolveNpmCommand(args) {
+  const npmCli = [
+    path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'),
+    path.resolve(path.dirname(process.execPath), '../lib/node_modules/npm/bin/npm-cli.js'),
+  ].find(fs.existsSync)
+  need(npmCli, 'npm CLI entrypoint (npm-cli.js) not found next to Node executable')
+  return { bin: process.execPath, args: [npmCli, ...args] }
+}
+
 function runCmd(bin, args, { cwd, env, input } = {}) {
-  const res = spawnSync(bin, args, { cwd, env, input, encoding: 'utf8', timeout: 120000, shell: false, windowsHide: true })
+  let execBin = bin, execArgs = args
+  if (bin === 'npm') {
+    const resolved = resolveNpmCommand(args)
+    execBin = resolved.bin
+    execArgs = resolved.args
+  }
+  const res = spawnSync(execBin, execArgs, { cwd, env, input, encoding: 'utf8', timeout: 120000, shell: false, windowsHide: true })
   return { ok: !res.error && res.status === 0, status: res.status, stdout: (res.stdout || '').trim(), stderr: (res.stderr || '').trim() }
 }
 
