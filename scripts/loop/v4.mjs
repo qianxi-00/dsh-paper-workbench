@@ -102,6 +102,7 @@ export function launchSpec(extra = {}) {
   need(spec.model === EXECUTION_DEFAULTS.model, `Only ${EXECUTION_DEFAULTS.model} model is permitted`)
   need(spec.effort === EXECUTION_DEFAULTS.effort, `Only ${EXECUTION_DEFAULTS.effort} reasoning effort is permitted`)
   need(spec.allowNestedSubagents === false, 'Nested subagents are disabled to protect the 10-session upstream cap')
+  need(Number.isSafeInteger(spec.maxConcurrency) && spec.maxConcurrency >= 1 && spec.maxConcurrency <= EXECUTION_DEFAULTS.maxConcurrency, `maxConcurrency must be an integer between 1 and ${EXECUTION_DEFAULTS.maxConcurrency}`)
   spec.argv = ['--agent', spec.agent, '--model', spec.model, '--effort', spec.effort]
   return spec
 }
@@ -110,7 +111,7 @@ export function acquireSession(dir, { sessionId, role, roundId, worktree = null,
   need(ROLES.includes(role), `Unknown role: ${role}`)
   need(typeof sessionId === 'string' && sessionId.trim(), 'sessionId required')
   need(typeof roundId === 'string' && roundId.trim(), 'roundId required')
-  const spec = launchSpec()
+  const spec = launchSpec({ maxConcurrency })
   return withLock(dir, (state) => {
     if (state.activeSessions[sessionId]) {
       return { ok: true, idempotent: true, activeCount: Object.keys(state.activeSessions).length + externalActive, spec }

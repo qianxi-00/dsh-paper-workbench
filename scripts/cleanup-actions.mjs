@@ -80,7 +80,7 @@ export function planCleanup({ runs, artifacts, caches, openPullBranches, publish
   if (Number.isFinite(nowMs)) {
     for (const run of completedRuns) {
       if ((run.workflow_name ?? run.name) !== 'Release') continue;
-      if (run.head_branch !== 'main' && run.event !== 'workflow_dispatch') continue;
+      if (run.head_branch !== 'main' || run.event !== 'workflow_dispatch') continue;
       if (nowMs - Date.parse(run.created_at) <= RELEASE_DISPATCH_RETENTION_MS) {
         keepRuns.add(requireId(run, 'Workflow run'));
       }

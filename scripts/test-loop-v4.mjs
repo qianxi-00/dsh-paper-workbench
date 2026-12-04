@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import { EXECUTION_DEFAULTS } from './loop/protocol.mjs'
 import { acquireSession, claimIssue, launchSpec, main as loopCli, readState, recordOpenFinding, releaseClaim, releaseSession, saveCheckpoint } from './loop/v4.mjs'
 import { inspectGitRepo, isLoopBranch, planWorkspaceCleanup, runCleanup } from './loop/cleanup.mjs'
-import { buildCompareUrl, checkBruceEligibility, patchAwesomeYaml, shouldSubmitMarketPr } from './loop/market.mjs'
+import { buildCompareUrl, checkBruceEligibility, patchAwesomeYaml, resolveNpmCommand, shouldSubmitMarketPr } from './loop/market.mjs'
 
 function mkTemp(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix)) }
 
@@ -25,6 +25,9 @@ test('launchSpec pins codex + xingchiapi/gpt-6.1-sol + xhigh and disables nested
   assert.throws(() => launchSpec({ effort: 'max' }), /xhigh/)
   assert.throws(() => launchSpec({ allowNestedSubagents: true }), /subagent/i)
   assert.throws(() => launchSpec({ model: 'other/model' }), /model/)
+  assert.throws(() => launchSpec({ maxConcurrency: 7 }), /maxConcurrency/)
+  assert.throws(() => launchSpec({ maxConcurrency: 99 }), /maxConcurrency/)
+  assert.throws(() => launchSpec({ maxConcurrency: 0 }), /maxConcurrency/)
 })
 
 test('concurrency guard enforces <= 6 sessions including external workers and supports release', () => {
@@ -34,8 +37,9 @@ test('concurrency guard enforces <= 6 sessions including external workers and su
       const res = acquireSession(dir, { sessionId: `s-${i}`, role: 'open-a', roundId: 'r1', externalActive: 2 })
       assert.equal(res.ok, true)
     }
-    // 4 tracked + 2 external = 6 -> 7th must fail
+    // 4 tracked + 2 external = 6 -> 7th must fail; API cannot raise maxConcurrency above 6
     assert.throws(() => acquireSession(dir, { sessionId: 's-5', role: 'close-dev', roundId: 'r2', externalActive: 2 }), /Concurrency cap/)
+    assert.throws(() => acquireSession(dir, { sessionId: 's-5', role: 'close-dev', roundId: 'r2', externalActive: 2, maxConcurrency: 7 }), /maxConcurrency/)
     // Idempotent re-acquire of existing session succeeds
     assert.equal(acquireSession(dir, { sessionId: 's-1', role: 'open-a', roundId: 'r1', externalActive: 2 }).idempotent, true)
     // Release frees a slot
@@ -179,4 +183,33 @@ test('market PR helper enforces Minor/Major policy, patches Awesome YAML, builds
   assert.equal(buildCompareUrl({ branch: 'update/dsh-paper-workbench-v1.3.0' }), 'https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/compare/main...qianxi-00:update/dsh-paper-workbench-v1.3.0?expand=1')
   assert.equal(checkBruceEligibility(4).eligible, false)
   assert.equal(checkBruceEligibility(5).eligible, true)
+  // Windows-safe npm invocation without shell:true (resolves npm-cli.js via process.execPath)
+  const npmCmd = resolveNpmCommand(['--version'])
+  assert.equal(npmCmd.bin, process.execPath)
+  const ver = spawnSync(npmCmd.bin, npmCmd.args, { encoding: 'utf8', shell: false, windowsHide: true })
+  assert.equal(ver.status, 0, ver.stderr)
+  assert.match(ver.stdout.trim(), /^\d+\.\d+\.\d+/)
+})
+
+test('cleanup redlines keep local vs remote merged sets separate and block explicit core/non-loop overrides', () => {
+  // P1: local agent/probe is merged, remote origin/agent/probe has unmerged commits -> remote MUST NOT be deleted
+  const plan = planWorkspaceCleanup({
+    mainWorktreePath: '/repo/main',
+    worktrees: [
+      { path: '/repo/main', branch: 'dev', dirtyTracked: false },
+      { path: '/repo/wt-test', branch: 'test', dirtyTracked: false },
+      { path: '/repo/wt-human', branch: 'feat/human', dirtyTracked: false },
+    ],
+    localBranches: ['dev', 'test', 'agent/probe', 'feat/human'],
+    remoteBranches: ['dev', 'agent/probe', 'feat/human'],
+    mergedLocalBranches: new Set(['agent/probe', 'feat/human', 'test']),
+    mergedRemoteBranches: new Set([]),
+    explicitBranches: new Set(['test', 'feat/human']),
+  })
+  assert.deepEqual(plan.removeWorktrees, [])
+  assert.deepEqual(plan.removeLocalBranches, ['agent/probe'])
+  assert.deepEqual(plan.removeRemoteBranches, [])
+  assert.ok(plan.skippedUnmerged.some(s => s.branch === 'origin/agent/probe'))
+  assert.ok(plan.skippedNonLoop.some(s => s.branch === 'test'))
+  assert.ok(plan.skippedNonLoop.some(s => s.branch === 'feat/human'))
 })
