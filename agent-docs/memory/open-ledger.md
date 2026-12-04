@@ -15,9 +15,13 @@
 | `release-semver-build-metadata-hyphen` | MERGED | #55 | `scripts/release-candidate.mjs` 已按 SemVer 正确区分 prerelease 与 `+build-meta` | 2026-12-04 |
 | `actions-retention-workflow-dispatch-release` | FIXED | Loop v4 | `scripts/cleanup-actions.mjs` 已增加 14 天 `workflow_dispatch` Release 保留窗口，待随 `v1.3.0` 合入 `main` 生效 | 2026-12-04 |
 | `loop-open-round-8b8b14c3-7-findings` | OPEN | #78 | 2026-12-02 组合 Open 报告（7 项发现），重复发现直接补充证据至 #78，勿重复开单 | 2026-12-04 |
-| `reader-annotation-mutation-stale-response-cross-paper` | OPEN | [#87](https://github.com/qianxi-00/dsh-paper-workbench/issues/87) | A 的标注保存迟到响应覆盖 B 的列表；编辑错位卡片后将 A 标注实际写入 B。固定 dev `9d414a9`，隔离 DOM/VM + 真实本地标注 API 复现及正常时序对照通过；真实浏览器/宿主待验 | 2026-12-04 |
+| `reader-annotation-mutation-stale-response-cross-paper` | MERGED | [#87](https://github.com/qianxi-00/dsh-paper-workbench/issues/87) / [PR101](https://github.com/qianxi-00/dsh-paper-workbench/pull/101) | 迟到标注回包串篇经独立QA PASS和6矩阵绿后合dev@dc27e77；Issue仍OPEN/fixed-in-dev，待正式发版；新存储notes并发候选单列#103 C | 2026-12-04 |
 | `doc-cache-stale-text-promoted-after-extraction-failure` | OPEN | [#98](https://github.com/qianxi-00/dsh-paper-workbench/issues/98) / A | PDF替换抽取失败后旧正文绑定新PDF身份；恢复/清内存/重启仍旧正文。固定 dev `9ba0e81`，真实PyMuPDF+真实存储隔离复现与正常对照成立；未验UI和下游译文/标注 | 2026-12-04 |
 | `reader-annotation-content-hash-conflates-distinct-occurrences` | OPEN | [#98](https://github.com/qianxi-00/dsh-paper-workbench/issues/98) / B | 同篇重复正文只按内容hash归属批注，p3批注在p1+p3显示且跳p1；唯一段落对照通过，持久化不变。固定 dev `9ba0e81`，原DOM/VM+真实API；真浏览器/宿主待验 | 2026-12-04 |
+
+| `store-update-meta-index-write-failure-splits-authority` | OPEN | [#103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103) / A | 单篇meta成功而索引写失败造成get/list持久分叉，新进程仍在，页码保存覆盖分类；真实API+合成文件单点ENOSPC，正常对照通过，真满盘/UI未验 | 2026-12-04 |
+| `reader-review-busy-orphaned-after-paper-switch` | OPEN | [#103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103) / B | 自检切篇后busy无人释放，旧成功/失败/ABA均卡住，重开不恢复，新实例恢复；原版DOM/VM+真实review存储，无串篇，真宿主未验 | 2026-12-04 |
+| `annotation-notes-fallback-resurrects-concurrent-delete-clear` | OPEN | [#103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103) / C | 独立QA原API+SQLite检出同篇并发读使delete/clear的旧notes标注复活；顺序与跨篇对照正常，真实UI重叠窗口未验 | 2026-12-04 |
 
 ## 已知外部限制 / 不重复开单（WONTFIX / EXTERNAL）
 
@@ -36,6 +40,10 @@
 | `lib/store.js` 配置并发 | 2026-12-04 | 聚焦 #8 配置并发保存竞态 |
 | `lib/doc.js` 文本抽取失败恢复与指纹 | 2026-12-04 | 仅覆盖合成单页PDF正常替换、故障降级、恢复、重启；新发现见 #98 / A，复杂PDF/OCR/下游未验 |
 | `assets/app/app.js` 重复正文批注归属 | 2026-12-04 | 原文唯一/重复实例及annotationReview消费；新发现见 #98 / B，译文侧和真宿主未验 |
+
+| `lib/store.js` 元信息失败一致性 | 2026-12-04 | 仅meta成功/索引ENOSPC、正常并发、新进程与后续页码，见#103 A；真实满盘/断电/跨进程写未验 |
+| `assets/app/app.js` 译文自检生命周期 | 2026-12-04 | 原DOM/VM下晚成功/失败/ABA与正常时序，见#103 B；真实浏览器/DSH未验 |
+| `lib/store.js` 标注notes迁移/删除并发 | 2026-12-04 | 复用独立QA原API+SQLite既有证据，见#103 C；doc.get/UI重叠只静态定位 |
 
 ## Open 轮次记录
 
@@ -71,3 +79,16 @@
 - **Open B**：INCOMPLETE。显式 xhigh 回合结束未回传最终报告，Orca 仅给出 `open-b's turn failed with an error`，更具体的原因未确认。已保存产物的 220 文件固定快照校验无差异；原 zhpdf-jobs 6/6 通过、正常恢复对照 3/3 通过。线索 `zhpdf-paused-source-change-no-restart-path` 的隔离合成 PDF 检查 7 PASS / 2 FAIL：换源后旧任务继续被正确拒绝、不发布陈旧输出，但重新 prepare 与新 manager 仍复用原 paused 任务。保留这部分已验证事实及初步去重记录，不把缺失的最终用户入口/恢复路径验收补成已完成发现。
 - **建单与边界**：本轮创建 0 张 Issue；两角色均未完成发现报告，不凑单，不把 INCOMPLETE 等同“无新问题”。B 仅临时合成数据/本地 Python，networkAttempts=0；真实 DSH、其他 UI 恢复入口、复杂 PDF/OCR/付费云/其他 OS 未验。角色产物与完整中断报告随 Leader 的本轮 Open 事项归档；未实施业务修复，不改深度巡检完成时间。
 - **守卫与每日汇总**：Leader 与本轮四个角色预留槽在各自完成/中断后释放，其他 Close/QA 轮次槽不触碰。最近账本内容由 PR #81 于 `2026-12-04T04:03:17Z` 合入 dev，当前不足 24h，仅更新 `agent/loop-memory`；最早 `2026-12-05T04:03:17Z` 且有未汇总新增内容时再提一张汇总 PR。
+
+<!-- loop-open:open-20261204T133000Z -->
+
+### 2026-12-04 13:30 UTC · open-20261204T133000Z
+
+- **固定基线**：`83d4a3feaf99868bb25917b68443602cd1c76a68`，tree `1b107e36a7a6221c5ee8abab090a2be16785cdcc`；先 fetch 再锁定，未随轮末 dev 推进更换 Open 测试基线。轮末 dev 为 `dc27e77c1b72f4956e9e898edd311b6e7b764497`（PR101 已合入，#87 仍 OPEN/fixed-in-dev）。
+- **模型/并发**：open-a/open-b 各一个专属 Bot 新 chat，显式 `codex + xingchiapi/gpt-6.1-sol + xhigh`；实际 turn_context 核验含正式回合，未使用裸 worker/嵌套 subagent。峰值 5/6，保留同期 Close 槽；两角色完成后均已释放本轮自身预留槽。
+- **Open A**：NEW_FINDING / P2，`store-update-meta-index-write-failure-splits-authority` → [#103 / A](https://github.com/qianxi-00/dsh-paper-workbench/issues/103)。原 library API 在单篇 meta 写成功、索引写 ENOSPC 后，get/list 及两份磁盘记录持续分叉；新进程仍分叉，后续页码保存覆盖新分类。精确单点注入检出 exit 1 / 9 PASS、4 FAIL；无故障对照 exit 0 / 13 PASS，原浏览历史 8/8、store 11/11。失败请求不称为已确认保存丢失；没有 PDF/笔记丢失证据，未验真实满盘/断电或 UI。
+- **Open B**：NEW_FINDING / P2，`reader-review-busy-orphaned-after-paper-switch` → [#103 / B](https://github.com/qianxi-00/dsh-paper-workbench/issues/103)。完整原版 app.js + 原仓 DOM/VM + 真实 review API/存储：切篇后旧成功/失败/ABA 三组各 exit 1 / 9 PASS、3 FAIL，按钮和 reviewBusy 无人恢复；正常时序 exit 0 / 12 PASS，新实例可恢复。A 报告只存 A、B 未误写、译文不变；原 review 30/30、reader bridge 13/13。真浏览器/DSH 未验。
+- **既有 QA 候选**：`annotation-notes-fallback-resurrects-concurrent-delete-clear` → [#103 / C](https://github.com/qianxi-00/dsh-paper-workbench/issues/103)，由 #87 独立 Close QA 提供，不增加 Open 角色巡检配额。原始 API + SQLite 同篇 delete/clear 与 list 并发各 40/40 复活；补充各三组20次，仅并发读 A 各20/20复活，顺序/并发读B均0，全部120次B污染0。动态基线是 QA head `30690929ae6e6108501bc4436c6ffeffdee9786a`；其 store blob 与本轮固定 base/轮末dev同为 `0dfd815bae21b7aa92c18cc6439d272b885f4d37`，不伪称在 base 又执行一次。doc.get 仅静态入口，真实 UI 重叠窗口未动态复现。
+- **去重/唯一建单**：启动与轮末读取40 Issues/62 PR完整正文、状态、标签，以及两分支账本/LESSONS；Issue21变更正文已重读。排除 #78七项、#87/PR101、#98两项、#39/PR48、#41/PR47、#8/PR82及关闭/fixed-in-dev/needs-human。三个v4 dedupe均duplicate:false；本轮只建 [合并Issue #103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103)，保留三个独立fingerprint/验收与四份内联原探针。Leader只审核报告、日志、脚本和身份，未跑业务测试；不能把同轮三个独立根因当同类Seen计数。
+- **隔离/边界**：Open A/B导入前隔离HOME/USERPROFILE/数据与白名单无凭据环境、networkAttempts=0；A/B源快照220文件完整性无差异，C使用QA隔离合成库。没有真实文库、Vault、付费OCR/模型。仅登记，未修复；不外推线上发生率，不宣称全模块全覆盖。上一轮策略INCOMPLETE记录保留且本轮不重试原任务。
+- **每日汇总**：最近账本合入PR81为 `2026-12-04T04:03:17Z`，不足24h，仅同步固定 `agent/loop-memory`，不创建汇总PR；最早 `2026-12-05T04:03:17Z` 且有未汇总内容时再提一张PR到dev。保护分支未直接推送，其他轮次槽位不触碰。
