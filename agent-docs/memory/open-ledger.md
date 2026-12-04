@@ -200,12 +200,18 @@
 - **每日汇总**：实际回读 PR #81 `mergedAt=2026-12-04T04:03:17Z`；全状态PR中无新的 agent/loop-memory 汇总PR。收口时仍早于 `2026-12-05T04:03:17Z`（CST 12:03:17），不足24h，本轮只更新固定滚动分支的 open-ledger，不提汇总PR，不向dev直接推送。两分支 LESSONS 均无 Seen ≥ 3 条目，本轮不调整其计数或晋升AGENTS规则。
 - **证据与收口**：本轮目录 `~/loop/dsh-paper-workbench/open-20261204T2130Z/` 保留两路报告与原始产物；`closeout/` 保存最新GitHub清单、两分支记忆、去重裁决、53份产物SHA256索引、Issue正文及回读、基线/当前dev六CI证据和账本写入回读。checkpoint置为DONE，Orca「完成12月5日05:30 Open巡检与去重记录」闭环；结束仅释放接管Leader自身guard，不触碰任何Close/QA/Close-Release会话、claim或worktree。
 
-## 2026-12-05 Open 06:30 — A 未完成，B 巡检进行中
+## 2026-12-05 Open 06:30 — A INCOMPLETE，B 新增 #115，轮次收口
 
-- **轮次与固定基线**：`open-20261204T223222Z`，`dev@1c151fb92ea8691ff9baad9a112a5ec6c57778f5` / tree `f05a280e19981df230647014b44be5354c8c6dad`；该精确提交六项原生 CI 全部 completed/success。收口只读刷新仍为同一 dev，45 张全状态 Issue 与 69 张 PR。
-- **并发与派发**：首次准备派发时实际活跃会话短暂达 5/6，暂缓；后续容量恢复才通过 guard 并向专属 open-a/open-b 各开新 chat，未拉起裸 worker 或嵌套 subagent。
-- **Open A**：`INCOMPLETE`。专属 chat `1d70aab9-68f9-45ca-8964-f6c86564e1d4` 原回合异常结束，原文 `Codex stopped this response after a safety check. Review your request and send again.`。仅保留源码导出/一致性和去重准备材料，没有可收口候选报告；不原样重试、不变换方式重试、不作为无新增或有效发现。该路预留 guard 已释放。
-- **Open B**：原 chat `1b69f91f-7b0b-4a39-b623-f288906bf5b4` / question `msg_ad5979cfd1d6` 仍在执行。已有截图附件上下文一致性的候选和正常对照，但正式报告与去重验收未完成，暂不建单、不对候选下结论，保留其执行 guard。两路正式任务的实际模型/effort证据均在各自 runtime / environment 产物中，固定 `codex / xingchiapi/gpt-6.1-sol / xhigh`。
-- **全量去重资料**：全状态 45 张 Issue（正文/评论/标签）、69 张 PR，以及 dev / agent/loop-memory 两分支 open-ledger、LESSONS 已读取，包括 #78 七项、#87、fixed-in-dev 与在途 PR111/112/113。#114 两指纹经 v4 dedupe 均 duplicate:true，不重复建单；目前新增 Issue 0。
-- **每日汇总门槛**：全状态 PR 清单中最近账本初始化合并为 PR81，`mergedAt=2026-12-04T04:03:17Z`。当前不足 24 小时，只同步滚动分支；收口时再核对是否已到 `2026-12-05T04:03:17Z`。
-- **续接与证据**：Leader chat `33382137-c66c-4fb2-82e4-bd8f17a9c70f`；事项“完成 12月5日06:30 Open 巡检与去重记录”。B 正式 question 结果/直接 handoff 唤醒同一 Leader；届时统一去重、最多建一张 Issue，并把本条更新为最终结论。证据目录 `C:/Users/15146/loop/dsh-paper-workbench/open-20261204T223222Z/`，A 未完成记录在 `closeout/open-a-incomplete.md`。本轮目前是部分完成，不能记为 NO_NEW 或整轮完成。
+- **轮次与固定基线**：`open-20261204T223222Z`；`dev@1c151fb92ea8691ff9baad9a112a5ec6c57778f5` / tree `f05a280e19981df230647014b44be5354c8c6dad`，六项原生 CI 全部 completed/success。全部巡检使用这一固定业务快照。
+- **并发与运行参数**：首次准备派发时实际活跃会话短暂达 5/6，暂缓；后续容量恢复才通过 guard 并向专属 open-a/open-b 各开新 chat。实际 turn_context 均为 `codex / xingchiapi/gpt-6.1-sol / xhigh`。未拉起裸 worker 或嵌套 subagent。
+- **Open A — INCOMPLETE**：chat `1d70aab9-68f9-45ca-8964-f6c86564e1d4` 原回合报错 `Codex stopped this response after a safety check. Review your request and send again.`；未重试原任务。正式收尾报告确认候选测试 **0 次**、没有失败/正常对照、全量逐条根因排除未完成，不能记为 NO_NEW 或有效发现。仅保留 171 个固定 SHA 文件导出，最终 blob 差异 0、主仓干净等准备事实。该路预留 guard 已释放。
+- **Open B — NEW_FINDING / P2**：chat `1b69f91f-7b0b-4a39-b623-f288906bf5b4`，正式 handoff `msg_0efbe6e42687`。原版 Workbench 的框选截图降级为本地 `conv.attach` 后缺少提交代次重校验；切篇或会话 A→B→A 后旧提问仍入队并返回成功，切篇时可把论文焦点写回旧篇。原生上传相同时序、直接 A→B、附件失败和正常提交对照均符合预期。最终探针 exit 1 / **29 PASS、5 FAIL、8 场景**，5 条失败属于一个根因；原有专项 exit 0 / **14 PASS**。224 个导出源码 Git blob 一致，执行后 SHA256 差异 0。
+- **验证边界**：仅原仓完整客户端 + VM/React/假宿主，不代表真实浏览器或 DSH 验收；未动态验证真实后端持久化、模型消耗或跨会话串写，未触及真实文库、数据库、凭据、外网服务或付费模型，也未运行全套测试。Leader 只核对证据，没有代替 Bot 执行业务测试。
+- **全量去重与建单**：建单前刷新 **45 张全状态 Issue（含正文、评论、标签）与 69 张 PR**，并核对 dev / agent/loop-memory 两分支账本与 LESSONS。相对派发快照，仅 #52 有修复进度，与本候选无关；#78 七项、#87、#98、#103、#105、#107、#109、#114、PR111/112/113、全部 fixed-in-dev/关闭项及 needs-human 清单均已核对。`v4 dedupe` 初次登记返回 `duplicate:false`。Leader 只创建 **1 张 [#115](https://github.com/qianxi-00/dsh-paper-workbench/issues/115)**，正文含完整可运行复现材料、正常对照、原始结果、去重说明、验收清单与边界；已逐字回读验证。正文 SHA256 `6ad7b1a1b37ec302ce71cc35defd89d3a7607e9ab115f8b88866cf36e3850d3c`。
+
+| fingerprint | 状态 | Issue / 结论 |
+| --- | --- | --- |
+| `native-crop-local-attachment-completion-skips-context-generation-guard` | OPEN / P2 | [#115](https://github.com/qianxi-00/dsh-paper-workbench/issues/115)：本地截图附件迟到完成后遗漏提交代次保护，切篇或会话 ABA 仍发送旧请求并可回写旧焦点 |
+
+- **汇总与教训**：最近账本汇总合并为 PR81，`mergedAt=2026-12-04T04:03:17Z`；本次收口距其不足 24 小时，只同步滚动分支，不另提 dev 汇总 PR。每日门槛最早 `2026-12-05T04:03:17Z`（北京时间 12:03:17）。两分支 LESSONS 最高 Seen=2，本轮没有 Seen≥3 晋升项。
+- **证据与后续**：Leader chat `33382137-c66c-4fb2-82e4-bd8f17a9c70f`；事项“完成 12月5日06:30 Open 巡检与去重记录”。证据目录 `C:/Users/15146/loop/dsh-paper-workbench/open-20261204T223222Z/`，A 正式报告 `open-a/report.md` / `integrity-after.json`，B 正式报告 `open-b/REPORT.md` / `dedupe.md` / `probe-results.json` / `guard-release-proof.json`，Leader 收口材料在 `closeout/`。A、B 预留槽均已释放，Leader 最终收口再释放自身槽；不释放其他轮次槽。#115 留待日常 Close 按优先级原子认领，未代写修复或进入发布流程。本轮行政收口，不表示 A 完成了巡检。
