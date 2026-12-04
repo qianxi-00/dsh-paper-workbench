@@ -91,4 +91,26 @@ assert.match(summary, /Artifact has no run association \(kept conservatively\): 
 assert.match(summary, /Associated run is absent from this run snapshot \(kept conservatively\): 900/);
 assert.match(summary, /Associated run is not completed \(protected\): 901/);
 
+const releaseDispatchRetention = planCleanup({
+  now: Date.parse('2026-12-04T00:00:00Z'),
+  runs: [
+    { ...run(801, 2, 'Release', 'main', '2026-12-03T01:00:00Z', 'completed', 'success'), event: 'workflow_dispatch' },
+    { ...run(802, 2, 'Release', 'main', '2026-12-03T03:00:00Z', 'completed', 'success'), event: 'workflow_dispatch' },
+    { ...run(803, 2, 'Release', 'main', '2026-12-03T05:00:00Z', 'completed', 'failure'), event: 'workflow_dispatch' },
+    { ...run(804, 2, 'Release', 'main', '2026-11-01T00:00:00Z', 'completed', 'success'), event: 'workflow_dispatch' },
+  ],
+  artifacts: [
+    { id: 951, expired: false, workflow_run: { id: 801 } },
+    { id: 952, expired: false, workflow_run: { id: 802 } },
+    { id: 954, expired: false, workflow_run: { id: 804 } },
+  ],
+  caches: [],
+  openPullBranches: [],
+  publishedReleaseTags: [],
+});
+assert.deepEqual(releaseDispatchRetention.keepRunIds, ['801', '802', '803']);
+assert.deepEqual(releaseDispatchRetention.deleteRunIds, ['804']);
+assert.deepEqual(releaseDispatchRetention.keepArtifactIds, ['951', '952']);
+assert.deepEqual(releaseDispatchRetention.deleteArtifactIds, ['954']);
+
 console.log('Actions retention policy checks passed.');

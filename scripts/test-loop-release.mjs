@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict'
 import { generateKeyPairSync } from 'node:crypto'
 import { test } from 'node:test'
-import { releaseDispatchIdentity, releaseGate, digest as runtimeDigest, PROJECT, REPO_ID, ROLE_BOTS, AUTOMATIONS } from './loop/protocol.mjs'
-import { initial, transition } from './loop/state.mjs'
+import { releaseDispatchIdentity, releaseGate, digest as runtimeDigest } from './loop/protocol.mjs'
+import { emptyState, recordCandidateGate } from './loop/v4.mjs'
 import { createReleaseClient, main as canonicalCli } from './release-candidate-cli.mjs'
 import * as rc from './release-candidate.mjs'
 
@@ -141,21 +141,17 @@ test('durable native history and runtime gate refuse truncation, signed forks, c
   assert.throws(() => client.verifyState(fork, 'probe'), /durable/)
   const duplicate = { ...mature, events: [...mature.events, mature.events.at(-1)] }
   await assert.rejects(releaseGate(duplicate, context('probe')), /sequence|fork/)
-  const config = { project: PROJECT, repoId: REPO_ID, source: 'C:/Users/15146/Job Coding/dsh-paper-workbench', roles: ROLE_BOTS, automations: AUTOMATIONS }
-  let state = initial(config)
-  state.rounds.round = { roundId: 'round', type: 'Close', runId: 'logical-run' }
-  state.issues['7'] = { roundId: 'round', stage: 'PROD_READY', prod: { sha: prodSha, tree } }
-  state.pendingRelease = { intentId: 'canary-intent', phase: 'canary', status: 'DONE', runId: issuer.runId, operationKey: issuer.operationKey }
+  let state = emptyState()
   const baseProjection = await releaseGate(base, context('canary'))
-  state = transition(state, 'candidate', { roundId: 'round', issue: 7, envelope: base, validated: baseProjection })
-  const gate = { candidateId: projection.id, envelope: mature, phase: 'stable', validated: projection }
-  state = transition(state, 'candidate-gate', gate)
+  recordCandidateGate(state, { envelope: base, phase: 'canary', validated: baseProjection })
+  const gate = { envelope: mature, phase: 'stable', validated: projection }
+  recordCandidateGate(state, gate)
   assert.equal(state.candidates[projection.id].eventDigests.at(-1), runtimeDigest(mature.events.at(-1)))
-  assert.deepEqual(transition(state, 'candidate-gate', gate), state)
-  for (const envelope of [truncated, fork]) assert.throws(() => transition(state, 'candidate-gate', { ...gate, envelope }), /truncat|fork/)
+  recordCandidateGate(state, gate)
+  for (const envelope of [truncated, fork]) assert.throws(() => recordCandidateGate(state, { ...gate, envelope }), /truncat|fork/)
   const changed = structuredClone(mature); changed.candidate.payload.canaryVersion = '1.3.0-canary.2'
-  assert.throws(() => transition(state, 'candidate-gate', { ...gate, envelope: changed }), /identity/)
-  assert.throws(() => transition(state, 'candidate-gate', { ...gate, phase: 'probe' }), /backward/)
+  assert.throws(() => recordCandidateGate(state, { ...gate, envelope: changed }), /identity/)
+  assert.throws(() => recordCandidateGate(state, { ...gate, phase: 'probe' }), /backward/)
   let delivered = mature
   const append = (kind, fields, at) => {
     delivered = rc.appendEvidence(delivered, sign(kind, { candidateId: projection.id, sequence: delivered.events.length + 1, previousEventDigest: rc.envelopeDigest(delivered.events.at(-1)), observedAt: at, ...fields }), context('probe', at))
@@ -166,7 +162,6 @@ test('durable native history and runtime gate refuse truncation, signed forks, c
   append('close', { registryIntegrity: integrity, tagSha: prodSha, githubRelease: true, prodSha, mainTree: tree, mainPrMerged: true }, end + 3)
   const close = await releaseGate(delivered, context('close', end + 3))
   assert.equal(close.closeReady, true)
-  const finished = transition(state, 'candidate-gate', { candidateId: projection.id, envelope: delivered, phase: 'close', validated: close })
+  const finished = recordCandidateGate(state, { envelope: delivered, phase: 'close', validated: close })
   assert.equal(finished.candidate.status, 'DELIVERED')
-  assert.equal(finished.pendingRelease, null)
 })

@@ -14,7 +14,8 @@
 
 | 目录 | 保存什么 | 不承担什么职责 |
 | --- | --- | --- |
-| [memory](memory/) | 稳定架构、决策依据、当前状态和带证据的已知边界 | 不复制源码常量、完整变更日志或原始聊天 |
+| [memory](memory/) | 稳定架构、当前状态、[Open 防重账本](memory/open-ledger.md) 与 [工程教训库](memory/LESSONS.md) | 不复制源码常量、完整变更日志或原始聊天 |
+| [loop](loop/README.md) | Loop v4 轻量闭环指南、6 Bot 角色规范与运维速查 | 不保存运行时锁、sidecar 状态或密钥 |
 | [plans](plans/README.md) | 多步骤工作的范围、方案、依赖、验收和阶段进度 | 不把设想写成已实现行为 |
 | [tasks](tasks/README.md) | 可执行任务、状态、阻塞、验证结果和后续动作 | 不以待办勾选代替实际验证 |
 | [handoffs](handoffs/README.md) | 某一时刻的接手入口、工作区状态、未完事项与证据 | 不成为另一份持续更新的项目事实库 |

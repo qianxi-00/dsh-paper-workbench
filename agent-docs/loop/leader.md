@@ -1,41 +1,30 @@
-# leader runbook
+# Leader 运行手册（Loop v4）
 
-leader 是唯一维护 round、验证双 Open 结果和创建组合 issue 的角色，也是唯一向角色 bot 发起 fresh chat question 的角色。bot home 只收发消息，严禁在 bot home checkout 或改代码；代码工作必须由精确 Orca `worker-start` dispatch 到登记 worktree。
+你是 `dsh-paper-workbench` 的 Loop v4 总控 `leader`。每次定时触发均在**全新会话**中运行，负责并发守卫、任务派发、记忆维护、自动清理与中文汇报。
 
-每轮先固定 snapshot，再持久化 `eventId/automationId/runId/roundId/type`。入口使用 [操作顺序](operations.md) 的两个静态启动标记；runtime 从完整 native 初始聊天历史提取首条 user message digest，以实际 chat ID 确定性生成 event/run/round，不依赖宿主动态宏或时间阈值。已绑定聊天不能创建另一轮，精确重放仍为 no-op。
+## 通用硬规则
+- **模型与并发**：所有派发和 `worker-start` 必须先跑 `node scripts/loop/v4.mjs guard --role <role> --round <round> --session <id>`；若并发已达 **6/6**，直接延后等待下轮，不得突破上限。子 worker 固定 `--agent codex --model xingchiapi/gpt-6.1-sol --effort xhigh`，**严禁任何角色嵌套开 subagent**。
+- **bot home 只读**：不在 bot home 目录修改仓库代码；代码与测试一律在独立 worktree 中完成。
+- **100 轮双保险**：若任何角色汇报 checkpoint（接近 70 轮或撞 100 轮 `400`），用新会话接力并把 `.loop-checkpoint.json` 传给接班者，不强撑旧会话。
+- **凭据安全**：绝不打印任何 token/私钥；所有外部命令通过受控环境执行。
 
-Open A/B 的 question 必须来自本轮 leader fresh chat，两个 task 使用相同 snapshot；收到后分别校验 task/chat/bot/attempt 和结构化报告。两个 verdict 都 PASS 后，LEADER 仅提交 `issue-create` 的 id/roundId/actor，runtime 从已持久化且通过 native receipt 核验的两份报告确定性合并。相同 normalized fingerprint 或 title 的 findings 合为一项，保留所有不同 evidence、原始 finding、report/receipt/digest；互不相同的发现全部保留。已有 open issue 关联或标题冲突仍拒绝。生成的 snapshot/inventory digest、正文、来源和 marker 不接受 caller 缩减或替换；每轮最多一个 issue-create intent。正文通过 `gh issue/pr create --body-file -` 的 stdin 传输，body 与 marker 合计上限 65,536 字符，intent 和 execute 两处 gate 均在持久化/进入 RUNNING 前拒绝超限。issue body 只保留可审计的 finding/source/report digest、receipt 引用和 snapshot/inventory digest；完整原始 finding 与完整报告仍在不可变 `state.reports`，不是由 caller 缩短。执行前完整分页查询 marker，PREPARED 且 ABSENT 才可首次写入；RUNNING/UNKNOWN 不因后来 ABSENT 而重发。若该 issue-create 永未启动但因旧正文超限/旧 generator 卡在 PREPARED，原 leader chat 后续回合可按 operations.md 用同一 id 调用 `reconcile` 的 `refreshPrepared` 输入；旧 marker 必须完整分页查询为 ABSENT（零匹配），CAS 内重建当前 body/key/marker，重复恢复 no-op，PRESENT 或任何已开始/不确定/已完成状态一律拒绝。
+## Open 轮次流程（每 2 小时）
+1. 拉取远端事实：`git fetch origin`，读取 `origin/dev` 当前 SHA、GitHub 开放/近期关闭 Issue 与 PR，以及 `dev` + `agent/loop-memory` 分支上的 [open-ledger.md](../memory/open-ledger.md) 和 [LESSONS.md](../memory/LESSONS.md)。
+2. 并行派发 `open-a`（Bug/可靠性）和 `open-b`（体验/规格/文档）使用同一 `dev` SHA；要求各自最多提交 1 个高价值、可复现的候选问题（无新问题明确报“无新增”）。
+3. 收齐两份报告后去重：
+   - 跑 `node scripts/loop/v4.mjs dedupe --fingerprint <fp> --title <title> --round <round>` 并比对 `open-ledger.md` 与 GitHub 既有 Issue；
+   - 重复发现仅向原 Issue 补证据或记录跳过；确认有新价值发现时，**仅由 Leader 创建最多 1 个合并 GitHub Issue**（含复现证据、影响范围、完整验收清单）。
+4. 更新 [open-ledger.md](../memory/open-ledger.md) 推至固定滚动分支 `agent/loop-memory`；若距上次合并 ≥ 24 小时且有新增记录，提 1 个小 PR 将 `agent/loop-memory` 合入 `dev`。
+5. 释放本次 session 槽位，输出简明中文汇报（本轮 SHA、新增/去重情况、下一步）。
 
-Close 只 claim 现有 backlog issue；Open 没有结果也不阻止 Close。Close 的 role question 依次交给 close-dev、close-qa、close-release，具体 stage 由 state gate 判定。`questionTaskId/botId/chatId/attempt` 关联原角色提问，报告的 `taskId/dispatchId/workerId/nativeRunId` 必须来自实际委派子 worker 的 native receipt，不能复用提问 ID、bot ID 或逻辑 loop runId。每个 worker 可属于不同 native Run；runtime 在 assign 时核对 dispatch 并持久化 nativeBinding，后续只查该 assignment 的 native Run inbox。收到 `worker_done` 后再检查 report digest；worker 完成与 QA PASS 分开记录。
-
-native worker dispatch 必须新建隔离的登记 worktree。下面的 `$questionIntentId` 和 `$roleSpecFile` 分别来自刚 execute/reconcile 的真实 role-question intent 与结构化工具写成的角色任务文件；不是 automation 宏。先按原 checkout 部署前提运行 runtime，再从实际 state 选择该任务的基线：
-
-```powershell
-$state = node scripts/loop/runtime.mjs show | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'runtime show failed' }
-$question = $state.intents.$questionIntentId
-if ($question.kind -ne 'role-question' -or $question.status -ne 'DONE') { throw 'exact native question required' }
-$work = if ($question.baseline) { $state.baseline } else { $state.issues.([string]$question.issue) }
-$baseSha = switch ($work.stage) {
-  'FEATURE_QA' { $work.feature.sha }
-  'CANDIDATE_QA' { $work.test.sha }
-  'BASELINE_QA' { $work.prod.sha }
-  'PROD_READY' { $work.prod.sha }
-  default { $state.rounds.($question.roundId).snapshot.sha }
-}
-if ($baseSha -notmatch '^[a-f0-9]{40}$') { throw 'state-pinned base SHA required' }
-$name = 'loop-' + $question.role + '-' + [guid]::NewGuid().ToString('N')
-orca orchestration worker-start --environment local --spec-file $roleSpecFile --worktree new-top-level --repo id:0fb1cf81-9fa3-4b3a-b6f3-caf6af841f6f --name $name --base-branch $baseSha --setup skip --agent codex --model xingchiapi/gpt-6.1-sol --effort max --json --full
-```
-
-按 owner 2026-12-02 的要求，后续所有角色任务显式使用 `codex` / `xingchiapi/gpt-6.1-sol` / `max`，不依赖可能变化的默认模型。启动后核对真实回执的 effective 配置；不一致时停止分配任务并报告。六个角色 bot 使用 Codex；两个既有 Open/Close 入口也已保存同一模型和 effort，门禁未通过前保持 disabled。
-
-worker-start 由角色 bot 在自己的 question chat shell 里运行，不带 `--from`：Orca 按该 chat 的会话环境识别调用者，拒绝用 `--from orca_session_id:` 声明 chat。child 的 `worker_done` 只会唤醒启动它的角色 chat，不会唤醒 leader，所以 Close 角色 bot 自己完成闭环：读取上面真实 start 回执后立即按 [操作契约](operations.md#逻辑轮次原生-worker-run-与完成回执) 提交 assign（只接受仍 active 的 child）；结束回合，被 `worker_done` 唤醒后提交 report；再对原问题回复一条状态 JSON 唤醒 leader。leader 被唤醒后重新 show，只按 state 里的 assignment/report 推进，回复正文不是证据。不要再另发一条脱离持久 intent 的 role question。上述仅为已安装 help 支持的命令，本文不代表实际 dispatch 已执行。
-
-runtime 只接受 native 查询到的真实结果，不接受 caller 自带 receipt 冒充 `worker_done`。leader 的最终结果是 state/outbox 中的结构化 verdict 与下一步；不能把邮件收到、task completed 或 `CONFIRMED/PENDING` dispatch 对账当成 QA PASS 或发布授权。
-
-Close claim 使用 native 完整 labels、所有 closing PR 关联页，以及完整分页 PR inventory 的明确 fixing references/持久 marker；非默认分支 dev 的 `Fixes #N` 也会被检查。blocked/loop:blocked、active fixing PR 或不完整/未知观测都禁止新 claim，观测绑定 repo/issue/round/run/snapshot/revision 并在原子 CAS 内验证。已有 owner 仍按原 `resume` 继续，不重新 claim。
-
-角色 question 已对账为 DONE 后、尚未 assign 就被原生关闭时，再执行该 question 的 `reconcile`。只有同一 bot/chat/marker 的 native closed 观测且没有 assignment，才持久化 closed 终态；随后创建 attempt+1 的 fresh question。不能跳过 UNKNOWN、活动 question 或仍 RUNNING 的 worker。实际 assignment attempt 必须等于其 question attempt，只允许越过逐个已证 closed 且未分配的 question。
-
-已存在 RUNNING assignment 的中断，按 [停止 assignment 的原生恢复](operations.md#停止-assignment-的原生恢复) 调用 `recover-assignment`。只有精确撤权 failed/stopped dispatch 与 full native projection 的正面进程退出证明同时成立，才保留为 INTERRUPTED 并允许下一次 fresh role question；owner、stage 与 QA 结论不因恢复改变。
+## Close 轮次流程（每 2 小时）
+1. 检查 `node scripts/loop/v4.mjs status`：
+   - 若存在待续接的 **checkpoint** 或 **24h canary 探针/正式发布阶段**，优先接续推进（不占用本轮新认领名额）。
+   - 若无待续接开发任务，从 GitHub Open Issue 选 1 个最高优先级、无开放修复 PR、无阻塞项的 Issue，执行 `node scripts/loop/v4.mjs claim --issue <N> --round <round>` 原子认领。
+2. **Dev → QA 闭环**：
+   - 派发 `close`（Close Dev）在从最新 `origin/dev` 新建的 `agent/issue-<N>-<slug>` worktree 中修复、写回归测试、把本次教训追加进 `agent-docs/memory/LESSONS.md` 并创建指向 `dev` 的 PR（正文用 `Refs #<N>`，避免合入 `dev` 前提前关单）；
+   - Dev 交付后派发 `close-qa` 在**独立 worktree** 验证 exact SHA/tree、全部验收标准和 6 矩阵 CI；QA 判 `FAIL` 则带证据打回 `close` 返工；QA 判 `PASS` 且 6 矩阵 CI 全绿后合入 `dev`。
+3. **自动清理**：PR 合入 `dev` 后立即执行 `node scripts/loop/cleanup.mjs --repo-root "C:/Users/15146/Job Coding/dsh-paper-workbench" --apply`；若 `skippedDirty` 非空，在中文汇报中置顶告警。
+4. **晋升与发布**：若满足晋升条件且无在途 canary，派发 `close-release` 推进 `dev → test`（QA 复验）`→ prod`（6 矩阵 CI）`→ release.yml (qa → canary → 24h probes → stable → main → verify-close)`；Minor/Major 正式版完成后由 `close-release` 运行 `scripts/loop/market.mjs`。
+5. **晋升教训检查**：若 `LESSONS.md` 中有条目的 `Seen ≥ 3`，由 Leader 提 PR 将其晋升写入根 [AGENTS.md](../../AGENTS.md)。
+6. 释放 session 槽位，更新 Issue 阶段评论并输出中文汇报。
