@@ -22,6 +22,7 @@ export const SUITES = {
     { id: 'scripts/test-install-agent.mjs', runtime: 'node', args: ['scripts/test-install-agent.mjs'] },
     { id: 'scripts/test-pdf-quality.py', runtime: 'python', args: ['scripts/test-pdf-quality.py'] },
     { id: 'scripts/test-doc.mjs', runtime: 'node', args: ['scripts/test-doc.mjs'] },
+    { id: 'scripts/test-doc-recovery.mjs', runtime: 'node', args: ['scripts/test-doc-recovery.mjs'] },
     { id: 'scripts/test-annotations-and-ui.mjs', runtime: 'node', args: ['scripts/test-annotations-and-ui.mjs'] },
     { id: 'scripts/test-loop-v4.mjs', runtime: 'node', args: ['scripts/test-loop-v4.mjs'] },
     { id: 'scripts/test-pdf-bridge.mjs', runtime: 'node', args: ['scripts/test-pdf-bridge.mjs'] },

@@ -510,6 +510,114 @@ const ids = items => Array.from(items, item => item.id).sort()
 
 try {
   for (const meta of [paper, other]) await store.addPaper({ ...meta, srcPath: '' })
+  // fingerprint: reader-annotation-content-hash-conflates-distinct-occurrences
+  const model = await import('../lib/doc.js')
+  const shared = 'The measured accuracy is 91 percent.'
+  const makeDoc = (revision, duplicate) => ({ ...structuredClone(doc), revision, paragraphs: [
+    { ...doc.paragraphs[0], text: duplicate ? shared : 'A different baseline.', hash: model.paragraphHash('body', duplicate ? shared : 'A different baseline.') },
+    { ...doc.paragraphs[1], text: shared, hash: model.paragraphHash('body', shared) },
+  ] })
+  const marked = f => [...new Set(f.document.querySelectorAll('[data-ann-id]').map(node => node.closest('.para')?.id).filter(Boolean))].sort()
+  for (const mode of ['unique', 'new-duplicate', 'rebuilt-duplicate']) {
+    await check(`annotations preserve occurrence identity: ${mode}`, async () => {
+      await store.clearAnnotations(paper.id)
+      const previous = makeDoc('revision-before', mode === 'new-duplicate')
+      await model.writeRebuiltDoc(paper.id, null, previous)
+      const key = previous.paragraphs[1].hash
+      await store.writeTrans(paper.id, { entries: { [key]: { zh: '实测准确率为百分之九十一。' } } })
+      const translations = JSON.stringify(await store.readTrans(paper.id))
+      const f = await fixture('?embed=1&native=1', async (url, init) => {
+        const method = String(url).split('/api/')[1]
+        const args = init.body ? JSON.parse(init.body) : {}
+        if (method === 'doc.get') return response({ doc: await store.readDoc(paper.id), trans: await store.readTrans(paper.id), annotations: await store.readAnnotations(paper.id), studyNotes: [] })
+        if (method?.startsWith('annotations.')) return response(await annotationApi[method](args))
+      })
+      await f.open()
+      f.select(shared, ['para-p2'])
+      await f.api.createRichAnnotation('comment', 'yellow', 'Evaluation on page 3')
+      f.clearSelection()
+      const saved = await store.readAnnotations(paper.id)
+      assert.equal(saved.length, 1)
+      assert.equal(saved[0].page, 3)
+      assert.equal(saved[0].blockId, 'b-two')
+      assert.equal(saved[0].sectionId, 's2')
+      assert.deepEqual(marked(f), ['para-p2'], 'new annotation paints only the selected occurrence')
+      if (mode === 'rebuilt-duplicate') {
+        let before = previous
+        for (const revision of ['revision-after', 'revision-latest']) {
+          const rebuilt = makeDoc(revision, true)
+          await model.writeRebuiltDoc(paper.id, before, rebuilt)
+          assert.deepEqual(rebuilt.annotationReview, [{ id: saved[0].id, revision: 'revision-before', reason: 'ambiguous' }])
+          before = rebuilt
+        }
+        await f.open()
+        assert.deepEqual(JSON.parse(JSON.stringify(f.api.state.doc.annotationReview)), before.annotationReview, 'reader receives persisted review')
+        assert.equal(f.api.state.annotations[0].id, saved[0].id)
+        assert.deepEqual(marked(f), [], 'review blocks painting every candidate')
+      }
+      f.api.state.tab = 'notes'; f.api.render(true)
+      const card = f.document.querySelector('.ann-note-card')
+      assert.match(card.textContent, /Evaluation on page 3/)
+      assert.match(card.textContent, /The measured accuracy is 91 percent/)
+      await f.button('跳回原文').emit('click')
+      await f.settle()
+      if (mode === 'rebuilt-duplicate') {
+        assert.equal(f.api.state.tab, 'page')
+        assert.equal(f.api.state.page, 3)
+        assert.match(f.toast.textContent, /复核/)
+        assert.deepEqual(marked(f), [])
+      } else {
+        assert.equal(f.api.state.tab, 'compare')
+        assert.ok(f.document.getElementById('para-p2').scrolled)
+        assert.ok(!f.document.getElementById('para-p1').scrolled)
+        assert.deepEqual(marked(f), ['para-p2'])
+      }
+      assert.equal(JSON.stringify(await store.readAnnotations(paper.id)), JSON.stringify(saved))
+      assert.equal(JSON.stringify(await store.readTrans(paper.id)), translations, 'content translation keys remain unchanged')
+    })
+  }
+  await check('duplicate occurrence painting, translation repaint and clear stay scoped to their location', async () => {
+    await store.clearAnnotations(paper.id)
+    const current = makeDoc('revision-scoped', true)
+    // Same page, different block and section: page alone cannot distinguish them.
+    current.paragraphs[1].page = 1
+    const key = current.paragraphs[1].hash
+    await store.writeDoc(paper.id, current)
+    const zh = '实测准确率为百分之九十一。'
+    await store.writeTrans(paper.id, { entries: { [key]: { zh } } })
+    const originals = [0, 1].flatMap(index => ['orig', 'zh'].map(target => ({
+      ...annotation(`scoped-${index}-${target}`, key, target === 'zh' ? zh : shared, `Note ${index} ${target}`),
+      target, page: 1, blockId: current.paragraphs[index].blockId, sectionId: current.paragraphs[index].section,
+    })))
+    await store.saveAnnotations(paper.id, originals)
+    const f = await fixture('?embed=1&native=1', async (url, init) => {
+      const method = String(url).split('/api/')[1], args = init.body ? JSON.parse(init.body) : {}
+      if (method === 'doc.get') return response({ doc: await store.readDoc(paper.id), trans: await store.readTrans(paper.id), annotations: await store.readAnnotations(paper.id), studyNotes: [] })
+      if (method?.startsWith('annotations.')) return response(await annotationApi[method](args))
+    })
+    await f.open()
+    for (let pass = 0; pass < 2; pass++) {
+      f.api.render(true) // includes the real paintAllTranslations path
+      for (const index of [0, 1]) {
+        const para = f.document.getElementById('para-p' + (index + 1))
+        assert.deepEqual([...new Set(para.querySelectorAll('[data-ann-id]').map(node => node.getAttribute('data-ann-id')))].sort(), [`scoped-${index}-orig`, `scoped-${index}-zh`])
+      }
+    }
+    const left = f.document.getElementById('para-p1')
+    await left.querySelectorAll('button').find(button => button.textContent === '清除标注').emit('click')
+    assert.deepEqual(ids(await store.readAnnotations(paper.id)), ['scoped-1-orig', 'scoped-1-zh'])
+    await f.api.clearParagraphAnnotations(key, { paragraphKey: key, blockId: 'b-two', sectionId: 's2', page: 1, target: 'orig', startOffset: 1000, endOffset: 1001 })
+    assert.deepEqual(ids(await store.readAnnotations(paper.id)), ['scoped-1-orig', 'scoped-1-zh'], 'nonoverlapping selection must not clear the whole paragraph')
+    for (const [identity, expected] of [
+      [{ blockId: 'b-gone', page: 1, sectionId: 's2' }, []],
+      [{ page: 1 }, []],
+      [{ page: 1, sectionId: 's2' }, ['para-p2']],
+    ]) {
+      f.api.state.annotations = [{ ...originals[1], id: 'legacy-location', blockId: null, sectionId: null, ...identity }]
+      f.api.render(true)
+      assert.deepEqual(marked(f), expected, 'missing or ambiguous identity must not guess an instance')
+    }
+  })
   for (const navigation of ['switch', 'aba', 'reopen']) {
     for (const fail of [false, true]) {
       await check(`review ${navigation}/${fail ? 'failure' : 'success'} releases only its generation busy`, async () => {
