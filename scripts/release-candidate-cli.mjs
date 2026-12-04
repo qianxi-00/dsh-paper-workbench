@@ -174,7 +174,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     return meta
   }
   const registry = version => { const meta = registryStatus(version); need(meta, 'registry version missing'); return meta }
-  function waitForRegistry(version, attempts = 8, delayMs = 5000) {
+  function waitForRegistry(version, attempts = 30, delayMs = 15000) {
     for (let attempt = 1; attempt <= attempts; attempt++) {
       const meta = registryStatus(version)
       if (meta) return meta
@@ -192,13 +192,13 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
       const cleanEnv = publicCommandEnv(env)
       const packArgs = ['pack', `dsh-paper-workbench@${version}`, '--ignore-scripts', '--json', '--prefer-online', '--pack-destination', temp, '--registry', 'https://registry.npmjs.org']
       let pack
-      for (let attempt = 1; attempt <= (waitAfterPublish ? 4 : 1); attempt++) {
+      for (let attempt = 1; attempt <= (waitAfterPublish ? 12 : 1); attempt++) {
         try {
           pack = json('npm', packArgs, { env: cleanEnv })
           break
         } catch (err) {
-          if (!waitAfterPublish || attempt >= 4) throw err
-          sleep(5000)
+          if (!waitAfterPublish || attempt >= 12) throw err
+          sleep(10000)
         }
       }
       need(Array.isArray(pack) && pack.length === 1 && path.basename(pack[0].filename) === pack[0].filename, 'registry package download failed')
@@ -381,7 +381,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
           const projected = validateReleaseEnvelope(state, context(identity, 'probe'))
           need(!['unhealthy', 'gap'].includes(projected.health) && !projected.stable && !(projected.health === 'unknown' && state.events.length), 'failed candidate requires new canary version and clock')
         } else {
-          const latest = json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--registry', 'https://registry.npmjs.org'], { env }).latest
+          const latest = json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--prefer-online', '--registry', 'https://registry.npmjs.org'], { env }).latest
           const last = registry(latest)
           need(!parseVersion(latest).prerelease && latest !== pack.formalVersion, 'formal version must be new')
           const lastTag = tag(latest)
@@ -438,7 +438,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
         const pack = packSnapshot(snapshot, identity, p.canaryVersion, temp)
         need(canonical(pack.packageIntegrity) === canonical(p.packageIntegrity) && pack.businessDigest === p.businessDigest, 'business content drift before stable')
         let present = registryStatus(p.formalVersion)
-        const distTags = () => json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--registry', 'https://registry.npmjs.org'], { env: publicCommandEnv(env) })
+        const distTags = () => json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--prefer-online', '--registry', 'https://registry.npmjs.org'], { env: publicCommandEnv(env) })
         if (!p.stableIntent) {
           need(!present && distTags().latest === p.lastStable.version, 'stable version/latest conflict before authorization')
           const freshIdentity = production(ref)
@@ -523,7 +523,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
         const config = path.join(dir, 'npmrc'); writeFileSync(config, '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n', { mode: 0o600 })
         successful('npm', ['dist-tag', 'add', `dsh-paper-workbench@${p.lastStable.version}`, 'latest', '--registry', 'https://registry.npmjs.org'], { env: { ...publicCommandEnv(env), NODE_AUTH_TOKEN: env.NPM_TOKEN, NPM_CONFIG_USERCONFIG: config } })
       } finally { rmSync(dir, { recursive: true, force: true }) }
-      const after = json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--registry', 'https://registry.npmjs.org'], { env })
+      const after = json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--prefer-online', '--registry', 'https://registry.npmjs.org'], { env })
       need(after.latest === p.lastStable.version, 'rollback dist-tag verification failed')
       state = persistEvent(release, state, 'rollback', { latest: p.lastStable.version, registryIntegrity: p.lastStable.integrity, tagSha: p.lastStable.sha, intentDigest: p.rollbackIntent.envelopeDigest }, identity, signer)
       return { state, projection: validateReleaseEnvelope(state, context(identity, 'probe')), rollbackVersion: p.lastStable.version, nextAction: 'Create a normal forward rollback feature PR through dev -> test -> prod -> main; never move a Git tag or overwrite an npm version.' }
