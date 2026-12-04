@@ -16,6 +16,8 @@
 | `actions-retention-workflow-dispatch-release` | FIXED | Loop v4 | `scripts/cleanup-actions.mjs` 已增加 14 天 `workflow_dispatch` Release 保留窗口，待随 `v1.3.0` 合入 `main` 生效 | 2026-12-04 |
 | `loop-open-round-8b8b14c3-7-findings` | OPEN | #78 | 2026-12-02 组合 Open 报告（7 项发现），重复发现直接补充证据至 #78，勿重复开单 | 2026-12-04 |
 | `reader-annotation-mutation-stale-response-cross-paper` | OPEN | [#87](https://github.com/qianxi-00/dsh-paper-workbench/issues/87) | A 的标注保存迟到响应覆盖 B 的列表；编辑错位卡片后将 A 标注实际写入 B。固定 dev `9d414a9`，隔离 DOM/VM + 真实本地标注 API 复现及正常时序对照通过；真实浏览器/宿主待验 | 2026-12-04 |
+| `doc-cache-stale-text-promoted-after-extraction-failure` | OPEN | [#98](https://github.com/qianxi-00/dsh-paper-workbench/issues/98) / A | PDF替换抽取失败后旧正文绑定新PDF身份；恢复/清内存/重启仍旧正文。固定 dev `9ba0e81`，真实PyMuPDF+真实存储隔离复现与正常对照成立；未验UI和下游译文/标注 | 2026-12-04 |
+| `reader-annotation-content-hash-conflates-distinct-occurrences` | OPEN | [#98](https://github.com/qianxi-00/dsh-paper-workbench/issues/98) / B | 同篇重复正文只按内容hash归属批注，p3批注在p1+p3显示且跳p1；唯一段落对照通过，持久化不变。固定 dev `9ba0e81`，原DOM/VM+真实API；真浏览器/宿主待验 | 2026-12-04 |
 
 ## 已知外部限制 / 不重复开单（WONTFIX / EXTERNAL）
 
@@ -32,7 +34,8 @@
 | `scripts/loop/` & `.github/workflows/` | 2026-12-04 | 已重构为 Loop v4 轻量引擎并修复 Actions 保留规则 |
 | `lib/layout.js` / `lib/ocr.js` | 2026-12-04 | 聚焦多批 raw 回放（#7）与 VL 取消透传（QA3） |
 | `lib/store.js` 配置并发 | 2026-12-04 | 聚焦 #8 配置并发保存竞态 |
-
+| `lib/doc.js` 文本抽取失败恢复与指纹 | 2026-12-04 | 仅覆盖合成单页PDF正常替换、故障降级、恢复、重启；新发现见 #98 / A，复杂PDF/OCR/下游未验 |
+| `assets/app/app.js` 重复正文批注归属 | 2026-12-04 | 原文唯一/重复实例及annotationReview消费；新发现见 #98 / B，译文侧和真宿主未验 |
 
 ## Open 轮次记录
 
@@ -46,3 +49,14 @@
 - **去重**：轮末重读 GitHub 全部 38 Issues / 48 PRs、dev 账本与教训库及当前滚动分支；逐项排除 #78 的七项，与 #36 的缺失 text 校验和 #61 的 DocumentFragment 选区清理根因不同。`v4.mjs dedupe` 返回新指纹。本轮仅创建 1 张 Issue。
 - **验收边界**：尚未修复；真实浏览器/DSH 宿主、远端数据库未验。迟到删除/段落清除/全部清空与 A→B→A 代次作为同根因验收范围，未宣称这些分支已动态复现。
 - **每日汇总**：初始账本由 [PR #81](https://github.com/qianxi-00/dsh-paper-workbench/pull/81) 于 `2026-12-04T04:03:17Z` 合入 dev；本轮不足 24h，暂不提汇总 PR。最早在 `2026-12-05T04:03:17Z` 且有未汇总新增记录时提交一张 `agent/loop-memory → dev` PR。
+
+<!-- loop-open:open-20261204T091305Z -->
+
+### 2026-12-04 09:13 UTC · open-20261204T091305Z
+
+- **固定基线**：`9ba0e812d16e5e647c45bc00e1ca6bc63c1ddaca`。本轮两个角色均新chat、codex + xingchiapi/gpt-6.1-sol + xhigh，未嵌套subagent；峰值守卫3/6，角色完成后已释放。
+- **Open A**：NEW_FINDING / P2，`doc-cache-stale-text-promoted-after-extraction-failure`，见 [#98](https://github.com/qianxi-00/dsh-paper-workbench/issues/98) / A。真实有效Alpha/Beta单页PDF，抽取子进程短暂失败后旧正文被标成新PDF有效缓存；解析恢复、清内存、重启仍旧正文，显式rebuild恢复。角色三次加Leader独立复跑均exit1（13 PASS/6 FAIL，同根因），正常替换通过；原test-doc 31 PASS/0 FAIL/3预期SKIP。
+- **Open B**：NEW_FINDING / P2，`reader-annotation-content-hash-conflates-distinct-occurrences`，见 [#98](https://github.com/qianxi-00/dsh-paper-workbench/issues/98) / B。第3页批注正确存储page/blockId/sectionId，渲染却落在两个同hash段落，跳转选第1页。主复现和重建ambiguous分支均检出，唯一段落对照通过，数据库记录保持一致。Leader独立复跑主用例exit1、正常对照exit0；原reader-bridge 13 PASS/0 FAIL。
+- **去重与建单**：启动读取dev与滚动分支账本/LESSONS、39 Issue/56 PR完整正文；轮末在线重读39 Issue/57 PR。排除#78全部七项、#87跨篇迟到回包及关闭/fixed-in-dev/needs-human条目，两个v4 dedupe均duplicate:false。本轮只创建一张合并Issue [#98](https://github.com/qianxi-00/dsh-paper-workbench/issues/98)，保留两个独立fingerprint与验收清单；完整复现脚本和B来源校验清单随Issue内联保存。
+- **隔离与边界**：仅临时合成数据，无网络、真实文库、OCR/Vault/付费云。A有效PDF+真实PyMuPDF，B完整未改app.js+原仓DOM/VM+真实API。尚未修复；真浏览器/DSH、其他OS、译文侧及下游数据影响未验。不把复现exit1当作修复失败，也不宣称整模块已完成全覆盖。两角色本轮均无INCOMPLETE，上一轮Open A中断记录继续保留。
+- **每日汇总**：PR #81 最近账本合入时间为 `2026-12-04T04:03:17Z`，本轮不足24h，不创建汇总PR；最早 `2026-12-05T04:03:17Z` 且有未汇总内容时再提一张 `agent/loop-memory → dev` PR。
