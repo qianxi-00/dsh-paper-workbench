@@ -15,7 +15,7 @@
 | `release-semver-build-metadata-hyphen` | MERGED | #55 | `scripts/release-candidate.mjs` 已按 SemVer 正确区分 prerelease 与 `+build-meta` | 2026-12-04 |
 | `actions-retention-workflow-dispatch-release` | FIXED | Loop v4 | `scripts/cleanup-actions.mjs` 已增加 14 天 `workflow_dispatch` Release 保留窗口，待随 `v1.3.0` 合入 `main` 生效 | 2026-12-04 |
 | `loop-open-round-8b8b14c3-7-findings` | OPEN | #78 | 2026-12-02 组合 Open 报告（7 项发现），重复发现直接补充证据至 #78，勿重复开单 | 2026-12-04 |
-| `reader-annotation-mutation-stale-response-cross-paper` | MERGED | [#87](https://github.com/qianxi-00/dsh-paper-workbench/issues/87) / [PR101](https://github.com/qianxi-00/dsh-paper-workbench/pull/101) | 迟到标注回包串篇经独立QA PASS和6矩阵绿后合dev@dc27e77；Issue仍OPEN/fixed-in-dev，待正式发版；新存储notes并发候选单列#103 C | 2026-12-04 |
+| `reader-annotation-mutation-stale-response-cross-paper` | MERGED | [#87](https://github.com/qianxi-00/dsh-paper-workbench/issues/87) / [PR101](https://github.com/qianxi-00/dsh-paper-workbench/pull/101) | 迟到标注回包串篇经独立QA PASS和6矩阵绿后合入dev；Issue仍OPEN/fixed-in-dev，待正式发版；新存储notes并发候选单列#103 C | 2026-12-04 |
 | `doc-cache-stale-text-promoted-after-extraction-failure` | OPEN | [#98](https://github.com/qianxi-00/dsh-paper-workbench/issues/98) / A | PDF替换抽取失败后旧正文绑定新PDF身份；恢复/清内存/重启仍旧正文。固定 dev `9ba0e81`，真实PyMuPDF+真实存储隔离复现与正常对照成立；未验UI和下游译文/标注 | 2026-12-04 |
 | `reader-annotation-content-hash-conflates-distinct-occurrences` | OPEN | [#98](https://github.com/qianxi-00/dsh-paper-workbench/issues/98) / B | 同篇重复正文只按内容hash归属批注，p3批注在p1+p3显示且跳p1；唯一段落对照通过，持久化不变。固定 dev `9ba0e81`，原DOM/VM+真实API；真浏览器/宿主待验 | 2026-12-04 |
 
