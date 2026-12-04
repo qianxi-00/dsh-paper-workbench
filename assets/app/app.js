@@ -2821,10 +2821,20 @@ function renderOutline(sections) {
 
 /** 目录点击：对照视图滚到节锚点；原文页只翻到该节起始页；其它视图不切换、不过滤。 */
 function jumpToSection(section) {
-  if (!section) return
+  if (!section || !state.current) return
   if (state.tab === 'compare') {
     const target = document.getElementById('sec-' + section.id)
-    if (target) target.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    if (!target) {
+      // PDF bookmarks also exist when doc.get failed: mount the original page
+      // before render reports the new reader location to the host.
+      if (Number.isSafeInteger(section.page) && section.page > 0) {
+        state.sectionId = section.id
+        state.native.blockId = ''
+        jumpToPage(section.page)
+      }
+      return
+    }
+    target.scrollIntoView({ block: 'start', behavior: 'smooth' })
     state.sectionId = section.id
     state.page = section.page || state.page
     state.native.blockId = ''
