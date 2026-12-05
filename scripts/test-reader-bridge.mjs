@@ -931,6 +931,107 @@ try {
       assert.match(failedUi.toast, /导出失败：.*单次研读笔记读取失败/)
     } finally { backend.studyNoteList = original }
   })
+  for (const boundary of ['annList', 'transAll', 'notes.json', 'doc.json']) {
+    await check(`complete Markdown archive rejects ${boundary} EIO at the real download handler`, async () => {
+      const id = paper.id
+      const fsp = (await import('node:fs/promises')).default
+      const originalText = 'Synthetic archive original must survive every failed export.'
+      await store.writeTextCache(id, { pages: [{ page: 1, w: 600, h: 800, blocks: [{ type: 'text', text: originalText, bbox: [30, 30, 560, 60] }] }] })
+      await store.clearAnnotations(id)
+      await store.clearDocCache(id)
+      const built = await model.getDoc(id)
+      const paragraph = built.doc.paragraphs.find(p => p.text.includes(originalText))
+      assert.ok(paragraph, 'normal fixture must contain the intended source paragraph')
+      await store.mergeTrans(id, { entries: { [paragraph.hash]: { zh: '归档正文译文 114' } } })
+      await store.writeNotes(id, { highlights: [{ text: '归档高亮 114', note: '高亮笔记', page: 1 }] })
+      await store.saveAnnotations(id, annotation('archive-boundary', paragraph.hash, originalText, '归档独立批注 114'))
+      await store.saveStudyNote(id, { id: 'archive-study', title: '研读', markdown: '归档研读笔记 114' })
+      const normal = await annotationApi['paper.exportMarkdown']({ id })
+      const contents = [originalText, '归档正文译文 114', '归档高亮 114', '归档独立批注 114', '归档研读笔记 114']
+      for (const text of contents) assert.ok(normal.markdown.includes(text), text)
+      const snapshot = async () => JSON.stringify(await Promise.all([store.readNotes(id), store.readDoc(id), store.readTrans(id), store.readAnnotations(id), store.readStudyNotes(id), store.readAnnotations(other.id), store.readTrans(other.id), store.readStudyNotes(other.id)]))
+      const before = await snapshot()
+      const backend = await store.getDbBackend()
+      const original = boundary.endsWith('.json') ? fsp.readFile : backend[boundary]
+      const message = '合成单次归档读取失败 ' + boundary
+      let injected = 0
+      const restore = () => { if (boundary.endsWith('.json')) fsp.readFile = original; else backend[boundary] = original }
+      const failOnce = () => {
+        const fail = () => { restore(); injected++; throw Object.assign(new Error(message), { code: 'EIO' }) }
+        if (boundary.endsWith('.json')) fsp.readFile = async (file, ...args) => path.resolve(String(file)) === path.resolve(store.paperFile(id, boundary)) ? fail() : original(file, ...args)
+        else backend[boundary] = async (...args) => args[0] === id ? fail() : original.apply(backend, args)
+      }
+      try {
+        const f = await fixture('?embed=1&native=1', async (url, init) => {
+          const method = url.split('/api/')[1]
+          const args = init.body ? JSON.parse(init.body) : {}
+          if (method === 'doc.get') return response({ doc: await store.readDoc(id), trans: await store.readTrans(id), annotations: await store.readAnnotations(id), studyNotes: await store.readStudyNotes(id) })
+          if (method === 'paper.exportMarkdown') {
+            try { return response(await annotationApi[method](args)) }
+            catch (error) { return { ok: true, json: async () => ({ ok: false, error: error.message }) } }
+          }
+        })
+        await f.open()
+        f.api.state.tab = 'notes'; f.api.render(true)
+        await f.button('导出 Markdown').emit('click'); await f.settle()
+        assert.equal(f.downloads.length, 1)
+        for (const text of contents) assert.ok((await f.downloads[0].blob.text()).includes(text), text)
+        failOnce()
+        let apiError
+        try { await annotationApi['paper.exportMarkdown']({ id }) } catch (error) { apiError = error }
+        failOnce()
+        await f.button('导出 Markdown').emit('click'); await f.settle()
+        const failedUi = { downloads: f.downloads.length, toast: f.toast.textContent }
+        restore()
+        await f.button('导出 Markdown').emit('click'); await f.settle()
+        const retry = await annotationApi['paper.exportMarkdown']({ id })
+        assert.equal(retry.markdown, normal.markdown, 'retry must recover the actual complete contents')
+        assert.equal(await snapshot(), before, 'source records and the other paper must remain intact')
+        assert.equal(injected, 2, 'direct API and UI must each reach the intended real boundary')
+        console.log('ARCHIVE_EIO ' + JSON.stringify({ boundary, error: apiError?.message || null, ...failedUi, retryDownloads: f.downloads.length }))
+        assert.equal(apiError?.code, 'EIO')
+        assert.equal(failedUi.downloads, 1, 'failed export must not download incomplete content')
+        assert.equal(failedUi.toast, '导出失败：' + message)
+        assert.equal(f.downloads.length, 2)
+        assert.equal(await f.downloads[1].blob.text(), normal.markdown)
+      } finally { restore() }
+    })
+  }
+  await check('strict archive cannot join an in-flight lenient document read', async () => {
+    const id = paper.id
+    const fsp = (await import('node:fs/promises')).default
+    const original = fsp.readFile
+    let release, markRead, reads = 0
+    const held = new Promise(resolve => { release = resolve })
+    const started = new Promise(resolve => { markRead = resolve })
+    fsp.readFile = async (file, ...args) => {
+      if (path.resolve(String(file)) === path.resolve(store.paperFile(id, 'doc.json'))) {
+        reads++
+        if (reads === 1) { markRead(); await held }
+        else throw Object.assign(new Error('严格归档读取失败'), { code: 'EIO' })
+      }
+      return original(file, ...args)
+    }
+    try {
+      const lenient = annotationApi['doc.get']({ id })
+      await started
+      const exported = annotationApi['paper.exportMarkdown']({ id }).then(value => ({ value }), error => ({ error }))
+      // Always release the ordinary reader: a broken shared key must fail, not hang.
+      await new Promise(resolve => setTimeout(resolve, 50))
+      release()
+      const result = await exported
+      assert.ok((await lenient).doc.paragraphs.length)
+      assert.equal(result.error?.code, 'EIO', 'a lenient in-flight result cannot hide the strict read failure')
+      assert.equal(reads, 2)
+    } finally { release(); fsp.readFile = original }
+  })
+  await check('complete Markdown archive accepts legitimately absent notes, translations and document cache', async () => {
+    await store.addPaper({ id: 'archive-empty', title: '合法空归档' })
+    const empty = await annotationApi['paper.exportMarkdown']({ id: 'archive-empty' })
+    assert.match(empty.markdown, /合法空归档/)
+    assert.doesNotMatch(empty.markdown, /AI 讲解与研读笔记|原文标注与高亮|双语对照存档/)
+    assert.equal(empty.filename, 'archive-empty-notes.md')
+  })
 } finally {
   closeDb()
   const relative = path.relative(os.tmpdir(), dataRoot)
