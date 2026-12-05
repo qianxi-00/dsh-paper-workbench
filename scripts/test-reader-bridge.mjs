@@ -136,7 +136,81 @@ async function fixture(search = '?embed=1&native=1', transport = async () => und
 }
 
 let passed = 0
-async function check(name, run) { await run(); console.log('PASS  ' + name); passed++ }
+let failed = 0
+async function check(name, run) {
+  try { await run(); console.log('PASS  ' + name); passed++ }
+  catch (error) { console.error('FAIL  ' + name, error); failed++ }
+}
+
+// Exercise both real standalone composers, with only their request transport doubled.
+const chatReply = value => ({ ok: true, json: async () => ({ ok: true, value }) })
+const chatStream = () => ({ ok: true, headers: { get: () => 'text/event-stream' },
+  body: { getReader: () => ({ read: async () => ({ done: true }) }) } })
+const chatKeys = [
+  { name: 'composing Enter', key: 'Enter', isComposing: true, keyCode: 13, composing: true },
+  { name: 'composing Enter 229', key: 'Enter', isComposing: true, keyCode: 229, composing: true },
+  { name: 'unflagged Enter 229', key: 'Enter', keyCode: 229, composing: true },
+  { name: 'compositionend before Enter 229', key: 'Enter', isComposing: false, keyCode: 229, ended: true, composing: true },
+  { name: 'composing letter', key: 'n', isComposing: true, keyCode: 78, composing: true },
+  { name: 'letter 229', key: 'n', isComposing: false, keyCode: 229, composing: true },
+  { name: 'Shift+Enter', key: 'Enter', shiftKey: true, isComposing: false, keyCode: 13 },
+  { name: 'ordinary English Enter', key: 'Enter', isComposing: false, keyCode: 13, sends: true },
+  { name: 'legacy ordinary Enter', key: 'Enter', sends: true },
+  { name: 'Enter after compositionend', key: 'Enter', isComposing: false, keyCode: 13, ended: true, sends: true },
+  { name: 'button after compositionend', click: true, ended: true, sends: true },
+]
+for (const mode of ['local', 'session']) {
+  for (const scenario of chatKeys) {
+    await check('standalone ' + mode + ' composer: ' + scenario.name, async () => {
+      const sent = []
+      const f = await fixture('?embed=1', async (url, init = {}) => {
+        if (url === '/paper-workbench/ai/chat' || url.endsWith('/api/session.ask')) {
+          sent.push({ url, body: JSON.parse(init.body) })
+          return url.endsWith('/ai/chat') ? chatStream() : chatReply({})
+        }
+        if (url.startsWith('/paper-workbench/session/follow')) return chatStream()
+        if (url.endsWith('/api/health')) return chatReply({ phase: 'p3', session: { available: mode === 'session' }, ai: { adhoc: true } })
+        if (url.endsWith('/api/conv.list')) return chatReply({ items: [{ id: 'conv-synthetic', title: 'Synthetic chat', sessionId: 'session-synthetic', paperIds: ['paper-a'], attachments: [] }], activeId: 'conv-synthetic' })
+        if (url.endsWith('/api/session.snapshot')) return chatReply({ frames: [] })
+        if (url.endsWith('/api/history.record')) return chatReply({})
+      })
+      await f.open()
+      assert.equal(f.api.state.chatMode, mode)
+      const input = f.document.getElementById('chat-input')
+      const draft = scenario.ended || scenario.composing ? '请解释这一段的实验结果' : 'Explain this experiment'
+      input.value = draft
+      if (scenario.ended || scenario.composing) await input.emit('compositionstart')
+      await input.emit('input', { isComposing: !!scenario.composing })
+      if (scenario.ended) await input.emit('compositionend')
+      let prevented = 0
+      if (scenario.click) await f.button('发送').emit('click')
+      else await input.emit('keydown', { ...scenario, preventDefault() { prevented++ } })
+      await f.settle()
+      assert.equal(sent.length, scenario.sends ? 1 : 0, 'submission count')
+      assert.equal(prevented, scenario.sends && !scenario.click ? 1 : 0, 'keyboard default')
+      if (!scenario.sends) {
+        assert.equal(f.api.state.chat.draft, draft, 'draft survives')
+        assert.equal(f.document.getElementById('chat-input'), input, 'composer stays mounted')
+        assert.equal(input.value, draft, 'editable input survives')
+        if (!scenario.ended) await input.emit('compositionend')
+        // Continue editing the same node, then deliberately send without a timer/key-up.
+        input.value = draft + '，以及局限'
+        await input.emit('input')
+        await input.emit('keydown', { key: 'Enter', isComposing: false, keyCode: 13, preventDefault() { prevented++ } })
+        await f.settle()
+        assert.equal(prevented, 1, 'the next ordinary Enter is not swallowed')
+      }
+      assert.equal(sent.length, 1, 'exactly one deliberate submission')
+      const expected = scenario.sends ? draft : draft + '，以及局限'
+      assert.equal(sent[0].url, mode === 'local' ? '/paper-workbench/ai/chat' : '/paper-workbench/api/session.ask')
+      assert.equal(mode === 'local' ? sent[0].body.messages.at(-1).content : sent[0].body.text, expected, 'complete submitted text')
+      assert.equal(f.api.state.chat.draft, '', 'successful send clears draft')
+      await f.document.getElementById('chat-input').emit('keydown', { key: 'Enter', keyCode: 13 })
+      await f.settle()
+      assert.equal(sent.length, 1, 'empty follow-up Enter cannot duplicate submission')
+    })
+  }
+}
 
 const bookmarkReply = value => ({ ok: true, json: async () => ({ ok: true, value }) })
 const missingDocBookmarks = async url => {
@@ -1228,4 +1302,5 @@ try {
   await rm(dataRoot, { recursive: true, force: true })
 }
 
-console.log(`\nPASS ${passed} / FAIL 0`)
+console.log(`\nPASS ${passed} / FAIL ${failed}`)
+process.exitCode = failed ? 1 : 0
