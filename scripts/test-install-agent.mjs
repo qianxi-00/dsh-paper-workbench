@@ -489,6 +489,69 @@ try {
   })
 
   // 8. SKILL.md 格式完整性校验
+  // 通过公开 CLI 的 --repo 布局分别进入模块与兼容路径，不改动真实安装包。
+  for (const hasModule of [true, false]) {
+    const begin = '<!-- pb:skills:begin v1 -->'
+    const end = '<!-- pb:skills:end -->'
+    const blockLf = begin + '\n# Managed Rules\n' + end
+    const blockCrlf = begin + '\r\n# Managed Rules\r\n' + end
+    const fixtures = [
+      { name: 'control', before: '# 用户🧪\n', after: '# 用户🧪\n\n' + blockLf + '\n' },
+      { name: 'orphan-begin', before: '\uFEFF# 用户🧪\r\n' + begin + '\r\n保留指令  \t\r\n',
+        after: '\uFEFF# 用户🧪\r\n' + begin + '\r\n保留指令  \t\r\n\r\n' + blockCrlf + '\r\n' },
+      { name: 'trailing-space', before: '\uFEFF# 用户🧪\r\n保留指令  \t ',
+        after: '\uFEFF# 用户🧪\r\n保留指令  \t \r\n\r\n' + blockCrlf + '\r\n' },
+      { name: 'paired-lf', before: '\uFEFF用户🧪\n' + begin + '\n旧规则\n' + end + '\n保留结尾  \t ',
+        after: '\uFEFF用户🧪\n' + blockLf + '\n保留结尾  \t ' },
+      { name: 'paired-crlf', before: '\uFEFF用户🧪\r\n' + begin + '\r\n旧规则\r\n' + end + '\r\n保留结尾  \t\r\n',
+        after: '\uFEFF用户🧪\r\n' + blockCrlf + '\r\n保留结尾  \t\r\n' },
+      { name: 'orphan-end', before: end + '\n用户🧪  \t ',
+        after: end + '\n用户🧪  \t \n\n' + blockLf + '\n' },
+      { name: 'nested-begin', before: begin + '\n用户🧪\n' + begin + '\n旧规则\n' + end + '\n保留结尾  \t ',
+        after: begin + '\n用户🧪\n' + blockLf + '\n保留结尾  \t ' },
+    ]
+    for (const fixture of fixtures) {
+      await check((hasModule ? 'module' : 'fallback') + ' 公开安装保留区外字节并二次零写入：' + fixture.name, async () => {
+        const root = path.join(tmpRoot, (hasModule ? 'module-' : 'fallback-') + fixture.name)
+        const mockRepo = path.join(root, 'package')
+        const templates = path.join(mockRepo, 'assets', 'workspace-skills')
+        const workspace = path.join(root, 'workspace')
+        const dsh = path.join(root, 'dsh')
+        const agents = path.join(workspace, 'AGENTS.md')
+        await fsp.mkdir(templates, { recursive: true })
+        await fsp.writeFile(path.join(mockRepo, 'package.json'), JSON.stringify({ name: 'dsh-paper-workbench', version: '1.3.0', type: 'module' }))
+        await fsp.writeFile(path.join(templates, 'AGENTS.md'), '# Managed Rules\n')
+        if (hasModule) {
+          await fsp.mkdir(path.join(mockRepo, 'lib'))
+          await fsp.copyFile(path.join(REPO_ROOT, 'lib', 'workspace-skills.js'), path.join(mockRepo, 'lib', 'workspace-skills.js'))
+        }
+        await fsp.mkdir(path.join(dsh, 'profiles', 'desktop'), { recursive: true })
+        await fsp.writeFile(path.join(dsh, 'profiles', 'desktop', 'package.json'), JSON.stringify({ private: true, dependencies: {}, dsh: { profile: { bundles: [] } } }))
+        await fsp.mkdir(workspace, { recursive: true })
+        await fsp.writeFile(agents, fixture.before)
+        const args = ['--repo', mockRepo, '--dsh-home', dsh, '--data-dir', path.join(root, 'data'), '--workspace', workspace, '--skip-py-install', '--json']
+        const first = runInstaller(args)
+        eq(first.status, 0, first.stderr || first.stdout)
+        const firstReport = JSON.parse(first.stdout)
+        eq(firstReport.ok, true)
+        eq(firstReport.checks.workspaceSkills.status, 'ok')
+        const firstBytes = await fsp.readFile(agents)
+        ok(firstBytes.equals(Buffer.from(fixture.after)), '首次安装必须逐字节保留区外内容并更新受管块')
+        // 固定为过去的时间，确保第二次即使重写相同字节也能被发现。
+        await fsp.utimes(agents, new Date('2001-01-01T00:00:00Z'), new Date('2001-01-01T00:00:00Z'))
+        const mtime = (await fsp.stat(agents)).mtimeMs
+        const second = runInstaller(args)
+        eq(second.status, 0, second.stderr || second.stdout)
+        const secondReport = JSON.parse(second.stdout)
+        eq(secondReport.ok, true)
+        eq(secondReport.checks.workspaceSkills.status, 'ok')
+        ok((await fsp.readFile(agents)).equals(firstBytes), '二次安装必须保持全部字节不变')
+        eq((await fsp.stat(agents)).mtimeMs, mtime, '二次安装不应重写 AGENTS.md')
+        ok(!secondReport.actions.some(action => action.target === agents && action.action === 'sync-skill' && action.changed), '二次安装不得报告 AGENTS 修改')
+      })
+    }
+  }
+
   await check('skills/install-dsh-paper-workbench/SKILL.md 格式与关键内容完整', () => {
     ok(existsSync(SKILL_MD), '缺少 SKILL.md')
     const content = readFileSync(SKILL_MD, 'utf8')
