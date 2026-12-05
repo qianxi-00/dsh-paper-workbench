@@ -14,6 +14,25 @@
 - **现象**：索引删除和目录 rename 均成功，但中文版检查、补译或生成等待结束后仍保存失败状态；原子写的 mkdir 重建原路径，使正确的回收站冲突保护阻止恢复。仅在独立组装的 manager 测试会遗漏生产 API 持有另一个 manager 的协调缺口。
 - **规避做法**：在生产 API 所持 manager 内串行化启动、继续、状态加载和完整移出事务；任务运行及最终落盘期间明确拒绝移出，同步检查/生成也走共同边界。状态读取同样会改变缓存，必须防止移出前发起的迟到读取重新插入旧代次。移出后清除内存记录，恢复时按持久记录重新读取，缺失论文在任何任务写入前拒绝。回归控制文档、模型、PDF 子进程边界，保留真实 API、调度器、存储和发布逻辑，逐项覆盖迟到成功/失败、源身份、恢复和真实冲突双方字节。任务内存状态先于落盘可见；以受保护移出成功作为最终写入已结束的屏障，再检查回收站记录。高频读取原子替换的目标文件会在 Windows 引入 EPERM，不能用这种观察方式干扰被测写入。历史残留保持拒绝覆盖，另经备份审计处理；同进程协调不等于跨进程互斥。
 
+### L-029：分步保存的失败分支必须阻止发布未提交草稿
+- **Seen**：1（2026-12-05 #131；`scripts/test-reader-bridge.mjs`）
+- **现象**：普通设置先提交，AI 三种兼容写法均在原子替换时失败；前端 catch 只提示错误，随后仍合入 AI 草稿、关闭表单并覆盖成完整成功提示，本地已生效值与 API/磁盘/冷读不一致。
+- **规避做法**：AI 最终失败时明确说明普通设置已保存并立即返回，保留原已生效 AI 值和重试草稿；仅在保存成功后发布草稿和执行成功收尾。复用 L-009 的提交点及冷读一致性检查，在真实按钮/API/store 路径合成 ENOSPC，同时覆盖故障解除后重试、三种兼容形状、模型/温度/并发边界和凭据保持/清除，不以 UI toast 或退出码单独证明持久化。
+
+本任务首次同步 `dev` 时，上游 L-027 已用于来源 SHA-256 校验教训；本条改为 L-029，保留双方原始证据和 Seen，不合并不同根因。
+
+### L-028：按 tag 查不到 draft 不代表发布不存在，恢复必须核对同一签名 tuple 的实际副作用
+- **Seen**：1（2026-12-05 stable run 47508985001；`scripts/test-release-safety.mjs`）
+- **现象**：formal npm 与不可变 tag 已写入后，控制器丢弃创建 draft 的 POST 返回值，再按 tag 查询；GitHub 的 tag 入口对 draft 返回 404，导致 `GitHub stable release identity conflict`，留下零资产草稿和未完成的 stable-intent。
+- **同任务 QA 返工（#135，不重复累计 Seen）**：registry 的 E404/旧 latest 不能推翻已验证的正式 tag/draft。跨服务证据矛盾或查询不确定时，在任何 abort/重新 publish 前保守停止，保留原 signed intent 与每条历史的字节；同次调用已确认的副作用不因后续缺失读回而遗忘。只有两边均明确无副作用才保留原过期 abort；一致副作用恢复仍复用原 intent。回归从公开 workflow 自然制造首资产中断，再推进 72h 注入 registry 矛盾，覆盖 tag-only、不确定查询、恢复后幂等与真正无副作用过期控制。annotated-tag 正向夹具应在真实创建阶段生成正式 tag，不能预置正式 tag 又将场景称为无副作用。
+- **规避做法**：创建前及重启时完整分页读取受控 release 列表，拒绝同 tag 的多个候选或重复行，按经校验的 ID 读回同一 candidate 正文及 release 状态；POST 响应也单独验证。prod 身份仍由实际不可变 tag 解引用证明，`target_commitish` 不能替代。已有资产先核对名称唯一性和真实字节，仅补齐缺项，全部校验后才公开。已有匹配 npm 副作用通过原签名 intent 对账，保留满期、新鲜探针、来源和 payload 门禁；不能重发版本、移动 tag 或按无副作用过期 intent 重启灰度。通过公开 workflow 入口覆盖 draft 隐藏、部分上传、丢回执、跨页歧义及权限/服务错误，并交付冻结 trusted-main 的最小同源 patch；dev 修复通过不等于线上控制器已生效。
+
+
+### L-027：来源身份相等之前必须先验证双方格式，全部页通过后再评分
+- **Seen**：1（2026-12-05 #53；`scripts/quality/test_cli.py`）
+- **现象**：gold与prediction同为`not-a-sha256`时，非空与相等检查放行，公开CLI仍exit 0、`evaluated`并输出CER。只检查gold会漏掉prediction入口；在逐页计分时才校验后页，也会先执行前页评分。
+- **规避做法**：在既有页索引阶段共用字符串/64位ASCII hex校验，全部gold和已提供prediction页通过后才计分；保留逐字身份比较与缺预测页惩罚。公开CLI及主校验入口覆盖短长、非hex、Unicode、空白、非字符串、缺失和后页坏值，检查错误不含评分；用合法大小写、大小写mismatch和正常指标作对照。格式校验不认证PDF字节或人工身份，无PDF输入的工具必须明示该边界。将既有质量CLI套件接入默认测试与CI，避免专项回归长期游离。
+
 ### L-026：npm 配置探针的临时路径也可能触发上游凭据脱敏
 - **Seen**：1（2026-12-05 #128 独立 QA 返工；`scripts/test-release-safety.mjs`）
 - **现象**：Node 24.20.0 附带的 npm 11.19.0 在 `config get cache` 中以 `redact(value) !== value` 判定私密配置；隔离 TEMP 含标准带连字符 UUID 时，`@npmcli/redact` 的 UUID 规则使正常缓存路径被拒，真实子进程 exit 1，stderr 为 `The cache option is protected, and cannot be retrieved in this way`。只改变 TEMP 的普通路径、UUID 路径、同值去连字符路径、普通路径对照依次为 0/1/0/0；成功时受控缓存已被 finally 清除。
@@ -38,7 +57,9 @@
 - **同任务 QA 返工（不重复累计 Seen）**：默认四并发全套中的 PDF 桥 `empty-timeout ready` 等待失败，不能由业务专项通过、旧六 CI 通过或单跑桥接通过覆盖。先保留首次失败，再比较精确基线、head 与同步后版本的夹具/产品 blob，使用独立数据和用户目录执行真实 npm 生命周期。1500ms 工具计时与 5000ms ready 等待只能提出启动时序假设；缺少当次子进程观测时不能断言负载或业务修复为根因。同步后即使全套通过，也只绑定新 tuple，不能宣称已消除桥接竞态；新 head 仍需全新独立 QA。
 
 ### L-014：清理必须证明会话静止、精确 HEAD 已合入及任务完成，失败后逐项记录实际副作用
-- **Seen**：1（2026-12-05 #107）
+- **Seen**：2（2026-12-05 #107；2026-12-05 #134 独立 QA 回收与 guard 绑定）
+- **独立 QA 生命周期**：QA 分支不等于开发 claim 分支，不能靠分支前缀或无 claim 推定任务结束。用同路径、精确 HEAD、`close-qa` 终态 checkpoint 的 issue 关联 `DONE` 开发 claim，同时核验相关 Loop 分支已合入；QA 写 checkpoint 不得覆盖开发分支或把 claim 完成。保留 QA 时也保护其关联开发分支，删除 QA 分支时再次核对本地/远端 tip 等于 checkpoint SHA。同 guard 重入必须校验原 session/role/round 后才更新已有绝对目录映射，省略路径不清空、不额外占槽。botHome/角色名无法证明全部执行路径，当前接口无证据时仍全局保留；不得用自报声明解除保护。
+- **#134 同任务 QA 返工（不重复累计 Seen）**：工作区注销不代表 checkpoint 失效。分支独立清理入口和执行前 freshPlan 必须核对同路径或同分支的全部记录，终态、SHA、issue、role、path 和 branch 一致才能授予删除资格；一条陈旧 DONE 不能覆盖未终态记录。claim 索引与内部 issue 不一致时不能提供完成证明，但索引仍指向的已知 Loop 引用必须保守保护。严格身份校验用于删除授权，宽松的已知引用关联用于保留，目录消失也不能抹掉后者。用真实临时 Git 的本地/远端 refs 覆盖孤立分支、冲突记录及计划后证据变化；原 QA FAIL 与新 head 的回归/CI 分别留证。
 - **同任务返工（不重复累计 Seen）**：空闲 Orca 行缺 path 仍是未知身份，必须在共享快照入口拒绝，覆盖计划、执行前和执行后观察；不能用路径 `some()` 的 false 冒充已注销。工作区保留时，同路径 checkpoint 的全部已知 Loop 分支均应保护，不依赖 checkpoint 终态或 SHA 精确匹配；删除资格仍要求终态与精确 HEAD。用已合入分支隔离验证引用保护，另测删除后快照失去 path 时登记为 null、停止分支清理。
 - **现象**：cleanup 只查询旧 worker dispatch，漏掉专属 Bot chat 与 v4 guard；`branch:null` 又跳过合并校验，活跃 detached QA 因而进入清理。Orca 失败后继续 Git 删除并 prune，没有检查剩余状态，导致 `Permission denied` 后目录虽残留，`.git` 和 Git/Orca 登记已丢失。
 - **规避做法**：读取完整 Orca worktree/chat 活跃快照和 Loop guard/claim/checkpoint；身份缺失、查询失败或未完成时保留。每次 apply 前重新刷新远端并验证精确 HEAD 的可达性，不能拿本地 dev 或同名远端分支短名代替。失败后不 fallback、不 force、不 prune，记录每一步的目录/`.git`/Git/Orca 前后状态，未知明确写 null。用临时 Git 仓库、临时 `--dir` 和受控 Orca 响应复现活跃/未合入/部分失败，同时保留已完成且已合入的正常放行对照。跨平台 fixture 的临时根、Git cwd 与删除边界先统一为 native realpath，保留防越界断言，覆盖同仓库目录别名及指向根外的链接，避免 macOS `/var` 与 `/private/var`、Windows 路径别名导致误判。
