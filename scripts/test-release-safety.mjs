@@ -2,7 +2,7 @@
 // 仅使用临时 DSH_HOME、真实 tar 包和本地命令桩；绝不访问网络或真实文献库。
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync } from 'node:crypto'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, chmodSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -82,7 +82,73 @@ function install(kind, f, { version = 'v1.2.3', mode = 'ok', profile = 'desktop'
   return run(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', wrapper], root, env)
 }
 
+// Public Bash CLI: local substitutes stop downloads and staging even on RED.
+function argumentCase(name, args, expectedStatus, expectedOutput = null) {
+  const dir = mkdtempSync(path.join(temp, 'arguments-'))
+  const bin = path.join(dir, 'bin')
+  const home = path.join(dir, 'user')
+  const dshHome = path.join(home, '.dsh')
+  const explicitHome = path.join(dir, 'explicit dsh')
+  const stage = path.join(dir, 'stage')
+  const log = path.join(dir, 'commands.log')
+  for (const base of [dshHome, explicitHome]) {
+    for (const profile of ['desktop', 'web']) {
+      const dest = path.join(base, 'profiles', profile)
+      mkdirSync(dest, { recursive: true })
+      writeFileSync(path.join(dest, 'package.json'), '{"private":true,"dependencies":{}}\n')
+      writeFileSync(path.join(dest, 'pnpm-workspace.yaml'), 'packages:\n  - .\n')
+    }
+  }
+  mkdirSync(bin); mkdirSync(stage)
+  for (const command of ['curl', 'wget', 'dsh', 'tar', 'mktemp']) {
+    executable(path.join(bin, command), `#!/usr/bin/env bash\nprintf '%s\\n' ${quote(command)} >> "$PB_LOG"\nexit 22\n`)
+  }
+  for (const command of ['python', 'python3']) {
+    executable(path.join(bin, command), `#!/usr/bin/env bash\nprintf '%s\\n' ${quote(command)} >> "$PB_LOG"\nprintf '1.26.0|3.12.0\\n'\n`)
+  }
+  executable(path.join(bin, 'node'), `#!/usr/bin/env bash\nprintf 'node\\n' >> "$PB_LOG"\nexec ${quote(process.execPath)} "$@"\n`)
+  function snapshot(base) {
+    return readdirSync(base, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).flatMap(entry => {
+      const file = path.join(base, entry.name)
+      return entry.isDirectory()
+        ? [[entry.name + '/'], ...snapshot(file).map(row => [entry.name + '/' + row[0], ...row.slice(1)])]
+        : [[entry.name, createHash('sha256').update(readFileSync(file)).digest('hex')]]
+    })
+  }
+  const before = [snapshot(home), snapshot(explicitHome), snapshot(stage)]
+  const argv = args.map(arg => arg.replace('<home>', explicitHome))
+  const res = run(bash, ['-c', `export PATH=${quote(shellPath(bin))}:$PATH; for command in curl wget dsh tar mktemp node python python3; do [ "$(command -v "$command")" = ${quote(shellPath(bin))}/"$command" ] || exit 97; done; exec bash ${quote(path.join(root, 'scripts/install.sh'))} "$@"`, 'installer-test', ...argv], root, {
+    HOME: home, USERPROFILE: home, DSH_HOME: dshHome, TMPDIR: shellPath(stage), PB_LOG: log,
+  })
+  const commands = existsSync(log) ? readFileSync(log, 'utf8').trim().split(/\r?\n/).filter(Boolean) : []
+  const unchanged = JSON.stringify(before) === JSON.stringify([snapshot(home), snapshot(explicitHome), snapshot(stage)])
+  console.log(`BASH_ARGS ${JSON.stringify({ name, args: argv, status: res.status, stdout: res.stdout, stderr: res.stderr, commands, unchanged })}`)
+  assert.ok(unchanged, 'HOME / explicit DSH_HOME / staging directory changed')
+  assert.deepEqual(commands.filter(command => !['node', 'python', 'python3'].includes(command)), [], 'download / install / staging command invoked')
+  assert.equal(res.status, expectedStatus, `${res.stdout}\n${res.stderr}`)
+  if (expectedStatus === 2) {
+    assert.deepEqual(commands, [], 'invalid arguments must fail before environment probes')
+    assert.match(res.stderr, /\[error\].*需要指定/)
+    assert.equal(res.stdout, '')
+  } else {
+    assert.match(res.stdout, /dry-run/i)
+    if (expectedOutput) assert.ok(res.stdout.includes(expectedOutput), res.stdout)
+  }
+}
+
 try {
+  for (const option of ['--profile', '--version', '--dsh-home']) {
+    for (const args of [[option], ...['--dry-run', '--skip-py-install', '--help', '-h', '--version', '--profile', '--dsh-home', '', '--unknown'].map(next => [option, next])]) {
+      check(`Bash rejects missing value: ${JSON.stringify(args)}`, () => argumentCase('missing-value', args, 2))
+    }
+  }
+  for (const profile of ['auto', 'desktop', 'web']) {
+    check(`Bash valid ${profile} dry-run preserves homes`, () => argumentCase(profile, ['--profile', profile, '--dry-run', '--version', 'v1.2.3'], 0, `Target Profile : ${profile === 'auto' ? 'desktop' : profile}`))
+  }
+  check('Bash explicit DSH_HOME and dry-run before valued flags', () => argumentCase('explicit-home', ['--dry-run', '--dsh-home', '<home>', '--profile', 'web', '--version', 'v1.2.3', '--skip-py-install'], 0, 'explicit dsh'))
+  check('Bash equals-valued flags remain supported', () => argumentCase('equals', ['--profile=web', '--version=v1.2.3', '--dsh-home=<home>', '--dry-run'], 0, 'explicit dsh'))
+  check('Bash positional version remains supported', () => argumentCase('positional-version', ['v1.2.3', '--dry-run'], 0, '/releases/download/v1.2.3/'))
+  check('Bash default dry-run remains offline', () => argumentCase('default', ['--dry-run'], 0, 'Target Profile : desktop'))
   for (const kind of ['bash', ...(ps ? ['powershell'] : [])]) {
     check(`${kind}: 显式版本下载失败不回退 main，旧安装保持不变`, () => {
       const f = fixture(`${kind}-missing`)
