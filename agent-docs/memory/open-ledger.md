@@ -38,6 +38,7 @@
 | `annotation-notes-fallback-resurrects-concurrent-delete-clear` | MERGED | [#103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103) / C / [PR104](https://github.com/qianxi-00/dsh-paper-workbench/pull/104) | 独立QA原API+SQLite检出同篇并发读使delete/clear的旧notes标注复活；顺序与跨篇对照正常，真实UI重叠窗口未验 | 2026-12-05 |
 
 | `settings-topics-custom-alias-shadowed-by-canonical-key` | OPEN | [#105](https://github.com/qianxi-00/dsh-paper-workbench/issues/105) | 设置页首次关键词保存正常，后续替换/清空被已有customKeywords屏蔽仍提示成功；原DOM/VM+真实API/配置/Feed查询，串行可复现，与#8不同；真宿主未验 | 2026-12-04 |
+| `library-remove-leaves-dead-picked-ids-compare-count-mismatch` | OPEN | [#144](https://github.com/qianxi-00/dsh-paper-workbench/issues/144) | 已选A/B正常移出A后picked残留，按钮2而有效1；38PASS/7FAIL，顺序无切篇，区别#129/#137；产品未修复、真宿主未验 | 2026-12-06 |
 
 ## 已知外部限制 / 不重复开单（WONTFIX / EXTERNAL）
 
@@ -485,3 +486,14 @@
 - **全量去重资料与建单**：已读取58张全状态业务 Issue（50 open/8 closed；19张 fixed-in-dev，needs-human 为0）完整正文/标签及全部 PR（开放136/138/139/140/141），并读取 dev 与 agent/loop-memory 两分支的 open-ledger.md / LESSONS.md。纳入 #78 七项、#87、重复关闭 #122、最近 #142 及在途修复。没有开展两路业务巡检、没有候选；新建 Issue 0，不注册占位 fingerprint。
 - **账本汇总**：最近每日账本 PR #123 于 `2026-12-05T09:06:45Z` 合入，未满24h，本轮不提汇总 PR；最早 `2026-12-06T09:06:45Z`（北京时间12月6日17:06:45）且有新增内容时再汇总。双分支 LESSONS 最高 Seen=2，无需晋升 AGENTS。
 - **证据与边界**：Leader chat `8d807124-7be6-42a8-8238-c3af846a68ab`，事项「02:30 Open 巡检、去重与滚动账本」。证据目录 `C:/Users/15146/loop/dsh-paper-workbench/open-20261205T1830Z/`。本轮只做状态排查、资料与行政账本同步，没有业务复现、源码修复、完整测试或发布；其他轮次的 claim、merge-lock、checkpoint 和工作区均未接管。只释放本轮守卫，后续半点按当时容量和最新 dev 重新巡检。
+
+
+## 2026-12-06 03:30 +08 Open（研读笔记限定检查通过，已选论文移出后综述数量不一致）
+
+- **轮次与固定基线**：`open-20261205T1930Z`；Leader chat `7980e500-4255-4e7d-a2b4-392f85a29f2d`，父事项197。固定 `dev@55d4c0d98dde8e2d123a4c1f3fb41bc60da41203` / tree `4a957411a8c8d9cf5ce53124eb76ee68b42ee62c`，精确SHA的六项CI均completed/success。开轮滚动分支 `a2a1bccb6778e35c170a76429a8508ab3f2a7cf9`；主checkout为 `e7680bfa7b774e6ac17b2f4d3ba938b6deaffa79`，各路仅使用固定archive仓外副本，不把主checkout当作该固定SHA。
+- **专属Bot与并发**：Leader守卫4/6，预留A后5/6、B后6/6；从对应Bot folder显式launch新chat，实际turn_context均为codex / `xingchiapi/gpt-6.1-sol` / xhigh，无裸worker或嵌套subagent。A chat `5b123533-5a0c-4c65-af56-163c3e42b430` / question `msg_31ab1ddf6d11`；B chat `e49543d9-7380-4940-8b8a-4b0a38e16035` / question `msg_44722c8eadda`。两路正式结果及各自guard释放回执已收齐。
+- **Open A：NO_NEW_FINDING，限定研读笔记状态一致性**。真实未修改createApi→store→db-backend→db，SQLite/JSON保存、编辑、删除、清空、跨篇隔离及独立新进程全字段读回通过；JSON冷启动合成EIO/EACCES/非法JSON各重复两次，list/save/delete/clear均拒绝且原字节不变，解除后可恢复读取和保存。四业务进程合计116 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors，均exit0，其中8项为零网络/业务子进程尝试计数。228/228源码blob前后匹配。新候选0，不注册占位指纹；不代表整个笔记模块或完整测试集无缺陷。
+- **Open B：NEW_FINDING / P2**。指纹 `library-remove-leaves-dead-picked-ids-compare-count-mismatch`。A/B已选后正常顺序移出A，真实API和页面均仅剩B，但picked仍含A/B、按钮仍显示“对比综述 (2)”，点击被正常最少数量校验拒绝；A/B/C减A显示3但实际仅提交B/C。两个完整运行均38 PASS / 7 FAIL / 0 fixtureErrors、业务与包装器exit1，每次包含三组全新夹具顺序重复，不累加重复覆盖。七失败均为同根因；取消/失败/未选项移出/有效ID校验对照通过。原版DOM/VM+真实library API与临时合成数据，源码前后228/228 blob匹配。产品尚未修复，无论文数据丢失或已移出ID发往模型证据。
+- **Leader独立去重与唯一建单**：创建 [#144](https://github.com/qianxi-00/dsh-paper-workbench/issues/144)，正文20931字符，含三个原始可运行检查脚本，创建成功URL直接解析后精确点读一致；`v4.mjs dedupe`回执duplicate=false并绑定issue144。建单前刷新58张全状态业务Issue、85张PR、40条评论及两支四份记忆，共187份/902638字符；含fixed-in-dev/needs-human/关闭项。#129为移出等待时切篇回包清空当前论文，本项无延迟和切篇、只涉及picked失效清理；#137/B为订阅topicFilter；#124/PR139为后台重建目录，均不同根因。#78七项、#87、#131、#142及重复关闭#122均逐项排除，既有PR归属不变。历史INCOMPLETE保持原状态。
+- **边界与后续**：Windows x64/Node v24.20.0，隔离合成库、DOM/VM和原版API；未验真实DSH/浏览器事件传播、真实模型/PDF/OCR/用户库、PG/MySQL、其他OS或完整npm测试。#144待Close在独立worktree修复、全新独立QA及六矩阵验收；保留跨筛选仍有效的选择，不以全部清空替代失效ID裁剪。
+- **账本与教训决策**：账本仅追加至 `agent/loop-memory`，不改业务源码、版本或CHANGELOG。上次汇总 [PR123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，尚不足24h，本轮不新开汇总PR；最早 `2026-12-06T09:06:45Z` 再判断新增内容。两支LESSONS最高Seen=2，无Seen≥3晋升。A/B各自守卫已释放；账本执行者与Leader仅在自身收尾时释放各自守卫，其他进行中通道不受本轮清理。
