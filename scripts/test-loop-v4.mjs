@@ -66,6 +66,43 @@ test('concurrency guard enforces <= 6 sessions including external workers and su
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('guard reentry binds and updates its workspace without changing ownership or taking another slot', async () => {
+  const dir = mkTemp('loop-v4-bind-'), first = path.join(dir, 'first'), second = path.join(dir, 'second')
+  fs.mkdirSync(first); fs.mkdirSync(second)
+  try {
+    const owner = { sessionId: 'dev', role: 'close-dev', roundId: 'round' }
+    acquireSession(dir, owner)
+    const startedAt = readState(dir).activeSessions.dev.startedAt
+    const bound = await loopCli(['guard', '--dir', dir, '--offline', '--session', 'dev', '--role', 'close-dev', '--round', 'round', '--worktree', first])
+    assert.equal(bound.idempotent, true)
+    assert.equal(bound.activeCount, 1)
+    assert.equal(readState(dir).activeSessions.dev.worktree, fs.realpathSync.native(first))
+    acquireSession(dir, { ...owner, worktree: second, externalActive: 5 })
+    const saved = readState(dir).activeSessions.dev
+    assert.deepEqual(saved, { ...owner, worktree: fs.realpathSync.native(second), startedAt })
+    acquireSession(dir, owner)
+    assert.deepEqual(readState(dir).activeSessions.dev, saved, 'omitting worktree cannot clear the binding')
+    for (const invalid of [
+      { role: 'close-qa' }, { roundId: 'other' }, { externalActive: 6 },
+      { externalActive: -1 }, { externalActive: '1' }, { externalActive: NaN },
+      { worktree: '' }, { worktree: true }, { worktree: {} }, { worktree: 'relative' },
+      { worktree: path.join(dir, 'missing') }, { worktree: path.join(dir, 'state.json') },
+    ]) {
+      const before = fs.readFileSync(path.join(dir, 'state.json'), 'utf8')
+      assert.throws(() => acquireSession(dir, { ...owner, ...invalid }))
+      assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before)
+    }
+    assert.equal(Object.keys(readState(dir).activeSessions).length, 1)
+    await assert.rejects(loopCli(['guard', '--dir', dir, '--offline', '--session', 'dev', '--role', 'close-dev', '--round', 'round', '--worktree']), /absolute/)
+    const state = readState(dir)
+    state.activeSessions.dev.sessionId = 'other'
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state))
+    const before = fs.readFileSync(path.join(dir, 'state.json'), 'utf8')
+    assert.throws(() => acquireSession(dir, { ...owner, worktree: first }), /identity mismatch/)
+    assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('claim lock prevents duplicate issue ownership across rounds and checkpoint writes handoff file', () => {
   const dir = mkTemp('loop-v4-claim-')
   const wt = mkTemp('loop-v4-wt-')
@@ -91,6 +128,22 @@ test('claim lock prevents duplicate issue ownership across rounds and checkpoint
     fs.rmSync(dir, { recursive: true, force: true })
     fs.rmSync(wt, { recursive: true, force: true })
   }
+})
+
+test('an independent QA checkpoint keeps the development claim branch and ownership intact', () => {
+  const dir = mkTemp('loop-v4-qa-claim-'), wt = path.join(dir, 'qa')
+  fs.mkdirSync(wt)
+  try {
+    const { claim } = claimIssue(dir, { issue: 134, roundId: 'r', branch: 'agent/issue-134', worktree: dir, ownerSession: 'dev' })
+    saveCheckpoint(dir, { key: 'qa134', issue: 134, role: 'close-qa', stage: 'DONE', branch: 'agent/qa134', sha: 'a'.repeat(40), worktree: wt, summary: 'Independent QA terminal record', nextStep: 'Leader checks merge and cleanup eligibility' })
+    const state = readState(dir)
+    assert.equal(state.claims['134'].branch, claim.branch)
+    assert.equal(state.claims['134'].worktree, claim.worktree)
+    assert.equal(state.claims['134'].ownerSession, claim.ownerSession)
+    assert.equal(state.claims['134'].status, 'ACTIVE', 'QA terminal evidence cannot complete the development claim')
+    assert.equal(state.checkpoints.qa134.branch, 'agent/qa134')
+    assert.equal(JSON.parse(fs.readFileSync(path.join(wt, '.loop-checkpoint.json'), 'utf8')).issue, 134)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
 
 test('open-dedupe rejects duplicate fingerprints case-insensitively and CLI status works offline', async () => {

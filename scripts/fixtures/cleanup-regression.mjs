@@ -7,7 +7,7 @@ import childProcess from 'node:child_process'
 import { syncBuiltinESMExports } from 'node:module'
 import { test, mock } from 'node:test'
 import { runCleanup } from '../loop/cleanup.mjs'
-import { emptyState } from '../loop/v4.mjs'
+import { emptyState, readState, saveCheckpoint } from '../loop/v4.mjs'
 import { REPO_ID } from '../loop/protocol.mjs'
 
 const spawn = childProcess.spawnSync
@@ -22,12 +22,14 @@ function fixture(transform = value => value) {
   git(root, 'init', '--bare', remote)
   git(repo, 'init', '--initial-branch=dev'); git(repo, 'config', 'user.name', 'Test'); git(repo, 'config', 'user.email', 'test@example.invalid')
   git(repo, 'config', 'core.autocrlf', 'false')
+  fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '\n.loop-checkpoint.json\n')
   fs.writeFileSync(path.join(repo, 'source.txt'), 'base\n')
   git(repo, 'add', '.'); git(repo, 'commit', '-m', 'base'); git(repo, 'remote', 'add', 'origin', remote); git(repo, 'push', '-u', 'origin', 'dev')
   const wt = path.join(root, 'qa'), branch = 'agent/qa-107'
   git(repo, 'worktree', 'add', '-b', branch, wt, 'dev')
   const state = emptyState()
   state.claims['107'] = { issue: 107, worktree: wt, branch, status: 'DONE' }
+  state.checkpoints.qa = { issue: 107, role: 'close-qa', worktree: wt, branch, sha: git(wt, 'rev-parse', 'HEAD'), stage: 'DONE' }
   const registered = new Set([repo, wt])
   let fault = '', active = false, unknown = false, queryFailure = false, badMapping = false, lateActive = false, snapshots = 0, removed = false
   const result = (status, stdout = '', stderr = '') => ({ status, stdout, stderr })
@@ -79,10 +81,99 @@ function fixture(transform = value => value) {
     guard() { state.activeSessions.guard = { role: 'close-qa', sessionId: 'guard', worktree: badMapping ? null : wt } },
     detached() {
       git(wt, 'checkout', '--detach')
-      state.checkpoints.qa = { worktree: wt, branch, sha: git(wt, 'rev-parse', 'HEAD'), stage: 'DONE' }
+      state.checkpoints.qa = { ...state.checkpoints.qa, worktree: wt, branch, sha: git(wt, 'rev-parse', 'HEAD'), stage: 'DONE' }
     },
     close() { patch.mock.restore(); syncBuiltinESMExports(); assert.ok(root.startsWith(fs.realpathSync.native(os.tmpdir()) + path.sep)); fs.rmSync(root, { recursive: true, force: true }) },
   }
+}
+
+function independentQa(f, detached = false) {
+  const devBranch = 'agent/issue-107'
+  f.git(f.repo, 'branch', devBranch)
+  f.git(f.repo, 'push', 'origin', devBranch, f.branch)
+  f.state.claims['107'] = { issue: 107, worktree: f.repo, branch: devBranch, status: 'DONE' }
+  if (detached) f.detached()
+  fs.writeFileSync(path.join(f.dir, 'state.json'), JSON.stringify(f.state))
+  saveCheckpoint(f.dir, { ...f.state.checkpoints.qa, key: 'qa', summary: 'Terminal independent QA evidence', nextStep: 'Leader verifies merge and inactivity' })
+  Object.assign(f.state, readState(f.dir))
+  assert.equal(f.state.claims['107'].branch, devBranch, 'QA checkpoint must preserve development association')
+  return devBranch
+}
+
+for (const detached of [false, true]) {
+  test(`cleanup #134: independent terminal QA with exact merged HEAD is reclaimed (${detached ? 'detached' : 'attached'})`, () => {
+    const f = fixture()
+    try {
+      independentQa(f, detached)
+      const preview = f.run(false, true)
+      assert.deepEqual(preview.plan.removeWorktrees.map(w => path.resolve(w.path)), [f.wt])
+      f.remains()
+      const r = f.run(true, true)
+      assert.deepEqual(r.executed.errors, [])
+      assert.deepEqual(r.executed.removedWorktrees.map(p => path.resolve(p)), [f.wt])
+      assert.ok(r.executed.removedLocalBranches.includes(f.branch))
+      assert.ok(r.executed.removedRemoteBranches.includes(f.branch))
+      assert.equal(fs.existsSync(f.wt), false)
+      assert.equal(f.registered.has(f.wt), false)
+      assert.deepEqual(r.executed.worktreeResults[0].after, { directoryExists: false, gitFileExists: false, gitRegistered: false, orcaRegistered: false })
+    } finally { f.close() }
+  })
+}
+
+for (const mode of ['missing-checkpoint', 'unfinished', 'wrong-sha', 'wrong-role', 'missing-issue', 'wrong-issue', 'missing-claim', 'active-claim', 'unmerged-dev', 'wrong-branch', 'remote-drift', 'unmerged', 'dirty', 'untracked', 'guard', 'late-active', 'related-unfinished']) {
+  test(`cleanup #134: independent QA preserves all associated branches on ${mode}`, () => {
+    const f = fixture()
+    try {
+      const devBranch = independentQa(f)
+      if (mode === 'missing-checkpoint') delete f.state.checkpoints.qa
+      if (mode === 'unfinished') f.state.checkpoints.qa.stage = 'ready-for-qa'
+      if (mode === 'wrong-sha') f.state.checkpoints.qa.sha = '0'.repeat(40)
+      if (mode === 'wrong-role') f.state.checkpoints.qa.role = 'leader'
+      if (mode === 'missing-issue') delete f.state.checkpoints.qa.issue
+      if (mode === 'wrong-issue') f.state.checkpoints.qa.issue = 999
+      if (mode === 'missing-claim') delete f.state.claims['107']
+      if (mode === 'active-claim') f.state.claims['107'].status = 'ACTIVE'
+      if (mode === 'wrong-branch') f.state.checkpoints.qa.branch = devBranch
+      if (mode === 'dirty') fs.writeFileSync(path.join(f.wt, 'source.txt'), 'unsaved QA\n')
+      if (mode === 'untracked') fs.writeFileSync(path.join(f.wt, 'notes.txt'), 'uncommitted user notes\n')
+      if (mode === 'guard') f.guard()
+      if (mode === 'late-active') f.set({ lateActive: true })
+      if (mode === 'related-unfinished') f.state.checkpoints.other = { ...f.state.checkpoints.qa, branch: devBranch, stage: 'ready-for-qa' }
+      if (mode === 'remote-drift') {
+        fs.writeFileSync(path.join(f.repo, 'source.txt'), 'new merged revision\n'); f.git(f.repo, 'commit', '-am', 'new merged revision')
+        f.git(f.repo, 'push', 'origin', 'dev', `HEAD:refs/heads/${f.branch}`)
+      }
+      if (mode === 'unmerged' || mode === 'unmerged-dev') {
+        fs.writeFileSync(path.join(f.wt, 'source.txt'), 'unmerged QA\n'); f.git(f.wt, 'commit', '-am', 'unmerged')
+        if (mode === 'unmerged') f.state.checkpoints.qa.sha = f.git(f.wt, 'rev-parse', 'HEAD')
+        else { f.git(f.repo, 'update-ref', 'refs/heads/' + devBranch, f.git(f.wt, 'rev-parse', 'HEAD')); f.git(f.wt, 'reset', '--hard', 'origin/dev') }
+      }
+      const r = f.run(true, true)
+      assert.deepEqual(r.executed.removedWorktrees, [])
+      assert.ok(!r.executed.removedLocalBranches.includes(f.branch))
+      assert.ok(!r.executed.removedRemoteBranches.includes(f.branch))
+      if (!['missing-checkpoint', 'missing-issue', 'wrong-issue', 'missing-claim'].includes(mode)) {
+        assert.ok(!r.executed.removedLocalBranches.includes(devBranch), 'retained QA protects its known development branch')
+        assert.ok(!r.executed.removedRemoteBranches.includes(devBranch))
+      }
+      f.remains()
+    } finally { f.close() }
+  })
+}
+
+for (const bot of ['leader', 'open-a', 'open-b', 'close', 'close-qa', 'close-release']) {
+  test(`cleanup #134: ${bot} botHome without proven execution mapping remains globally protected`, () => {
+    const f = fixture(snapshot => {
+      snapshot.result.worktrees.push({ botHome: true, bot, path: path.join(f.root, 'bot-home'), status: 'working', terminalVerdict: 'none', agents: [{ state: 'working' }] })
+      return snapshot
+    })
+    try {
+      const r = f.run(true)
+      assert.deepEqual(r.plan.removeWorktrees, [])
+      assert.match(r.plan.safetyIssues.join(' '), /Dedicated Bot/)
+      f.remains()
+    } finally { f.close() }
+  })
 }
 
 test('cleanup #107: canonical cwd aliases stay contained and links outside the temporary root are rejected', () => {

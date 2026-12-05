@@ -16,7 +16,8 @@
 - **同任务 QA 返工（不重复累计 Seen）**：默认四并发全套中的 PDF 桥 `empty-timeout ready` 等待失败，不能由业务专项通过、旧六 CI 通过或单跑桥接通过覆盖。先保留首次失败，再比较精确基线、head 与同步后版本的夹具/产品 blob，使用独立数据和用户目录执行真实 npm 生命周期。1500ms 工具计时与 5000ms ready 等待只能提出启动时序假设；缺少当次子进程观测时不能断言负载或业务修复为根因。同步后即使全套通过，也只绑定新 tuple，不能宣称已消除桥接竞态；新 head 仍需全新独立 QA。
 
 ### L-014：清理必须证明会话静止、精确 HEAD 已合入及任务完成，失败后逐项记录实际副作用
-- **Seen**：1（2026-12-05 #107）
+- **Seen**：2（2026-12-05 #107；2026-12-05 #134 独立 QA 回收与 guard 绑定）
+- **独立 QA 生命周期**：QA 分支不等于开发 claim 分支，不能靠分支前缀或无 claim 推定任务结束。用同路径、精确 HEAD、`close-qa` 终态 checkpoint 的 issue 关联 `DONE` 开发 claim，同时核验相关 Loop 分支已合入；QA 写 checkpoint 不得覆盖开发分支或把 claim 完成。保留 QA 时也保护其关联开发分支，删除 QA 分支时再次核对本地/远端 tip 等于 checkpoint SHA。同 guard 重入必须校验原 session/role/round 后才更新已有绝对目录映射，省略路径不清空、不额外占槽。botHome/角色名无法证明全部执行路径，当前接口无证据时仍全局保留；不得用自报声明解除保护。
 - **同任务返工（不重复累计 Seen）**：空闲 Orca 行缺 path 仍是未知身份，必须在共享快照入口拒绝，覆盖计划、执行前和执行后观察；不能用路径 `some()` 的 false 冒充已注销。工作区保留时，同路径 checkpoint 的全部已知 Loop 分支均应保护，不依赖 checkpoint 终态或 SHA 精确匹配；删除资格仍要求终态与精确 HEAD。用已合入分支隔离验证引用保护，另测删除后快照失去 path 时登记为 null、停止分支清理。
 - **现象**：cleanup 只查询旧 worker dispatch，漏掉专属 Bot chat 与 v4 guard；`branch:null` 又跳过合并校验，活跃 detached QA 因而进入清理。Orca 失败后继续 Git 删除并 prune，没有检查剩余状态，导致 `Permission denied` 后目录虽残留，`.git` 和 Git/Orca 登记已丢失。
 - **规避做法**：读取完整 Orca worktree/chat 活跃快照和 Loop guard/claim/checkpoint；身份缺失、查询失败或未完成时保留。每次 apply 前重新刷新远端并验证精确 HEAD 的可达性，不能拿本地 dev 或同名远端分支短名代替。失败后不 fallback、不 force、不 prune，记录每一步的目录/`.git`/Git/Orca 前后状态，未知明确写 null。用临时 Git 仓库、临时 `--dir` 和受控 Orca 响应复现活跃/未合入/部分失败，同时保留已完成且已合入的正常放行对照。跨平台 fixture 的临时根、Git cwd 与删除边界先统一为 native realpath，保留防越界断言，覆盖同仓库目录别名及指向根外的链接，避免 macOS `/var` 与 `/private/var`、Windows 路径别名导致误判。
