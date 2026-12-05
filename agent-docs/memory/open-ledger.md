@@ -337,3 +337,33 @@
 - **最终全量去重及建单**：2026-12-05T08:12:32.382Z 刷新52张全状态业务Issue（44 open/8 closed）、76张PR（3 open）、38条完整评论及dev/agent-loop-memory两支ledger/LESSONS，共170份/694284字符，机器全文扫描加相关根因复核，含fixed-in-dev/needs-human、#78七项、#87、重复关闭#122。与#87标注回包、#124后台重建目录、#126恢复偏好、#39索引失败分别排除。此时当前dev `68701a0ffd57c5772deb369011c3731e5d34fbd1` 已含PR120，其app.js增量仅IME提交键检查；本轮动态结论仍绑定唯一固定SHA。v4初次dedupe duplicate:false，随后仅创建 **1张 [Issue #129](https://github.com/qianxi-00/dsh-paper-workbench/issues/129)**，含3份完整原始脚本、逐项结果和验收清单；正文23590字符、归一化SHA256 `d7bd638db14b22e05ccbadb0ca6957399f9e9506ce3a10cb255a5ba92c2e365d`，独立GitHub读回一致。v4初次记录issue=null的既有行为不手改；指纹→Issue映射以本表/GitHub为准。
 - **滚动账本与严格队列**：基于14:30最终head `48c7060e04d86be6dc27394bcf24ea4e970a7de6`，只追加本段并保留全部旧字节，常规非force push。每日账本PR #123已存在且仍开放，不另建重复PR；它的唯一同步/独立QA/合入owner继续是Leader chat `c02ddaba-4cf7-4588-a338-c697d92ac258`、原事项「11:30 Open 固定基线巡检与滚动账本同步」。其正式协调question `msg_4a6527377b27` 获本轮最终head/tree/blob/bytes/SHA256/parent及无待CAS确认后再开启最终写入窗口；本轮不代做同步/QA/合入。旧head QA不覆盖后续head。严格后继123→125→127不变。
 - **证据与边界**：`C:/Users/15146/loop/dsh-paper-workbench/open-20261205T073126Z` 下两路report、runtime、源码清单、executions/process-results、原始日志、guard-release、final-dedupe-audit、leader-evidence-verification与issue-final-receipt；A/B报告前各自唯一guard均已释放，Leader完成行政交付后释放本轮剩余槽。没有完整npm测试、外部付费服务、真实用户文库/Vault/外置数据库或正式发布操作。
+
+## Open 2026-12-05 16:30（run30 / open-20261205T083000Z）
+
+- 固定基线：`dev@68701a0ffd57c5772deb369011c3731e5d34fbd1`，tree `6d280573999010707fc46a8116b09fadf3f7fbea`，六项 CI completed/success。源工作区 HEAD 为 `e7680bfa7b774e6ac17b2f4d3ba938b6deaffa79`，与本轮测试提交区分；两路均从固定 Git 对象导出 226/226 文件匹配的隔离快照，未改主仓或 Bot home。
+- 并行角色：open-a chat `406e2196-5aed-4316-899d-2b9683c4a9ab` / question `msg_a9d57c2da2d8`；open-b chat `dbe05103-a1a1-4a30-b8d1-8a095f7ade0f` / question `msg_9a2b3aac228b`。初始与正式 question 的实际 turn_context 均为 `codex` + `xingchiapi/gpt-6.1-sol` + `xhigh`，无嵌套 subagent/裸 worker。
+- 全量去重：启动 53 张实际 Issue（含关闭、fixed-in-dev、needs-human、#78 七项、#87），77 张历史 PR（4 开放）；建单前 Leader 再刷新所有状态 Issue/PR 并逐项比对。Open A 无新增，不造 fingerprint；Open B 唯一新指纹通过 `v4.mjs dedupe`（duplicate=false），本轮仅建 [Issue #131](https://github.com/qianxi-00/dsh-paper-workbench/issues/131)。与 #8 后端并发配置、#105 topics 别名、#126 UI 读取/偏好、#114 归档读取根因不同。
+
+| fingerprint | 状态 | 关联 | 摘要与证据边界 | 更新日期 |
+| --- | --- | --- | --- | --- |
+| `settings-ai-save-failure-overwritten-by-success` | OPEN | [#131](https://github.com/qianxi-00/dsh-paper-workbench/issues/131) | AI 设置三种写入均被隔离 config 原子写 ENOSPC 拒绝，UI 仍发布未提交并发值、关闭弹窗并提示完整成功；完整 app/原 DOM-VM+真实 API/store 72PASS/8FAIL，原 reader78PASS；独立冷读保留旧值，真实浏览器/DSH未验 | 2026-12-05 |
+
+### Open A：NO_NEW_FINDING（限定可靠性增量巡检）
+
+- 实际检查 `lib/db.js` 的 1057 条交错日志在 limit=1/2/7/300/1000 下完整分页、真实末尾300条、空owner拒绝、按论文清空、冷进程读写与单调序号；SQLite 真库与 JSON 真文件均通过。
+- 原公共 `zhpdf.status` 入口在 paused checkpoint 初始化单次 EIO 后可重试、保留身份和 checkpoint 字节；prepare 幂等、无任务 resume 拒绝均通过。内部 loading Promise 静态线索因公共入口可恢复而未报缺陷。
+- 新增 52 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors；原 db 专项27顶层、zhpdf-jobs专项6项均 exit0；不重复累加 db 子进程包装内部断言。八个业务进程全部 exit0。限定范围不代表全产品无缺陷。
+
+### Open B：NEW_FINDING（P2，单一设置失败控制流）
+
+- 固定 `assets/app/app.js:6178` 的 AI 保存 catch 只提示失败，随后 `:6180` 合入未提交 patch、`:6181` 关闭设置、`:6190` 无条件成功提示。`saveAiPatch` 三种请求正确抛错，后端原子写与缓存边界正确保留旧值。
+- 真实控件将并发10改23、普通storage link改copy；只对AI原子写注入ENOSPC，普通设置成功。实际 toast「设置已保存」、showSettings=false、localConcurrency=23，API/磁盘/新进程=10、storage=copy；重新开窗显示旧值。正常保存与第一步失败均为正常对照。
+- 新增72PASS/8FAIL/0SKIP，原reader78PASS；合计150PASS/8FAIL。PB_DB_ENGINE=sqlite/json只作环境对照（config.json设置非DB验收）；12业务/冷读进程全部产生结果。采集器exit0仅表示收齐预期缺陷，AI故障主探针每组9PASS/4FAIL/exit1。
+- 验收要求见 #131：保留失败与重试草稿、不发布未提交配置、已提交普通设置说明部分成功；解除故障可重试；保留兼容请求、合法范围与凭据边界；模型/温度和真实宿主另做动态验收。
+
+### 证据与未验边界
+
+- 仓外证据根：`C:/Users/15146/loop/dsh-paper-workbench/open-20261205T083000Z`。两路 `REPORT.md`、运行器、逐进程JSON及原始日志、完整性、参数和guard回执均已保存；事项134附报告。可离线运行各 `open-a/run-checks.mjs`、`open-b/run-checks.mjs`。
+- 最新实际参数：A rollout `rollout-2026-12-05T16-46-17-01a24561-f72f-7352-abcb-ac6d8c0be547.jsonl:44`，B rollout `rollout-2026-12-05T16-46-18-01a24561-f9bc-7823-b93f-cc8657cd8f48.jsonl:33`；二者指定model/xhigh，CLI0.174.0。
+- 未跑完整 npm test/posttest 或本轮六矩阵CI，未验真实浏览器/DSH、真实磁盘满/断电、跨进程并发写、用户文库、真实PDF质量、模型/OCR/Vault或外置SQL。A恢复仅paused checkpoint暂时读失败，B仅动态确证并发字段。合成故障不推导真实发生率。
+- 两路唯一guard均已释放且其他状态保留；Leader结束时释放自身guard。PR #123 最终QA/合入期间本轮仅外部保存草稿，保持滚动分支冻结；仅在唯一合入owner正式交付写入窗口后，由专属close Bot新chat追加。每日账本 PR 已有 #123，不重复新建。
