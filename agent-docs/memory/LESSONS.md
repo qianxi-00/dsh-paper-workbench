@@ -95,3 +95,8 @@
 - **Seen**：1（2026-12-05 #60）
 - **现象**：Atom 的 title、summary、author/name 共用文本清洗路径；剥掉 CDATA 后统一解码会把其中的 `&lt;`、`&amp;`、数字字符引用改成其他字符，混合文本或相邻 CDATA 还会遗留边界标记。
 - **规避做法**：先分段保留 CDATA 原文，只对段间普通 XML 文本解码一次，拼接后统一压缩空白。通过公开解析、检索、订阅及按编号入口验证同一 fixture，同时重读真实临时存储中的元数据；保留普通实体、嵌套实体字面量、相邻区段、非 ASCII 与空值正对照。此路径仍限于当前支持的一层 Atom 文本，不宣称支持任意嵌套 XML/XHTML。
+
+### L-018：聊天 Enter 发送要先判定输入法边界，再取消默认行为和清草稿
+- **Seen**：1（2026-12-05 #117；`scripts/test-reader-bridge.mjs`）
+- **现象**：两个独立聊天 textarea 只判断 Enter 与 Shift，输入法确认候选词时提前提交、清空草稿并重建节点；`compositionend` 先于确认 keydown 时，`isComposing` 可能为 false，但 `keyCode` 仍为 229。
+- **规避做法**：两处发送回调复用无状态按键判断，同时排除 `isComposing` 和 `keyCode === 229`，在判定后才 preventDefault 与进入原发送流程，避免新增“吞下一次 Enter”的状态。回归从完整应用渲染的真实节点输入，核对两模式的请求次数、完整文本、草稿、节点身份及默认行为，并验证继续编辑后普通 Enter、Shift+Enter、字母键和按钮对照。DOM/VM 自动检查不代表真实 Windows IME 或 DSH 宿主原生输入框验收。
