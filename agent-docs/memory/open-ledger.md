@@ -535,3 +535,13 @@
 - **去重上下文**：完整分页归档 145 条 GitHub Issue/PR 条目，其中业务 Issue 60 张（52 OPEN / 8 CLOSED），19 张 fixed-in-dev，needs-human 为 0；另归档全部 85 张 PR，其中 #138/#139/#140/#141 为开放 PR，保留完整正文和 head/base。核对 #78 七项既有指纹、#87、重复关闭 #122、在途 #134 及 #144/#145；读取固定 dev 和开轮 agent/loop-memory 两分支的 open-ledger.md、LESSONS.md。没有新候选，不调用 dedupe 登记新指纹，既有 INCOMPLETE 原任务不重试。
 - **账本与教训**：仅向固定 `agent/loop-memory` 本文件追加本轮行政记录并保留全部旧字节。最近每日汇总 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，距今不足 24 小时，不新增 dev 汇总 PR；最早 `2026-12-06T09:06:45Z`（北京时间 17:06:45）且有新增内容时再判断。两支 LESSONS 的明确 Seen 字段最高均为 2，无 Seen ≥ 3 晋升项。
 - **证据与后续**：本轮证据保存在 `~/loop/dsh-paper-workbench/open-20261205T223004Z/`，包含完整分页、双分支四份记忆、精确 CI、容量快照、账本追加内容和远端逐字节核验。本轮没有执行 Bot 或 worker 守卫，收口仅按本 chat ID 释放自身 guard；入场被拒，预计没有槽位可释放，不释放其他轮次守卫。业务巡检按容量延期收口，下一次既有半点 Open 按实时容量重新判断，不创建额外恢复调度。
+
+<!-- loop-open:open-20261205T233000Z -->
+
+## 2026-12-06 07:30 +08 Open（容量延期）
+
+- **轮次与固定基线**：`open-20261205T233000Z`，Leader chat `729cfe45-ac9f-474e-9789-f911af91803b`，Orca「07:30 Open 容量延期、去重快照与滚动账本归档」。fetch 后固定 `dev@21210b42bdfb70e0ff3d59925b6029bc41235ec9`；[CI 47577986279](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47577986279) 的 macOS/Windows/Ubuntu × Node 20/22 六项原生 github-actions 检查均在精确 SHA 上 completed/success。主 checkout 为干净 dev，开轮滚动分支 `ec906c02e55041726309c5b16b415b36e2adb36c`。
+- **并发决定：DEFERRED_CAPACITY**。本 Leader 入场 guard 成功后 activeCount=6/maxConcurrency=6，状态快照为6个守卫、0个裸worker；没有两路执行容量，按硬顶延后。不启动 open-a/open-b，不预留执行守卫、不注册占位 fingerprint；两路均 NOT_STARTED，不记作 NO_NEW_FINDING 或策略 INCOMPLETE。新增 Issue=0，不据此断言没有新问题。
+- **去重上下文**：完整两页归档146条Issue/PR条目中的60张业务Issue（52 OPEN/8 CLOSED、20张fixed-in-dev、needs-human为0），另归档86张全状态PR，开放4张为#139/#140/#141/#146。已读取固定dev与开轮agent/loop-memory两分支的open-ledger.md及LESSONS.md；包含#78七项、fixed-in-dev的#87、重复关闭#122、在途#134及最新#144/#145。没有新候选，不调用dedupe注册新指纹，也不重试既有策略中断任务。
+- **账本与教训**：仅向固定agent/loop-memory本文件追加本轮行政记录，保留全部旧字节及其他文件；最近每日汇总[PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123)于2026-12-05T09:06:45Z合入，未满24h，不新提dev汇总PR；最早2026-12-06T09:06:45Z（北京时间17:06:45）且有新增内容时再判断。两支LESSONS明确Seen字段最高均为2，无Seen>=3晋升项。
+- **证据与收口**：完整分页、精确CI、两支四份记忆、入场status与账本远端逐字节核验保存于~/loop/dsh-paper-workbench/open-20261205T233000Z/。仅释放本Leader自身守卫，本轮没有执行Bot守卫；释放后按已登记question msg_5030aca4e982实际reply唤醒Issue124/PR139协调owner，由其重新核验容量，不释放他人guard。下一次既有半点Open按实时容量重新决定。
