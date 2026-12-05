@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises'
 import fsp from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import vm from 'node:vm'
-import { childEnvironment } from './loop/env.mjs'
 
 const source = await readFile(new URL('../assets/app/app.js', import.meta.url), 'utf8')
 const origin = 'http://paper.test'
@@ -677,6 +676,7 @@ process.env.PADDLE_OCR_TOKEN = ''
 const store = await import('../lib/store.js')
 const { createApi } = await import('../lib/index.js')
 const { closeDb } = await import('../lib/db.js')
+const { childEnvironment } = await import('./loop/env.mjs')
 const annotationApi = createApi()
 const response = value => ({ ok: true, json: async () => ({ ok: true, value }) })
 const annotation = (id, paragraphKey, quote, note) => ({ id, paragraphKey, quote, note, kind: 'comment', target: 'orig', startOffset: 0, endOffset: quote.length, page: 1 })
