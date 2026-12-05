@@ -221,9 +221,9 @@ test('real temporary Git repo cleanup removes only merged clean Loop worktrees a
     git(mainRepo, 'init', '--bare', remote); git(mainRepo, 'remote', 'add', 'origin', remote); git(mainRepo, 'push', '-u', 'origin', 'dev')
     fs.mkdirSync(dir)
     fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ schemaVersion: 4, activeSessions: {}, checkpoints: {}, claims: {
-      clean: { branch: 'agent/merged-clean', worktree: wtClean, status: 'DONE' },
-      dirty: { branch: 'agent/merged-dirty', worktree: wtDirty, status: 'DONE' },
-      wip: { branch: 'agent/unmerged-wip', worktree: wtUnmerged, status: 'ACTIVE' },
+      '1': { issue: 1, branch: 'agent/merged-clean', worktree: wtClean, status: 'DONE' },
+      '2': { issue: 2, branch: 'agent/merged-dirty', worktree: wtDirty, status: 'DONE' },
+      '3': { issue: 3, branch: 'agent/unmerged-wip', worktree: wtUnmerged, status: 'ACTIVE' },
     } }))
 
     // Merged & clean

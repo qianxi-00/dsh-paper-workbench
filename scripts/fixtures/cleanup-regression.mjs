@@ -100,6 +100,118 @@ function independentQa(f, detached = false) {
   return devBranch
 }
 
+for (const mode of ['IN_PROGRESS', 'ready-for-qa', 'sha', 'issue', 'role', 'path', 'branch']) {
+  test(`cleanup #134 rework F1: orphan QA rejects conflicting ${mode} evidence in plan and apply`, () => {
+    const f = fixture()
+    try {
+      const dev = independentQa(f)
+      f.state.claims['108'] = { ...f.state.claims['107'], issue: 108 }
+      const other = { ...f.state.checkpoints.qa }
+      if (['IN_PROGRESS', 'ready-for-qa'].includes(mode)) other.stage = mode
+      if (mode === 'sha') other.sha = '0'.repeat(40)
+      if (mode === 'issue') other.issue = 108
+      if (mode === 'role') other.role = 'leader'
+      if (mode === 'path') other.worktree = path.join(f.root, 'other-qa')
+      if (mode === 'branch') other.branch = dev
+      f.state.checkpoints.other = other
+      f.git(f.repo, 'worktree', 'remove', f.wt); f.registered.delete(f.wt)
+      for (const apply of [false, true]) {
+        const r = f.run(apply, true)
+        for (const branch of [f.branch, dev]) {
+          assert.ok(!r.plan.removeLocalBranches.includes(branch), 'all related evidence must authorize local deletion')
+          assert.ok(!r.plan.removeRemoteBranches.includes(branch), 'all related evidence must authorize remote deletion')
+          assert.ok(f.git(f.repo, 'show-ref', '--heads').includes('refs/heads/' + branch))
+          assert.ok(f.git(f.repo, 'ls-remote', '--heads', 'origin', branch).includes('refs/heads/' + branch))
+        }
+        assert.deepEqual(r.executed.errors, [])
+      }
+    } finally { f.close() }
+  })
+}
+
+for (const orphan of [false, true]) {
+  test(`cleanup #134 rework F2: inconsistent claim retains every known QA/development reference (orphan=${orphan})`, () => {
+    const f = fixture()
+    try {
+      const dev = independentQa(f), other = 'agent/issue-108'
+      f.git(f.repo, 'branch', other); f.git(f.repo, 'push', 'origin', other)
+      f.state.claims['107'].issue = 108
+      f.state.claims['108'] = { ...f.state.claims['107'], branch: other, issue: 109 }
+      f.state.checkpoints.other = { ...f.state.checkpoints.qa, branch: other, issue: 108, stage: 'IN_PROGRESS' }
+      if (orphan) { f.git(f.repo, 'worktree', 'remove', f.wt); f.registered.delete(f.wt) }
+      for (const apply of [false, true]) {
+        const r = f.run(apply, true)
+        assert.deepEqual(r.plan.removeWorktrees, [])
+        for (const branch of [f.branch, dev, other]) {
+          assert.ok(!r.plan.removeLocalBranches.includes(branch), 'unknown identity cannot erase a known local reference')
+          assert.ok(!r.plan.removeRemoteBranches.includes(branch), 'unknown identity cannot erase a known remote reference')
+          assert.ok(f.git(f.repo, 'show-ref', '--heads').includes('refs/heads/' + branch))
+          assert.ok(f.git(f.repo, 'ls-remote', '--heads', 'origin', branch).includes('refs/heads/' + branch))
+        }
+        if (!orphan) f.remains()
+      }
+    } finally { f.close() }
+  })
+}
+
+test('cleanup #134 rework F2: orphan development branch cannot inherit DONE from a mismatched claim index', () => {
+  const f = fixture()
+  try {
+    const dev = independentQa(f)
+    f.git(f.repo, 'worktree', 'remove', f.wt); f.registered.delete(f.wt)
+    f.state.checkpoints = {}; f.state.claims['107'].issue = 108
+    const r = f.run(true, true)
+    assert.ok(!r.plan.removeLocalBranches.includes(dev))
+    assert.ok(!r.plan.removeRemoteBranches.includes(dev))
+  } finally { f.close() }
+})
+
+for (const orphan of [false, true]) {
+  test(`cleanup #134 rework F1/F2: fresh branch inspection rejects evidence changed after planning (orphan=${orphan})`, () => {
+    let changed = false
+    const f = fixture(snapshot => {
+      if (!changed && !f.registered.has(f.wt)) {
+        changed = true
+        f.state.checkpoints.unfinished = { ...f.state.checkpoints.qa, stage: 'IN_PROGRESS' }
+        f.state.claims['107'].issue = 108
+        fs.writeFileSync(path.join(f.dir, 'state.json'), JSON.stringify(f.state))
+      }
+      return snapshot
+    })
+    try {
+      const dev = independentQa(f)
+      if (orphan) { f.git(f.repo, 'worktree', 'remove', f.wt); f.registered.delete(f.wt) }
+      const r = f.run(true, true)
+      assert.equal(changed, true)
+      assert.ok(r.plan.removeLocalBranches.includes(f.branch), 'initial evidence was eligible')
+      assert.deepEqual(r.executed.errors, [])
+      for (const branch of [f.branch, dev]) {
+        assert.ok(!r.executed.removedLocalBranches.includes(branch), 'fresh inspection must retain changed local evidence')
+        assert.ok(!r.executed.removedRemoteBranches.includes(branch), 'fresh inspection must retain changed remote evidence')
+        assert.ok(f.git(f.repo, 'show-ref', '--heads').includes('refs/heads/' + branch))
+        assert.ok(f.git(f.repo, 'ls-remote', '--heads', 'origin', branch).includes('refs/heads/' + branch))
+      }
+    } finally { f.close() }
+  })
+}
+
+test('cleanup #134 rework: matching terminal records allow safe orphan QA reclamation', () => {
+  const f = fixture()
+  try {
+    independentQa(f)
+    f.state.checkpoints.confirmation = { ...f.state.checkpoints.qa, stage: 'COMPLETED' }
+    f.git(f.repo, 'worktree', 'remove', f.wt); f.registered.delete(f.wt)
+    const preview = f.run(false, true)
+    assert.ok(preview.plan.removeLocalBranches.includes(f.branch))
+    assert.ok(preview.plan.removeRemoteBranches.includes(f.branch))
+    const r = f.run(true, true)
+    assert.deepEqual(r.executed.errors, [])
+    assert.ok(r.executed.removedLocalBranches.includes(f.branch))
+    assert.ok(r.executed.removedRemoteBranches.includes(f.branch))
+    assert.equal(f.git(f.repo, 'ls-remote', '--heads', 'origin', f.branch), '')
+  } finally { f.close() }
+})
+
 for (const detached of [false, true]) {
   test(`cleanup #134: independent terminal QA with exact merged HEAD is reclaimed (${detached ? 'detached' : 'attached'})`, () => {
     const f = fixture()

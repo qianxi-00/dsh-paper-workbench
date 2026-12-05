@@ -232,8 +232,9 @@ function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
   }
   const claims = Object.values(state.claims || {}), checkpoints = Object.values(state.checkpoints || {})
   const terminal = c => ['DONE', 'COMPLETED', 'CLEANUP_READY'].includes(c.stage)
-  const relatedClaim = cp => Number.isSafeInteger(cp.issue) && cp.issue > 0 && state.claims[String(cp.issue)]?.issue === cp.issue
-    ? state.claims[String(cp.issue)] : null
+  const knownClaim = cp => Number.isSafeInteger(cp.issue) && cp.issue > 0 ? state.claims[String(cp.issue)] : null
+  const relatedClaim = cp => knownClaim(cp)?.issue === cp.issue ? knownClaim(cp) : null
+  const completedClaim = c => Number.isSafeInteger(c.issue) && c.issue > 0 && state.claims[String(c.issue)] === c && c.status === 'DONE'
   const branchMerged = branch => isLoopBranch(branch)
     && (inspected.localBranches.includes(branch) || inspected.remoteBranches.includes(branch))
     && (!inspected.localBranches.includes(branch) || inspected.mergedLocalBranches.has(branch))
@@ -245,35 +246,49 @@ function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
       && claim?.status === 'DONE' && typeof claim.worktree === 'string' && path.isAbsolute(claim.worktree) && branchMerged(claim.branch)
   }
   const qaBranch = branch => /^agent\/qa(?:-|\d|$)/.test(branch || '') || checkpoints.some(c => c.role === 'close-qa' && c.branch === branch)
+  const relatedCheckpoints = cp => checkpoints.filter(c => c.branch === cp.branch
+    || (typeof c.worktree === 'string' && cp.worktree && norm(c.worktree) === norm(cp.worktree)))
   const completedBranches = new Set()
   for (const branch of [...inspected.localBranches, ...inspected.remoteBranches]) {
     const records = claims.filter(c => c.branch === branch)
-    if (!qaBranch(branch) && records.length && records.every(c => c.status === 'DONE')) completedBranches.add(branch)
+    if (!qaBranch(branch) && records.length && records.every(completedClaim)) completedBranches.add(branch)
   }
   // A QA branch belongs to its terminal checkpoint's issue, not the development
   // branch name. Check both refs so a different remote tip cannot inherit proof.
   const verifiedQa = new Set()
   for (const cp of checkpoints.filter(completedQa)) {
+    // Worktree removal does not retire its checkpoints. Every path/branch record
+    // must agree before any entry point (including orphan refs) can delete it.
+    if (!relatedCheckpoints(cp).every(c => completedQa(c) && c.issue === cp.issue && c.sha === cp.sha
+      && c.branch === cp.branch && norm(c.worktree) === norm(cp.worktree))) continue
     const refs = [
       ...(inspected.localBranches.includes(cp.branch) ? [`refs/heads/${cp.branch}`] : []),
       ...(inspected.remoteBranches.includes(cp.branch) ? [`refs/remotes/origin/${cp.branch}`] : []),
     ]
     const related = claims.filter(c => c.branch === cp.branch)
-    if (refs.length && related.every(c => c.status === 'DONE') && refs.every(ref => {
+    if (refs.length && related.every(completedClaim) && refs.every(ref => {
       const tip = git(repoRoot, ['rev-parse', '--verify', ref])
       return tip.ok && tip.stdout === cp.sha
     })) { verifiedQa.add(cp); completedBranches.add(cp.branch) }
+  }
+  // Unknown identity withholds deletion authority but must retain known refs,
+  // even after the QA directory/registration has already disappeared.
+  for (const cp of checkpoints.filter(c => qaBranch(c.branch) || c.role === 'close-qa')) {
+    if (verifiedQa.has(cp)) continue
+    for (const c of relatedCheckpoints(cp)) {
+      for (const branch of [c.branch, knownClaim(c)?.branch]) completedBranches.delete(branch)
+    }
   }
   for (const wt of inspected.worktrees) {
     wt.activeReason = activePaths.get(norm(wt.path))
     const cps = checkpoints.filter(c => c.worktree && norm(c.worktree) === norm(wt.path))
     // Association protects references even when a checkpoint cannot authorize removal.
-    wt.checkpointBranches = cps.flatMap(c => [c.branch, relatedClaim(c)?.branch]).filter(branch => isLoopBranch(branch))
+    wt.checkpointBranches = cps.flatMap(c => [c.branch, knownClaim(c)?.branch]).filter(branch => isLoopBranch(branch))
     const matching = claims.filter(c => (c.worktree && norm(c.worktree) === norm(wt.path)) || (wt.branch && c.branch === wt.branch))
-    wt.taskCompleted = matching.length > 0 && matching.every(c => c.status === 'DONE') && cps.every(terminal)
+    wt.taskCompleted = matching.length > 0 && matching.every(completedClaim) && cps.every(terminal)
     if (qaBranch(wt.branch) || cps.some(c => c.role === 'close-qa')) {
       wt.taskCompleted = cps.length > 0 && cps.every(c => verifiedQa.has(c) && c.sha === wt.head && (!wt.branch || c.branch === wt.branch))
-        && matching.every(c => c.status === 'DONE')
+        && matching.every(completedClaim)
     }
     if (!wt.branch) {
       const cp = cps.find(c => c.sha === wt.head && terminal(c) && isLoopBranch(c.branch))
