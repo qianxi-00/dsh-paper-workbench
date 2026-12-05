@@ -8,7 +8,6 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { EXECUTION_DEFAULTS, REPO, ROLES, digest, need } from './protocol.mjs'
 import { ORCA, childEnvironment, diagnostics, loadLibrary } from './env.mjs'
-import { bindNativeSession } from './cleanup.mjs'
 
 export const DEFAULT_DIR = path.join(os.homedir(), 'loop', 'dsh-paper-workbench', 'v4')
 const STATE_FILE = 'state.json'
@@ -151,7 +150,7 @@ export function acquireSession(dir, { sessionId, role, roundId, worktree = null,
     worktree = fs.realpathSync.native(worktree)
   }
   const spec = launchSpec({ maxConcurrency })
-  const nativeBinding = nativeSessionId === null ? null : bindNativeSession(role, nativeSessionId)
+  need(nativeSessionId === null, 'Native caller process authentication unavailable; native binding refused')
   return withLock(dir, (state) => {
     const current = Object.keys(state.activeSessions).length + externalActive
     const existing = state.activeSessions[sessionId]
@@ -159,12 +158,10 @@ export function acquireSession(dir, { sessionId, role, roundId, worktree = null,
       need(existing.sessionId === sessionId && existing.role === role && existing.roundId === roundId, 'Guard session/role/round identity mismatch')
       need(current <= maxConcurrency, `Concurrency cap reached (${current}/${maxConcurrency}); preserving existing guard`)
       if (worktree !== null) existing.worktree = worktree
-      if (nativeBinding) existing.nativeBinding = nativeBinding
       return { ok: true, idempotent: true, activeCount: current, spec }
     }
     need(current < maxConcurrency, `Concurrency cap reached (${current}/${maxConcurrency}); deferring ${role} to protect upstream 10-session limit`)
     state.activeSessions[sessionId] = { sessionId, role, roundId, worktree, startedAt: new Date().toISOString() }
-    if (nativeBinding) state.activeSessions[sessionId].nativeBinding = nativeBinding
     return { ok: true, activeCount: current + 1, maxConcurrency, spec }
   })
 }

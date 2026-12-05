@@ -35,6 +35,7 @@ function fixture(transform = value => value) {
   let fault = '', active = false, unknown = false, queryFailure = false, badMapping = false, lateActive = false, snapshots = 0, removed = false
   let prPages = [[]], prFailure = false, latePr = false, prQueries = 0
   let nativeBots = [], nativeChats = []
+  let nativeCaller = { target: { kind: 'local' }, caller: { live: true, orcaSessionId: 'orca_session_id:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' } }
   const created = Math.max(fs.statSync(wt).birthtimeMs, fs.statSync(wt).mtimeMs)
   let now = created + 31 * 60 * 1000
   const clock = mock.method(Date, 'now', () => now)
@@ -55,6 +56,7 @@ function fixture(transform = value => value) {
       return result(0, JSON.stringify(pages))
     }
     if (String(cmd).toLowerCase().includes('orca')) {
+      if (args[0] === 'status') return result(0, JSON.stringify({ ok: true, result: nativeCaller }))
       if (args[0] === 'bot' && args[1] === 'list') return result(0, JSON.stringify({ ok: true, result: { bots: nativeBots, unreachable: [] } }))
       if (args[0] === 'bot' && args[1] === 'chats') return result(0, JSON.stringify({ ok: true, result: { bot: args[3], chats: nativeChats } }))
       if (args[0] === 'worktree' && args[1] === 'show') {
@@ -102,7 +104,7 @@ function fixture(transform = value => value) {
   }
   return { root, repo, wt, dir, branch, state, git, registered, run, remains,
     set(options) {
-      ({ fault = fault, active = active, unknown = unknown, queryFailure = queryFailure, badMapping = badMapping, lateActive = lateActive, prPages = prPages, prFailure = prFailure, latePr = latePr, nativeBots = nativeBots, nativeChats = nativeChats } = options)
+      ({ fault = fault, active = active, unknown = unknown, queryFailure = queryFailure, badMapping = badMapping, lateActive = lateActive, prPages = prPages, prFailure = prFailure, latePr = latePr, nativeBots = nativeBots, nativeChats = nativeChats, nativeCaller = nativeCaller } = options)
       if ('ageMs' in options) now = created + options.ageMs
     },
     guard() { state.activeSessions.guard = { role: 'close-qa', sessionId: 'guard', worktree: badMapping ? null : wt } },
@@ -131,30 +133,17 @@ function nativeFixture(mode = '', role = 'leader') {
     if (mode === 'missing-home-path') delete home.path
     if (mode === 'cross-repo') { home.botHome = false; home.repoId = 'other-repo' }
     if (mode === 'missing-owner') delete snapshot.result.worktrees[0].bot
-    if (mode === 'legacy-unowned') {
-      delete snapshot.result.worktrees[0].bot
-      snapshot.result.worktrees[0].worktreeId = `${REPO_ID}::legacy-proof`
-    }
     if (mode === 'lost-session') home.agents[0].orcaSessionId = 'unknown-chat'
     if (mode === 'unknown-agent') home.agents.push({ state: 'unknown' })
     if (mode === 'omitted-host') snapshot.result.hostScope.omittedHostIds.push('paired')
-    if (mode === 'parallel') home.agents.push({ ...home.agents[0], orcaSessionId: 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee' })
+    if (mode === 'idle-home') { home.status = 'inactive'; home.agents[0].state = 'done' }
     if (mode === 'same-bot') for (const row of snapshot.result.worktrees.filter(row => row.path === f.wt || path.basename(row.path) === 'second')) row.bot = bot.name
-    if (mode === 'new-ownership' && snapshots > 1) snapshot.result.worktrees.find(row => row.path === f.wt).bot = bot.name
     return snapshot
   })
   f.set({ nativeBots: [{ id: mode === 'wrong-bot-id' ? 'unknown-bot' : bot.id, name: bot.name, linked: [] }],
     nativeChats: mode === 'no-membership' ? [] : [nativeId, 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee'].map(id => ({ id, closed: false, self: id === nativeId })) })
   f.state.activeSessions.guard = { sessionId: 'guard', role: mode === 'forged-role' ? 'unknown-role' : role, roundId: 'native-round', worktree: null, nativeBinding: binding }
   return { ...f, binding, nativeId }
-}
-
-for (const role of ['leader', 'open-a', 'open-b']) {
-  test(`cleanup #134 native: verified ${role} without business resources does not self-lock`, () => {
-    const f = nativeFixture('', role)
-    try { assert.deepEqual(f.run(false).plan.removeWorktrees.map(w => path.resolve(w.path)), [f.wt]); f.remains() }
-    finally { f.close() }
-  })
 }
 
 for (const mode of ['missing-host', 'missing-home-path', 'cross-repo', 'missing-owner', 'lost-session', 'unknown-agent', 'omitted-host', 'wrong-bot-id', 'no-membership', 'forged-role', 'same-bot']) {
@@ -165,37 +154,27 @@ for (const mode of ['missing-host', 'missing-home-path', 'cross-repo', 'missing-
   })
 }
 
-test('cleanup #134 native: parallel proven home chats do not freeze unrelated resources', () => {
-  const f = nativeFixture('parallel')
-  try { assert.equal(f.run(false).plan.removeWorktrees.length, 1); f.remains() }
-  finally { f.close() }
-})
-
-test('cleanup #134 native: legacy unowned workspace requires native null lineage and complete link proof', () => {
-  const f = nativeFixture('legacy-unowned')
-  try { assert.equal(f.run(false).plan.removeWorktrees.length, 1); f.remains() }
-  finally { f.close() }
-})
-
-test('cleanup #134 native: ownership added after planning prevents apply', () => {
-  const f = nativeFixture('new-ownership')
+test('cleanup #134 native: consistent membership and caller fields cannot authorize a fabricated guard binding', () => {
+  const f = nativeFixture('idle-home')
   try {
-    const r = f.run(true)
-    assert.equal(r.plan.removeWorktrees.length, 1)
-    assert.deepEqual(r.executed.removedWorktrees, [])
+    f.state.activeSessions.guard.worktree = f.repo
+    const r = f.run(true, true)
+    assert.deepEqual(r.plan.removeWorktrees, [])
+    assert.ok(r.plan.safetyIssues.some(reason => /native caller ownership unverified/.test(reason)))
+    assert.deepEqual(r.executed.removedLocalBranches, [])
+    assert.deepEqual(r.executed.removedRemoteBranches, [])
     f.remains()
   } finally { f.close() }
 })
 
-test('cleanup #134 native: public guard reentry verifies and persists actual native binding without another slot', () => {
-  const f = nativeFixture()
+test('cleanup #134 native: null guard fails closed with a readable diagnostic', () => {
+  const f = fixture()
   try {
-    delete f.state.activeSessions.guard.nativeBinding
-    f.run(false)
-    const r = acquireSession(f.dir, { sessionId: 'guard', role: 'leader', roundId: 'native-round', nativeSessionId: f.nativeId })
-    assert.equal(r.idempotent, true)
-    assert.equal(r.activeCount, 1)
-    assert.deepEqual(readState(f.dir).activeSessions.guard.nativeBinding, f.binding)
+    f.state.activeSessions.guard = null
+    const r = f.run(true)
+    assert.deepEqual(r.plan.removeWorktrees, [])
+    assert.ok(r.plan.safetyIssues.some(reason => /identity\/role unknown/.test(reason)))
+    f.remains()
   } finally { f.close() }
 })
 
@@ -206,10 +185,29 @@ test('cleanup #134 native: guard binding cannot borrow another native chat and l
     f.run(false)
     f.set({ nativeChats: [{ id: f.nativeId, closed: false, self: false }] })
     const before = fs.readFileSync(path.join(f.dir, 'state.json'), 'utf8')
-    assert.throws(() => acquireSession(f.dir, { sessionId: 'guard', role: 'leader', roundId: 'native-round', nativeSessionId: f.nativeId }), /expected Bot/)
+    assert.throws(() => acquireSession(f.dir, { sessionId: 'guard', role: 'leader', roundId: 'native-round', nativeSessionId: f.nativeId }), /authentication/)
     assert.equal(fs.readFileSync(path.join(f.dir, 'state.json'), 'utf8'), before)
   } finally { f.close() }
 })
+
+for (const [mode, nativeCaller] of [
+  ['missing', { target: { kind: 'local' } }],
+  ['ended', { target: { kind: 'local' }, caller: { live: false, orcaSessionId: 'orca_session_id:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' } }],
+  ['borrowed', { target: { kind: 'local' }, caller: { live: true, orcaSessionId: 'orca_session_id:bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee' } }],
+  ['remote', { target: { kind: 'remote' }, caller: { live: true, orcaSessionId: 'orca_session_id:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' } }],
+]) {
+  test(`cleanup #134 native: ${mode} host caller refuses even self membership and preserves state`, () => {
+    const f = nativeFixture()
+    try {
+      delete f.state.activeSessions.guard.nativeBinding
+      f.run(false)
+      f.set({ nativeCaller })
+      const before = fs.readFileSync(path.join(f.dir, 'state.json'))
+      assert.throws(() => acquireSession(f.dir, { sessionId: 'guard', role: 'leader', roundId: 'native-round', nativeSessionId: f.nativeId }), /authentication/)
+      assert.deepEqual(fs.readFileSync(path.join(f.dir, 'state.json')), before)
+    } finally { f.close() }
+  })
+}
 
 test('cleanup #134 native: every workspace owned by the active Bot is protected', () => {
   const f = nativeFixture('same-bot')

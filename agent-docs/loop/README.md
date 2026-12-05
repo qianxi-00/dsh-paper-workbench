@@ -30,7 +30,7 @@
 
 ```text
 node scripts/loop/v4.mjs status [--dir DIR] [--offline]
-node scripts/loop/v4.mjs guard --role ROLE --round R --session ID [--worktree W] [--native-session CHAT_ID] [--release]
+node scripts/loop/v4.mjs guard --role ROLE --round R --session ID [--worktree W] [--release]
 node scripts/loop/v4.mjs claim --issue N --round R [--branch B] [--worktree W]
 node scripts/loop/v4.mjs unclaim --issue N [--status DONE|RELEASED|BLOCKED] [--reason TEXT]
 node scripts/loop/v4.mjs merge-lock --pr N --round R [--drift-count K] [--release] [--failed]
@@ -57,11 +57,7 @@ cleanup 的 dry-run 也会刷新 `origin` 引用；fetch 失败或缺少 `origin
 
 apply 在每次移除前重新核验。只对已登记工作区调用无 force 的 `orca worktree rm`，其失败后不再尝试 Git 删除或 prune。`executed.worktreeResults` 记录命令及执行前后目录、`.git`、Git 和 Orca 登记状态；查询失败或快照 path 映射不完整以 `null` 表示未知。出现部分失败即停止后续分支删除，CLI 返回非零；目录残留和 `Permission denied` 均不能证明“没有影响”。
 
-无工作区 guard 可由其拥有者在原生 Bot chat 中重入同一 `session`/`role`/`round`，显式传 `--native-session`。引擎从完整本机 Orca 所有权快照、固定 Bot ID 清单、原生 chat 成员关系及调用者 `self` 生成 `nativeBinding`（version/sessionId/botId/botName/hostId/repoId/workspaceId），不增加槽位；任一核验失败均不写共享状态。旧记录不自动迁移，仍按原有目录映射保护，无目录且未绑定的 guard 仍全局保留。其他人的 guard 必须由其拥有者通过该入口补绑，不能手改 state。
-
-清理每次重新核验绑定及活跃原生 chat 的身份，保护该 Bot 拥有的全部已登记目标仓库副本和该 role 的 checkpoint/claim 已知引用。只有完整证明无业务资源的协调 Bot 才不阻塞无关工作区。此应用层协议依赖 Bot 职责与显式资源绑定约定，不提供操作系统访问隔离；未知 Bot、缺失所有权/host/会话关联、跨仓库不明活动、失联或矛盾记录均全局保留。
-
-旧原生行省略 `bot` 字段时不能直接视为无主。仅在 `worktree show` 的精确工作区/host/repo/path 一致、父级及 lineage 均明确为 null，并且完整 Bot 清单的显式链接均排除该工作区时，才证明该旧行未归属 Bot；详细字段缺失、链接形状不识别或任一查询失败均保留。
+无路径 guard 与活跃 Bot home 仍全局保留。当前未取得绑定当前进程与原生 session/Bot 的正式认证证据；session 参数、环境变量、Bot 成员关系、`self` 与 `status` 的 resolved caller 均不授予缩小保护的权限。显式 `--native-session` 请求在写状态前拒绝，既有或手工构造的 `nativeBinding` 也只会触发全局保留，不能解除保护。全局自锁与真实历史 QA 进入回收计划仍未完成，需要单独验收。
 
 清理额外要求目录创建/修改时间均至少经过 30 分钟，无法取证或未来时间则保留；开放 PR 用 GitHub REST 全部分页核验，失败/形状不完整则保留所有候选。干净且精确 HEAD 已合入的已登记 Loop 分支工作区，只有在没有关联 claim、checkpoint、已知 Issue 提示或本地 checkpoint 文件时才按无历史记录回收；已知任务继续执行原终态、关联与精确 SHA 规则。每次工作区/分支删除前重读活动、归属、远端和开放 PR，任一删除失败停止后续分支删除。
 
