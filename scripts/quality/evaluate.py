@@ -11,10 +11,17 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import sys
 import unicodedata
 
 RELATIONS = ("reading_order_edges", "caption_edges", "table_edges", "formula_edges")
+
+
+def validate_source_sha256(page, role):
+    value = page.get("source_sha256")
+    if not isinstance(value, str) or re.fullmatch(r"[0-9a-fA-F]{64}", value) is None:
+        raise ValueError(role + " page source_sha256 must be 64 hexadecimal characters: " + page["page_id"])
 
 
 def normalized(text):
@@ -113,12 +120,14 @@ def evaluate(args):
             raise ValueError("every gold page needs independent review metadata")
         if page["annotator_id"] == page["reviewer_id"]:
             raise ValueError("annotator and reviewer must differ")
-        if not page.get("source_sha256") or not isinstance(page.get("text"), str):
-            raise ValueError("gold page needs source hash and text")
+        validate_source_sha256(page, "gold")
+        if not isinstance(page.get("text"), str):
+            raise ValueError("gold page needs text")
         gpages[key] = page
     for page in predicted.get("pages", []):
         if page["page_id"] in ppages:
             raise ValueError("duplicate prediction page_id")
+        validate_source_sha256(page, "prediction")
         ppages[page["page_id"]] = page
     extra = sorted(set(ppages) - set(gpages))
     if extra:
@@ -149,7 +158,7 @@ def evaluate(args):
     edits, chars = sum(p["edit_distance"] for p in scores), sum(p["characters"] for p in scores)
     return {"status": "evaluated", "gold_sha256": gold_hash, "guideline_version": gold["guideline_version"],
             "normalization": "NFC and CRLF-to-LF only", "word_match": "exact NFC text and bbox IoU >= 0.5",
-            "provenance_note": "Review declarations require external human audit; this tool cannot authenticate people.",
+            "provenance_note": "Source bytes and review declarations require external audit; this tool cannot authenticate PDFs or people.",
             "metrics": {"cer_micro": ratio(edits, chars), "characters": chars, "edits": edits,
                         "pages": len(scores), "missing_prediction_pages": sum(p["missing_prediction"] for p in scores)},
             "page_scores": scores}, 0

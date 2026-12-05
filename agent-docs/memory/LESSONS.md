@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-027：来源身份相等之前必须先验证双方格式，全部页通过后再评分
+- **Seen**：1（2026-12-05 #53；`scripts/quality/test_cli.py`）
+- **现象**：gold与prediction同为`not-a-sha256`时，非空与相等检查放行，公开CLI仍exit 0、`evaluated`并输出CER。只检查gold会漏掉prediction入口；在逐页计分时才校验后页，也会先执行前页评分。
+- **规避做法**：在既有页索引阶段共用字符串/64位ASCII hex校验，全部gold和已提供prediction页通过后才计分；保留逐字身份比较与缺预测页惩罚。公开CLI及主校验入口覆盖短长、非hex、Unicode、空白、非字符串、缺失和后页坏值，检查错误不含评分；用合法大小写、大小写mismatch和正常指标作对照。格式校验不认证PDF字节或人工身份，无PDF输入的工具必须明示该边界。将既有质量CLI套件接入默认测试与CI，避免专项回归长期游离。
+
 ### L-026：npm 配置探针的临时路径也可能触发上游凭据脱敏
 - **Seen**：1（2026-12-05 #128 独立 QA 返工；`scripts/test-release-safety.mjs`）
 - **现象**：Node 24.20.0 附带的 npm 11.19.0 在 `config get cache` 中以 `redact(value) !== value` 判定私密配置；隔离 TEMP 含标准带连字符 UUID 时，`@npmcli/redact` 的 UUID 规则使正常缓存路径被拒，真实子进程 exit 1，stderr 为 `The cache option is protected, and cannot be retrieved in this way`。只改变 TEMP 的普通路径、UUID 路径、同值去连字符路径、普通路径对照依次为 0/1/0/0；成功时受控缓存已被 finally 清除。
