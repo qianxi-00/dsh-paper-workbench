@@ -524,3 +524,14 @@
 - **去重上下文**：完整分页归档 145 条 GitHub Issue/PR 条目中的全部 60 张业务 Issue（52 OPEN / 8 CLOSED，19 张 fixed-in-dev，needs-human 为 0），另取 4 张开放 PR（#138/#139/#140/#141）的完整正文与 head/base；同时读取固定 dev 与开轮 agent/loop-memory 两分支的 open-ledger.md 和 LESSONS.md。上下文包含 #78 七项、#87、重复关闭 #122、在途 #134 与最新 #144/#145；没有新候选，未调用 dedupe 注册新指纹。既有 INCOMPLETE 原任务未重试，既有 Issue、PR、claim 与 checkpoint 归属不变。
 - **账本与教训**：仅在固定 `agent/loop-memory` 的本文件追加本轮行政记录并保留已有字节，不改业务源码、LESSONS、版本或 CHANGELOG。最近每日汇总 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，尚不足 24 小时，本轮不提 dev 汇总 PR；最早 `2026-12-06T09:06:45Z`（北京时间 17:06:45）且有新增内容时再评估。两支 LESSONS 最高 Seen 均为 2，没有 Seen ≥ 3 晋升项。
 - **证据与后续**：本轮证据位于 `~/loop/dsh-paper-workbench/open-20261205T213000Z/`，保存固定基线、完整分页事实、双分支四份记忆、精确 CI、容量决定与远端账本逐字节核验。本轮未创建任何执行 Bot 会话；收口仅按本 session ID 释放自身守卫（入场被拒绝，预期无槽可释放），不释放其他轮次守卫。下一次既有每小时半点 Open 按实时容量重新决定，行政归档不代表业务巡检完成。
+
+
+<!-- loop-open:open-20261205T223004Z -->
+
+## 2026-12-06 06:30 +08 Open（容量延期）
+
+- **轮次与固定基线**：`open-20261205T223004Z`，Leader chat `985153a4-636e-4df7-bcf9-65e32f17973a`，Orca「06:30 Open 容量延期与账本归档」。fetch 后固定 `dev@f0fb65a00631e15499ee19ea9e4ad451369f292e`；[CI 47564882460](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47564882460) 的 macOS/Windows/Ubuntu × Node 20/22 六项 github-actions 检查均绑定精确 SHA、completed/success。主 checkout 为干净的 dev；开轮滚动分支 `e4e65d72b8c7057ba9fae05e9bc861cc1e3abd83`。
+- **并发决定：DEFERRED_CAPACITY**。Leader 入场 guard 返回 `Concurrency cap reached (6/6); deferring leader to protect upstream 10-session limit`，离线状态快照仍为六个既有 activeSessions。本轮未启动 open-a/open-b，未预留 worker 槽位或注册占位 fingerprint；两路业务巡检均未执行，不能记为 NO_NEW_FINDING 或策略 INCOMPLETE。新建 Issue 为 0，不据此判断没有新问题，也不接管其他轮次的发布、修单、QA 或锁。
+- **去重上下文**：完整分页归档 145 条 GitHub Issue/PR 条目，其中业务 Issue 60 张（52 OPEN / 8 CLOSED），19 张 fixed-in-dev，needs-human 为 0；另归档全部 85 张 PR，其中 #138/#139/#140/#141 为开放 PR，保留完整正文和 head/base。核对 #78 七项既有指纹、#87、重复关闭 #122、在途 #134 及 #144/#145；读取固定 dev 和开轮 agent/loop-memory 两分支的 open-ledger.md、LESSONS.md。没有新候选，不调用 dedupe 登记新指纹，既有 INCOMPLETE 原任务不重试。
+- **账本与教训**：仅向固定 `agent/loop-memory` 本文件追加本轮行政记录并保留全部旧字节。最近每日汇总 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，距今不足 24 小时，不新增 dev 汇总 PR；最早 `2026-12-06T09:06:45Z`（北京时间 17:06:45）且有新增内容时再判断。两支 LESSONS 的明确 Seen 字段最高均为 2，无 Seen ≥ 3 晋升项。
+- **证据与后续**：本轮证据保存在 `~/loop/dsh-paper-workbench/open-20261205T223004Z/`，包含完整分页、双分支四份记忆、精确 CI、容量快照、账本追加内容和远端逐字节核验。本轮没有执行 Bot 或 worker 守卫，收口仅按本 chat ID 释放自身 guard；入场被拒，预计没有槽位可释放，不释放其他轮次守卫。业务巡检按容量延期收口，下一次既有半点 Open 按实时容量重新判断，不创建额外恢复调度。
