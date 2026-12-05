@@ -417,3 +417,14 @@
 
 - **账本与教训**：仅在固定 `agent/loop-memory` 的本文件追加本轮结果并保留原始字节，不覆盖LESSONS或其他文件。最近每日[PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123)于`2026-12-05T09:06:45Z`合入，merge `99e856676057dd015b4204dc1c3a062907284ffa`；不足24h，不提新dev账本PR。最早下一次汇总为`2026-12-06T09:06:45Z`且有新增时。两支LESSONS最高Seen=2，没有Seen>=3晋升项；本轮调研不自行增加修复教训计数。
 - **证据与守卫**：Leader chat `0f2e8975-3853-4976-9e9c-4332255b2033`，Orca事项「20:30 Open 固定基线巡检与防重账本归档」。目录`C:/Users/15146/loop/dsh-paper-workbench/open-20261205T123058Z/`含完整A/B报告、原始结果/退出码、初末Issue/PR/双分支记忆、近邻评论、实际参数核验、建单逐字回读和远端账本CAS核验。A/B均经agent show确认done后释放各自预留槽；Leader槽在远端账本核验及最终事项收口时释放，其他轮次守卫/claim/worktree不动。Leader只核对资料、源调用链、去重建单和账本，不代写业务代码、不跑完整测试。本轮无策略INCOMPLETE；既有INCOMPLETE原任务未重试。
+
+
+<!-- loop-open:open-20261205T133059Z -->
+
+## 2026-12-05 21:30 +08 Open（容量延期）
+
+- **固定基线**：本轮 fetch 后锁定 `dev@1f182e493c28f2e4e30333c9d054c7e295b6b463`；[原生 CI 47518511773](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47518511773) 六项 completed/success。后续行政 fetch 不改变本轮固定 SHA。
+- **并发决定：DEFERRED_CAPACITY**。初次守卫及两次实时复查均为 5/6，只剩一个槽位，不足以同时派发 open-a/open-b；既有 Close Dev、两路独立 QA 及其他 Leader 槽不抢占。本轮 A/B 均未启动，未创建 worker 槽或占位 fingerprint，业务巡检未执行；不能记作 NO_NEW_FINDING、策略 INCOMPLETE 或已完成模块巡检。
+- **去重上下文与零建单**：归档全部 57 张业务 Issue（49 OPEN / 8 CLOSED）完整正文及标签、80 张全状态 PR（4 OPEN：130/132/133/136），以及固定 dev 与滚动分支 `23aa687058585d7efb8151d1049f701cacca00d8` 两支 open-ledger/LESSONS。包含 fixed-in-dev/needs-human、#78 七项、#87、重复关闭 #122 及上一轮新建 #137 的两项指纹；无新候选，不调用 dedupe 创建记录，新 Issue 0 张。既有 INCOMPLETE 原任务未重试。
+- **账本与每日汇总**：只在固定 `agent/loop-memory` 本文件追加行政记录，保留所有原字节，不改其他文件。最近每日 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z`（北京时间17:06:45）合入，不足24h；本轮不提 dev 账本 PR。下一次最早 `2026-12-06T09:06:45Z` 且有新增内容时汇总。两支教训最高 Seen=2，无 Seen>=3 晋升项。
+- **证据与后续**：Leader chat `6599b5db-55b3-4627-9910-f6a8e8ee021d`，Orca「21:30 Open 固定基线巡检与防重账本收口」。证据保存在 `~/loop/dsh-paper-workbench/open-20261205T133059Z/`，含固定基线、完整Issue/PR、双分支记忆、CI、并发决定及远端账本逐字核验。Leader 未写业务代码或跑完整测试；本轮结束仅释放自己的守卫，A/B 没有槽位可释放；下一半点 Open 按当时容量与最新 dev 判断。行政归档不代表完成业务巡检。
