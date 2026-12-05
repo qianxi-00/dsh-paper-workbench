@@ -9,6 +9,7 @@
 
 | 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
 | --- | --- | --- | --- | --- |
+| `standalone-chat-enter-ignores-ime-composition-sends-draft` | OPEN | [#117](https://github.com/qianxi-00/dsh-paper-workbench/issues/117) | 独立直开页local/session聊天将组词Enter当发送并清草稿，原app.js+DOM/VM复现；20PASS/6FAIL，正常对照及原reader56项通过；native宿主输入框不属已证范围，真实IME未验 | 2026-12-05 |
 | `translate-retranslate-resume-drops-intent-and-skips-old-cache` | OPEN | [#114 / A](https://github.com/qianxi-00/dsh-paper-workbench/issues/114) | 重译暂停恢复丢retranslate意图，历史旧译文被当本轮完成；单段/多段/新manager复现，无缓存及不中断对照通过，真冷重启/宿主未验 | 2026-12-05 |
 | `paper-markdown-export-swallows-study-note-read-error` | OPEN | [#114 / B](https://github.com/qianxi-00/dsh-paper-workbench/issues/114) | 单篇Markdown归档在笔记读取EIO后静默漏内容，UI仍成功；原API/存储+完整app DOM/VM，源笔记仍在，真浏览器/OS故障未验 | 2026-12-05 |
 | `conv-create-read-error-overwrites-existing-chat-registry` | MERGED | #109 / A / PR #111 | 会话索引非ENOENT读取错误被当空库，新建成功却覆盖旧对话注册；正常/首次新建对照通过，真实宿主历史删除未证实 | 2026-12-05 |
@@ -56,6 +57,8 @@
 
 | `lib/translate-jobs.js` / `lib/ai.js` 重译暂停恢复 | 2026-12-05 | 旧缓存单段/多段/新manager及正常对照；见#114 A，仅假transport+真实manager/ai/store，真冷重启/宿主未验 |
 | `lib/index.js` / `assets/app/app.js` 研读Markdown归档 | 2026-12-05 | 修订笔记、单次读取失败、真实API/UI处理器与空库对照；见#114 B，真浏览器/OS故障未验 |
+
+| `assets/app/app.js` 独立聊天local/session键盘发送 | 2026-12-05 | 组词Enter、普通Enter、Shift+Enter、组词字母/按钮与native无插件输入框单元对照，见#117；真实IME/浏览器及宿主输入未验 |
 
 ## Open 轮次记录
 
@@ -241,3 +244,16 @@
 - **隔离与验证边界**：仅Windows x64/Node24.20.0。B导入前隔离随机data/profile/temp，设置AGENTS第7节标准环境并使用无凭据白名单；记录network=0、childProcess=0（本地preload计数，非OS网络沙箱证明）。上下文存储为内存替身，DOM/VM滚动只记录调用；没有真实浏览器像素、DSH Host/RPC认证、完整client生命周期、真实磁盘上下文、PDF/Python/OCR、文库/Vault/外部DB、跨进程/冷重启、其他OS/Node、完整npm test或本轮CI证据。34项通过仅覆盖列明断言，不代表整个模块或宿主验收，也不作为Close独立QA。
 - **每日汇总**：最新账本合入仍为PR81 `mergedAt=2026-12-04T04:03:17Z`，本轮收口未满24h。仅CAS同步固定滚动分支`agent/loop-memory`的此文件；最早`2026-12-05T04:03:17Z`（CST12:03:17）且有未汇总内容时再提1张账本汇总PR，不额外触发dev六矩阵。
 - **行政收口与证据**：Leader chat`ad7a8d8a-8fb2-4965-bbb8-01784a683c21`，Orca事项「Open 08:30 固定 dev 巡检、去重与账本同步」。证据目录`C:/Users/15146/loop/dsh-paper-workbench/open-20261205T003046Z/`，A为`open-a-INCOMPLETE.md`/`open-a-read.json`，B为`open-b/REPORT.md`、最终/首轮脚本及输出，Leader为`leader-evidence-review.json`、运行参数与final-issues/final-prs。B经原question正式回邮并释放-b；A确认done后已代释放-a；Leader账本精确读回后释放自身槽，不操作其他轮次guard/claim/worktree。本轮行政收口保留A未完成状态。
+
+<!-- loop-open:open-20261205T013048Z -->
+
+### 2026-12-05 01:30 UTC · open-20261205T013048Z（CST 12-05 09:30）
+
+- **固定基线**：开轮fetch锁定`dev@9b58d97efc98572962f7963ed05cfefa64bc2dc7` / tree `454831780d0f097e6dfd9f389ecce41ff47a9721`；收口再次fetch仍为同一SHA。两个角色均获同一固定基线任务。B的225个源码blob初末一致，Leader对固定Git tree逐项独立核验225/225，差异0；主checkout没有作为业务测试基线。
+- **专属会话与并发**：A新chat`20e52b02-753c-41c8-9826-b2d8d4637bce` / question `msg_74e340af4c9f`；B新chat`1765f195-fe54-4c5c-97c1-fe0eff543dc6` / question `msg_53d7140930a9`。显式`codex / xingchiapi/gpt-6.1-sol / xhigh`，Leader核验两个rollout预检及正式turn_context第6/19行均xhigh。派发前分别guard，峰值5/6，无裸worker或嵌套subagent。任务使用防御性单元测试/边界一致性校验，仅隔离合成数据验证预期拒绝与正常放行，不写攻击载荷。
+- **Open A：INCOMPLETE**。已确认固定SHA/tree、建立隔离快照并进行去重载入和部分静态阅读；没有已完成动态复现、正式报告或可提交候选。原rollout于`2026-12-05T01:40:39.070Z`记录`stream disconnected before completion: 星驰一千刀: Upstream request failed`，`codex_error_info=other`。Orca通知未回答正式question，agent show确认done后Leader释放本轮-a槽。没有证据归因为cyber_policy，不把准备/静态疑点登记为无新增，不更新模块深巡日期，不重试原任务。
+- **Open B：NEW_FINDING / P2**，`standalone-chat-enter-ignores-ime-composition-sends-draft`，见[#117](https://github.com/qianxi-00/dsh-paper-workbench/issues/117)。完整未改app.js+原仓DOM/VM夹具中，独立直开页local与session两种聊天的`isComposing=true` Enter都提前提交一次、清空draft并重建textarea；六项失败属于同一根因。补充探针20 PASS/6 FAIL/0 SKIP，exit1；组词字母、普通Enter、Shift+Enter、组词后按钮对照符合预期，`native=1`无插件输入框对照通过。原reader bridge 56 PASS/0 FAIL，exit0。两个进程stderr为空，业务网络尝试0；尚未修复。
+- **全量去重与建单**：起止建单前均46张全状态Issue、70张全状态PR完整正文，含CLOSED/fixed-in-dev/needs-human及#78全部七项、#87。B逐项审计116条记录，Leader刷新远端并复核邻近#109/PR111导航按键与会话读取、#87/PR101及#115异步上下文、#103、#105、#114，根因不同；PR113(#60)/PR116(#52)仍在途。五张历史Issue正文有变化、状态与标签集合未变，最新正文中没有IME同根因登记。两分支open-ledger/LESSONS和`v4 dedupe`均未命中，本轮仅创建一张Issue #117并精确读回完整正文。未接续#49或其他Close任务。
+- **隔离与验证边界**：仅Windows/Node24.20.0、原app.js+DOM/VM键盘单元边界；导入前隔离data/home/temp、应用AGENTS第7节标准环境及无凭据白名单子进程。local fake SSE/session.ask传输只确认payload发出，没有真实模型/费用或持久历史证据。默认`native=1`把输入交给宿主，已证影响仅文档保留的独立直开聊天；真实Windows输入法、浏览器/DSH Desktop、其他OS/Node、`isComposing=false && keyCode=229`及compositionend时序未验。未运行完整npm test；56项原专项通过不表示本缺陷已修复。Leader仅核验原有产物、哈希、身份和输出，没有代跑业务测试。
+- **每日汇总与教训**：PR81最新账本初始合入`mergedAt=2026-12-04T04:03:17Z`，固定dev账本仍是该初始版本；本轮不足24h，仅CAS更新固定滚动分支`agent/loop-memory`此文件并精确读回。最早`2026-12-05T04:03:17Z`（CST12:03:17）且有未汇总新增内容时再提一张账本汇总PR。两分支LESSONS最高Seen=2，无本轮晋升项。
+- **行政收口与证据**：Leader chat`e1b44a07-8eb6-43fa-8e85-7540ff53c760`，事项「09:30 Open 巡检、去重与滚动账本同步」。证据根`C:/Users/15146/loop/dsh-paper-workbench/open-20261205T013048Z/`；B为`open-b/REPORT.md`、完整probe/准备片段、原stdout/stderr及manifest/guard凭据，A为`open-a-INCOMPLETE.md`/`open-a-read.json`/snapshot.json，Leader为`leader-evidence-review.json`、final-issues/final-pulls、created-issue.json与运行参数核验。B已正式回邮并释放-b；A确认done后已代释放-a。账本远端精确读回后释放Leader槽并完成事项，不操作其他轮次guard/claim/worktree；行政收口保留A未完成状态。
