@@ -237,7 +237,7 @@ function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
     need(parsed?.schemaVersion === 4 && ['activeSessions', 'claims', 'checkpoints'].every(k => parsed[k] && typeof parsed[k] === 'object' && !Array.isArray(parsed[k])), 'Invalid Loop state')
     need(['activeSessions', 'claims', 'checkpoints'].every(k => Object.values(parsed[k]).every(v => v && typeof v === 'object' && !Array.isArray(v))), 'Invalid Loop identity record')
     state = parsed
-  } catch { safetyIssues.push('Loop state missing/unreadable; task and guard identity unknown') }
+  } catch { safetyIssues.push('Loop state missing/unreadable; task and guard identity/role unknown') }
   try { runtime = runtimeSnapshot() } catch (err) { safetyIssues.push(err.message) }
   let protectedBranches = new Set()
   try { protectedBranches = openPullRequestBranches() } catch (err) { safetyIssues.push(`Open pull request protection unavailable: ${err.message}`) }
