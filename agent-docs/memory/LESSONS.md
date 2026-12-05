@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-028：同步 try/catch 包不住异步存储，旁路读写也要在共享边界处理 rejection
+- **Seen**：1（2026-12-06 #30；`lib/jobs.js`、`scripts/test-jobs.mjs`）
+- **现象**：任务日志的 `list`/`clear` 只在同步调用边界使用 `try/catch`，统一数据库后端返回 Promise 时，后续 rejection 直接穿透，既没有约定的空结构/0 fallback，也没有 warning；同一模块的 `append` 已有单独的 Promise rejection 处理，导致兄弟入口契约不一致。
+- **规避做法**：在 logger 共享边界用最小的同步/异步兼容包装：同步成功保持原返回类型，异步成功保留 Promise 值，同步抛错和异步拒绝分别回退并告警。warning 只包含可定位的固定操作标识，不回显存储错误原文。回归需同时覆盖两种成功路径、两种失败路径、调用参数、论文事件归属、active 快照、clear 后编号与 append 对照；现有 RPC 层的 catch 不能替代 logger 层契约测试。
+
 ### L-027：来源身份相等之前必须先验证双方格式，全部页通过后再评分
 - **Seen**：1（2026-12-05 #53；`scripts/quality/test_cli.py`）
 - **现象**：gold与prediction同为`not-a-sha256`时，非空与相等检查放行，公开CLI仍exit 0、`evaluated`并输出CER。只检查gold会漏掉prediction入口；在逐页计分时才校验后页，也会先执行前页评分。
