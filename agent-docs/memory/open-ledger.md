@@ -9,6 +9,7 @@
 
 | 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
 | --- | --- | --- | --- | --- |
+| `db-import-invalid-paper-shape-coerced-empty-replace-clears-data` | OPEN | [#121 / A](https://github.com/qianxi-00/dsh-paper-workbench/issues/121) | JSON备份非法论文/集合形状被当空数据；显式replace RPC在SQLite/JSON提交清空，46PASS/28FAIL，新进程复核；UI固定merge仅证错误接受，真实用户/外置SQL未验 | 2026-12-05 |
 | `standalone-chat-enter-ignores-ime-composition-sends-draft` | OPEN | [#117](https://github.com/qianxi-00/dsh-paper-workbench/issues/117) | 独立直开页local/session聊天将组词Enter当发送并清草稿，原app.js+DOM/VM复现；20PASS/6FAIL，正常对照及原reader56项通过；native宿主输入框不属已证范围，真实IME未验 | 2026-12-05 |
 | `translate-retranslate-resume-drops-intent-and-skips-old-cache` | OPEN | [#114 / A](https://github.com/qianxi-00/dsh-paper-workbench/issues/114) | 重译暂停恢复丢retranslate意图，历史旧译文被当本轮完成；单段/多段/新manager复现，无缓存及不中断对照通过，真冷重启/宿主未验 | 2026-12-05 |
 | `paper-markdown-export-swallows-study-note-read-error` | OPEN | [#114 / B](https://github.com/qianxi-00/dsh-paper-workbench/issues/114) | 单篇Markdown归档在笔记读取EIO后静默漏内容，UI仍成功；原API/存储+完整app DOM/VM，源笔记仍在，真浏览器/OS故障未验 | 2026-12-05 |
@@ -268,3 +269,15 @@
 - **覆盖边界**：本轮为容量延期，不能记为完成巡检后的NO_NEW_FINDING，不更新任何模块的深度巡检日期。历史INCOMPLETE和已验证事实原样保留，不续跑原中断任务。没有运行cleanup、修改业务代码或推进发布。
 - **每日汇总与教训**：实际回读PR #81的`mergedAt=2026-12-04T04:03:17Z`及文件清单；dev账本路径历史仍只有初始账本提交，全状态PR中没有新的`agent/loop-memory`汇总PR。本轮未满24h，仅同步固定滚动分支。最早`2026-12-05T04:03:17Z`（CST12:03:17）且有未汇总内容时再提一张账本PR到dev。两分支LESSONS最高Seen=2，没有Seen≥3晋升项。
 - **执行证据与收口**：Leader chat `220c48e9-5c92-489d-92ae-27e48d642f22`，事项「完成10:30 Open固定基线巡检与去重账本同步」。证据目录`C:/Users/15146/loop/dsh-paper-workbench/open-20261205T023048Z/`保存GitHub全量快照、双分支记忆、CI、账本路径历史、PR81读回、实际working及守卫快照、未使用预留释放凭据。账本按文件blob做CAS追加并精确读回后完成行政收口，最终只释放本轮Leader槽；其他Close/QA/Release守卫、claim和工作区均保留。后续沿用既有半点Open定时入口重新评估容量。
+
+<!-- loop-open:open-20261205T033000Z -->
+
+### 2026-12-05 03:30 UTC · open-20261205T033000Z（CST 12-05 11:30）
+
+- **固定基线**：`dev@85af98d8b0c48d2e1ea4cb3fe59fb11703113693` / tree `c9b454f6d8fb94d61097eac586dff393f66bf420`；该SHA六项原生CI均completed/success，run `47469523756`。收口刷新发现dev推进至`4599764af86d20780941f3f4a7894ee059145a3a`，六项CI绿；调研始终只绑定原固定SHA，未随dev漂移。相关导入后端两文件无变更。
+- **派发与参数**：Leader初次guard计1而实际working为3，按实际数保守决策；两路预留guard分别返回5/6与6/6，显式`agent launch --agent codex --model xingchiapi/gpt-6.1-sol --effort xhigh --surface chat`启动专属open-a新chat`7592b291-6905-49d4-a0b9-bec0e1f9d715`和open-b新chat`d52108eb-a54b-4838-a358-b20b81049caa`。正式question为`msg_df2d5d89ef01`/`msg_e8a1521893ca`；两份实际rollout turn_context均为指定模型与xhigh且与question同turn，未仅依赖静态配置。无裸worker或嵌套subagent。
+- **Open A：NEW_FINDING / P2**。指纹`db-import-invalid-paper-shape-coerced-empty-replace-clears-data`。真实db.import对非法论文null/数组及错误集合形状归一化为空，显式replace成功清四类内容且新进程仍为空；SQLite和JSON各21PASS/13FAIL加新进程2PASS/1FAIL，共46PASS/28FAIL。原db专项分别27PASS/0FAIL和26PASS/0FAIL。合法完整备份、merge、显式合法空内容replace、相邻论文、既有格式拒绝与失败回滚有通过对照。默认UI固定merge，未证清空旧数据；外置SQL只有共享归一化静态证据。225源码文件初末blob一致。已登记唯一新Issue [#121](https://github.com/qianxi-00/dsh-paper-workbench/issues/121)，正文已精确读回，v4 dedupe登记REPORTED。
+- **Open B：IN_PROGRESS（报告收尾）**。正式question已投递，实际agent read仍working；隔离文内搜索边界检查结果文件与模型/源码快照已生成，尚待最终完整报告、去重结论、源码结束复核及guard释放回邮。此阶段不将其记录为NO_NEW_FINDING/INCOMPLETE，不登记未定稿指纹，不新建第二张Issue。最终回邮会唤醒原Leader更新本段与同一Issue，保持本轮最多1张新Issue。
+- **全量去重**：原始及收口快照均为47张Issue（40OPEN/7CLOSED）和73张全状态PR，含fixed-in-dev、needs-human、#78七项与#87；另外读取32条Issue历史评论，核对两分支open-ledger/LESSONS。A与#78备份范围、#114 B读取失败、#41/PR47回滚、#103 C迁移是不同根因；收口前未发现重复。创建#121后总Issue数相应增加1，未把新的数量混称成原始输入。
+- **每日汇总与边界**：再次读取PR81，确认为`mergedAt=2026-12-04T04:03:17Z`，head为`agent/loop-v4-slim`。本次收口已晚于`2026-12-05T04:03:17Z`，满足24h且滚动账本有新记录；远端compare显示`dev...agent/loop-memory`仅改`agent-docs/memory/open-ledger.md`，每日汇总PR只处理该文件。本段先保存已确认A与B待回邮事实；正式报告齐备后更新同一滚动分支/同一汇总PR。两分支LESSONS没有Seen≥3项，无晋升。未改业务源码、版本或发布状态，Leader未重跑业务复现/完整测试。
+- **收口跟踪**：Leader chat`9c061a70-00af-46f6-8910-595ca234da27`，事项「11:30 Open 固定基线巡检与滚动账本同步」。证据根`C:/Users/15146/loop/dsh-paper-workbench/open-20261205T033000Z/`；A为`open-a/REPORT.md`、report/probe/restart/model/integrity/guard文件；B证据在`open-b/`；Leader为`closing/`最新GitHub/评论/compare、Issue精确读回与账本CAS/读回。A已释放预留-a；B原question回邮直接唤醒本会话，后续只回收本轮guard，不动其他轮次claim/工作区。
