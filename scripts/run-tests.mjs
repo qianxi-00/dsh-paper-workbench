@@ -30,6 +30,7 @@ export const SUITES = {
     { id: 'scripts/test-tools.mjs', runtime: 'node', args: ['scripts/test-tools.mjs'] },
     { id: 'scripts/test-loop-env.mjs', runtime: 'node', args: ['scripts/test-loop-env.mjs'] },
     { id: 'scripts/test-translate-jobs.mjs', runtime: 'node', args: ['scripts/test-translate-jobs.mjs'] },
+    { id: 'scripts/test-retranslate-resume.mjs', runtime: 'node', args: ['scripts/test-retranslate-resume.mjs'] },
     { id: 'scripts/test-figures.mjs', runtime: 'node', args: ['scripts/test-figures.mjs'] },
     { id: 'assets/pdf_tool.py --self-test', runtime: 'python', args: ['assets/pdf_tool.py', '--self-test'] },
     { id: 'scripts/test-ai.mjs', runtime: 'node', args: ['scripts/test-ai.mjs'] },

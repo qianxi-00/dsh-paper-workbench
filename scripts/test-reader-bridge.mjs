@@ -78,9 +78,18 @@ class Element {
 }
 
 async function fixture(search = '?embed=1&native=1', transport = async () => undefined) {
+  const downloads = [], blobs = new Map()
+  class DownloadURL extends URL {
+    static createObjectURL(blob) { const url = 'blob:fixture-' + blobs.size; blobs.set(url, blob); return url }
+    static revokeObjectURL() {}
+  }
   const body = new Element('body'); const html = new Element('html'); html.append(body)
   const app = new Element(); app.id = 'app'; const toast = new Element(); toast.id = 'toast'; body.append(app, toast)
-  const document = Object.assign(new Element('document'), { body, documentElement: html, createElement: tag => new Element(tag), createTextNode: text => new Element('#text', text), getElementById: id => html.querySelector('#' + id) })
+  const document = Object.assign(new Element('document'), { body, documentElement: html, createElement: tag => {
+    const node = new Element(tag)
+    if (tag === 'a') node.click = () => downloads.push({ filename: node.download, blob: blobs.get(node.href) })
+    return node
+  }, createTextNode: text => new Element('#text', text), getElementById: id => html.querySelector('#' + id) })
   document.append(html)
   const messages = [], requests = [], errors = [], observers = []
   const parent = { postMessage(data, targetOrigin) { messages.push({ data: structuredClone(data), origin: targetOrigin }) } }
@@ -107,7 +116,7 @@ async function fixture(search = '?embed=1&native=1', transport = async () => und
     if (!Object.hasOwn(data, method)) throw new Error('Unexpected request: ' + url)
     return { ok: true, json: async () => ({ ok: true, value: data[method] }) }
   }
-  const context = vm.createContext({ window, document, location, Node: Element, Element, URL, URLSearchParams, AbortController, TextDecoder,
+  const context = vm.createContext({ window, document, location, Node: Element, Element, URL: DownloadURL, Blob, URLSearchParams, AbortController, TextDecoder,
     crypto: window.crypto, navigator: { clipboard: { writeText: async () => {} } }, fetch,
     localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
     setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
@@ -117,7 +126,7 @@ async function fixture(search = '?embed=1&native=1', transport = async () => und
   vm.runInContext(source, context, { filename: 'assets/app/app.js' })
   const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); assert.deepEqual(errors, [], 'application boot should succeed') }
   await settle()
-  return { window, document, app, toast, messages, requests, observers, api: window.__pb, settle,
+  return { window, document, app, toast, messages, requests, observers, downloads, api: window.__pb, settle,
     async receive(data, extra = {}) { await window.emit('message', { data: { __pb: true, v: 2, ...data }, source: parent, origin, ...extra }); await settle() },
     async open(id = paper.id) { await window.__pb.openPaper(id); await settle() },
     button(text) { const node = document.querySelectorAll('button').find(node => node.textContent === text); assert.ok(node, 'button: ' + text); return node },
@@ -860,6 +869,68 @@ try {
     }
   }
   await check('annotation submitted save executes against original paper after switching', () => mutationCase('save', 'execute-after-switch'))
+  await check('Markdown archive rejects study-note EIO and the real export button reports failure without a download', async () => {
+    const id = paper.id
+    await annotationApi['studyNotes.save']({ id, note: { id: 'export-note', title: '实验总结', markdown: '初稿', page: 2 } })
+    const edited = await annotationApi['studyNotes.save']({ id, note: { id: 'export-note', title: '实验总结', markdown: '修订结论 42', page: 2 } })
+    assert.equal(edited.studyNotes.length, 1, 'same ID edits the saved note')
+    await store.clearAnnotations(id)
+    await annotationApi['annotations.save']({ id, annotation: annotation('export-ann', 'hash-one', 'First', '归档批注') })
+    await assert.rejects(annotationApi['paper.exportMarkdown']({}), /缺少 id/)
+    const normal = await annotationApi['paper.exportMarkdown']({ id, includeTrans: false })
+    assert.match(normal.markdown, /修订结论 42/)
+    assert.match(normal.markdown, /归档批注/)
+    const backend = await store.getDbBackend()
+    const original = backend.studyNoteList
+    let injected = 0
+    const failOnce = () => {
+      backend.studyNoteList = async () => {
+        backend.studyNoteList = original
+        injected++
+        throw Object.assign(new Error('合成的单次研读笔记读取失败'), { code: 'EIO' })
+      }
+    }
+    try {
+      const f = await fixture('?embed=1&native=1', async (url, init) => {
+        const method = url.split('/api/')[1]
+        const args = init.body ? JSON.parse(init.body) : {}
+        if (method === 'doc.get') return response({ doc: await store.readDoc(id), trans: await store.readTrans(id), annotations: await store.readAnnotations(id), studyNotes: await store.readStudyNotes(id) })
+        if (method === 'paper.exportMarkdown') {
+          try { return response(await annotationApi[method](args)) }
+          catch (error) { return { ok: true, json: async () => ({ ok: false, error: error.message }) } }
+        }
+      })
+      await f.open()
+      f.api.state.tab = 'notes'; f.api.render(true)
+      assert.match(f.document.querySelector('.study-note-body').textContent, /修订结论 42/)
+      await f.button('导出 Markdown').emit('click'); await f.settle()
+      assert.equal(f.downloads.length, 1)
+      assert.match(await f.downloads[0].blob.text(), /修订结论 42/)
+      assert.match(f.toast.textContent, /已导出研读归档/)
+      failOnce()
+      let exportError
+      try { await annotationApi['paper.exportMarkdown']({ id, includeTrans: false }) } catch (error) { exportError = error }
+      failOnce()
+      await f.button('导出 Markdown').emit('click'); await f.settle()
+      const failedUi = { downloads: f.downloads.length, toast: f.toast.textContent }
+      assert.equal((await store.readStudyNotes(id))[0].markdown, '修订结论 42', 'failed export must preserve source notes')
+      assert.match(f.document.querySelector('.study-note-body').textContent, /修订结论 42/)
+      await f.button('导出 Markdown').emit('click'); await f.settle()
+      assert.match(await f.downloads.at(-1).blob.text(), /修订结论 42/)
+      assert.match(f.toast.textContent, /已导出研读归档/)
+      const retry = await annotationApi['paper.exportMarkdown']({ id, includeTrans: false })
+      assert.equal(retry.markdown, normal.markdown)
+      await annotationApi['studyNotes.clear']({ id })
+      const empty = await annotationApi['paper.exportMarkdown']({ id, includeTrans: false })
+      assert.doesNotMatch(empty.markdown, /AI 讲解与研读笔记/)
+      assert.match(empty.markdown, /归档批注/)
+      assert.equal(injected, 2)
+      console.log('EXPORT_EIO ' + JSON.stringify({ directError: exportError?.message || null, ...failedUi, retryDownloads: f.downloads.length }))
+      assert.equal(exportError?.code, 'EIO', 'failed note read must reject a complete archive')
+      assert.equal(failedUi.downloads, 1, 'failed export must not create a second download')
+      assert.match(failedUi.toast, /导出失败：.*单次研读笔记读取失败/)
+    } finally { backend.studyNoteList = original }
+  })
 } finally {
   closeDb()
   const relative = path.relative(os.tmpdir(), dataRoot)
