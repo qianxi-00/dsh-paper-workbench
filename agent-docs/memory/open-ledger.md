@@ -257,3 +257,14 @@
 - **隔离与验证边界**：仅Windows/Node24.20.0、原app.js+DOM/VM键盘单元边界；导入前隔离data/home/temp、应用AGENTS第7节标准环境及无凭据白名单子进程。local fake SSE/session.ask传输只确认payload发出，没有真实模型/费用或持久历史证据。默认`native=1`把输入交给宿主，已证影响仅文档保留的独立直开聊天；真实Windows输入法、浏览器/DSH Desktop、其他OS/Node、`isComposing=false && keyCode=229`及compositionend时序未验。未运行完整npm test；56项原专项通过不表示本缺陷已修复。Leader仅核验原有产物、哈希、身份和输出，没有代跑业务测试。
 - **每日汇总与教训**：PR81最新账本初始合入`mergedAt=2026-12-04T04:03:17Z`，固定dev账本仍是该初始版本；本轮不足24h，仅CAS更新固定滚动分支`agent/loop-memory`此文件并精确读回。最早`2026-12-05T04:03:17Z`（CST12:03:17）且有未汇总新增内容时再提一张账本汇总PR。两分支LESSONS最高Seen=2，无本轮晋升项。
 - **行政收口与证据**：Leader chat`e1b44a07-8eb6-43fa-8e85-7540ff53c760`，事项「09:30 Open 巡检、去重与滚动账本同步」。证据根`C:/Users/15146/loop/dsh-paper-workbench/open-20261205T013048Z/`；B为`open-b/REPORT.md`、完整probe/准备片段、原stdout/stderr及manifest/guard凭据，A为`open-a-INCOMPLETE.md`/`open-a-read.json`/snapshot.json，Leader为`leader-evidence-review.json`、final-issues/final-pulls、created-issue.json与运行参数核验。B已正式回邮并释放-b；A确认done后已代释放-a。账本远端精确读回后释放Leader槽并完成事项，不操作其他轮次guard/claim/worktree；行政收口保留A未完成状态。
+
+<!-- loop-open:open-20261205T023048Z -->
+
+### 2026-12-05 02:30 UTC · open-20261205T023048Z（CST 12-05 10:30）
+
+- **固定基线**：开轮 fetch 后锁定 `dev@9b58d97efc98572962f7963ed05cfefa64bc2dc7` / tree `454831780d0f097e6dfd9f389ecce41ff47a9721`。该 SHA 的六项原生 CI 均 completed/success，run `47455050506`。主 checkout 为干净 dev；Leader 只执行状态、去重与账本维护，没有业务复现或业务测试。
+- **并发决定：DEFERRED_CAPACITY**。Leader 取得 guard 后为5/6。准备期间登记曾降至4/6，但 Orca 实际 working 为5，仅余一个实际位置，无法并行启动两路。后续快照实际 working 达6（两名 Leader、三名 close-qa、一名 close-release）。open-a 的短暂预留返回activeCount=6，但在实际并发复核后未启动任何chat，并立即释放该未使用预留；open-b未申请。本轮没有专属Open新chat、裸worker或嵌套subagent，不抢占其他轮次槽位。
+- **全量去重输入**：存档全部47张Issue（40 OPEN、7 CLOSED）与72张全状态PR的正文、状态和Issue标签，读取固定dev与`agent/loop-memory`两分支的`open-ledger.md`和`LESSONS.md`。开放PR #113/#116/#118/#119分别覆盖#60/#52/#115/#54；沿用原负责会话。已拆分核对#78全部七项指纹，并纳入#87、fixed-in-dev、needs-human及关闭记录。无本轮候选，不调用写入dedupe，不登记占位指纹，新增Issue **0**。
+- **覆盖边界**：本轮为容量延期，不能记为完成巡检后的NO_NEW_FINDING，不更新任何模块的深度巡检日期。历史INCOMPLETE和已验证事实原样保留，不续跑原中断任务。没有运行cleanup、修改业务代码或推进发布。
+- **每日汇总与教训**：实际回读PR #81的`mergedAt=2026-12-04T04:03:17Z`及文件清单；dev账本路径历史仍只有初始账本提交，全状态PR中没有新的`agent/loop-memory`汇总PR。本轮未满24h，仅同步固定滚动分支。最早`2026-12-05T04:03:17Z`（CST12:03:17）且有未汇总内容时再提一张账本PR到dev。两分支LESSONS最高Seen=2，没有Seen≥3晋升项。
+- **执行证据与收口**：Leader chat `220c48e9-5c92-489d-92ae-27e48d642f22`，事项「完成10:30 Open固定基线巡检与去重账本同步」。证据目录`C:/Users/15146/loop/dsh-paper-workbench/open-20261205T023048Z/`保存GitHub全量快照、双分支记忆、CI、账本路径历史、PR81读回、实际working及守卫快照、未使用预留释放凭据。账本按文件blob做CAS追加并精确读回后完成行政收口，最终只释放本轮Leader槽；其他Close/QA/Release守卫、claim和工作区均保留。后续沿用既有半点Open定时入口重新评估容量。
