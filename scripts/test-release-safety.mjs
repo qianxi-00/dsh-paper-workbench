@@ -627,7 +627,7 @@ try {
     })
     if (process.platform === 'win32') check('生产 CLI/native 协议: existing tag + Release target_commitish main、stable 恢复/close 与原安全门禁', () => {
       const rc = awaitableReleaseModule
-      function fixtureClient(mode) {
+      function fixtureClient(mode, faults = {}) {
         const dir = mkdtempSync(path.join(temp, 'workflow-')), snapshot = path.join(dir, 'snapshot'), build = path.join(dir, 'build')
         mkdirSync(snapshot); mkdirSync(build)
         const archive = path.join(dir, 'source.tar')
@@ -646,7 +646,7 @@ try {
         let candidate = { id: 10, tag_name: `v${canary}`, name: `orca-rc:${state.candidate.payload.id}`, target_commitish: 'main', draft: true, prerelease: true, body: JSON.stringify(state), assets: [] }
         let now = start + 86400000 + 1000, currentProd = sha, publishes = 0, lost = mode === 'lost-receipt', crashAfterRelease = mode === 'release-crash', nextAsset = 100, nextRelease = 20, stableCreates = 0
         const stored = new Map(), readback = new Set(), releases = [candidate], tags = new Map([[`v${canary}`, sha], ['v0.0.1', 'e'.repeat(40)]]), registry = new Map([[canary, { version: canary, name: 'dsh-paper-workbench', dist: { integrity: pack.packageIntegrity.canary } }], ['0.0.1', { version: '0.0.1', name: 'dsh-paper-workbench', dist: { integrity: pack.packageIntegrity.stable } }]])
-        let latest = '0.0.1'
+        let latest = '0.0.1', tagWrites = 0, stableUploads = 0, stablePatches = 0
         const storeEvent = event => { const id = nextAsset++, name = `e-${String(event.payload.sequence).padStart(6, '0')}-${rc.envelopeDigest(event)}.json`, bytes = Buffer.from(JSON.stringify(event)); stored.set(id, bytes); candidate.assets.push({ id, name, size: bytes.length }) }
         for (let h = 0; h <= 24; h += 2) {
           const event = rc.signEnvelope('probe', { candidateId: state.candidate.payload.id, sequence: state.events.length + 1, previousEventDigest: rc.envelopeDigest(state.events.at(-1) || state.candidate), observedAt: start + h * 3600000, registryIntegrity: pack.packageIntegrity.canary, install: true, windowsSmoke: true, platform: 'win32', status: 'healthy' }, signing)
@@ -655,7 +655,7 @@ try {
         if (mode.startsWith('fresh-canary')) { releases.length = 0; tags.delete(`v${canary}`); registry.delete(canary) }
         if (mode === 'tag-conflict') tags.set(`v${formal}`, 'f'.repeat(40))
         const annotated = new Map(), mainSha = '9'.repeat(40)
-        if (mode === 'annotated' || mode === 'fresh-canary-annotated') for (const [i, [name, commitSha]] of [...tags, [`v${formal}`, sha]].entries()) {
+        if (mode === 'annotated' || mode === 'fresh-canary-annotated') for (const [i, [name, commitSha]] of [...tags].entries()) {
           const id = String(i + 1).repeat(40)
           tags.set(name, { type: 'tag', sha: id }); annotated.set(id, { sha: id, object: { type: 'commit', sha: commitSha } })
         }
@@ -674,7 +674,10 @@ try {
             if (args[0] === 'release' && args[1] === 'upload') {
               const target = releases.find(r => r.tag_name === args[2]), file = args[3], bytes = readFileSync(file), id = nextAsset++, name = path.basename(file)
               assert.ok(target); assert.ok(!target.assets.some(a => a.name === name), 'asset must not be overwritten')
+              if (!target.prerelease && stableUploads >= (faults.uploadLimit ?? Infinity)) return { status: 1, stdout: '', stderr: 'synthetic stable asset interruption' }
+              if (target.prerelease && name.startsWith('e-') && JSON.parse(bytes).kind === 'stable' && faults.failStableEvidence) return { status: 1, stdout: '', stderr: 'synthetic stable evidence interruption' }
               stored.set(id, bytes); target.assets.push({ id, name, size: bytes.length })
+              if (!target.prerelease) stableUploads++
               if (mode === 'stale-fresh' && name.startsWith('e-') && JSON.parse(bytes).kind === 'stable-intent') now += 600001
               return ok('')
             }
@@ -696,19 +699,35 @@ try {
             else if (url.endsWith('/actions/runs/124')) value = { ...nativeRun(), id: 124, status: 'completed', conclusion: 'success' }
             else if (url.includes('/git/ref/tags/')) { const name = url.split('/tags/')[1], tagged = tags.get(name); value = tagged ? { ref: `refs/tags/${name}`, object: typeof tagged === 'string' ? { type: 'commit', sha: tagged } : tagged } : null }
             else if (url.includes('/git/tags/')) value = annotated.get(url.split('/').at(-1)) || null
-            else if (url.endsWith('/git/refs') && method === 'POST') { const name = body.ref.replace('refs/tags/', ''); assert.ok(!tags.has(name)); tags.set(name, body.sha); value = { object: { type: 'commit', sha: body.sha } } }
+            else if (url.endsWith('/git/refs') && method === 'POST') {
+              const name = body.ref.replace('refs/tags/', ''); assert.ok(!tags.has(name))
+              if (mode === 'annotated') { const id = '7'.repeat(40); tags.set(name, { type: 'tag', sha: id }); annotated.set(id, { sha: id, object: { type: 'commit', sha: body.sha } }) }
+              else tags.set(name, body.sha)
+              tagWrites++; value = { object: { type: 'commit', sha: body.sha } }
+            }
             else if (url.includes('/releases/assets/')) { const id = Number(url.split('/').at(-1)), bytes = stored.get(id); readback.add(id); return ok(options.encoding === null ? bytes : bytes.toString('utf8')) }
             else if (/\/releases\/\d+\/assets$/.test(url)) value = releases.find(r => r.id === Number(url.split('/').at(-2))).assets
-            else if (url.includes('/releases/tags/')) { value = releases.find(r => r.tag_name === url.split('/tags/')[1]) || null; if (value && !value.prerelease && crashAfterRelease) { crashAfterRelease = false; throw new Error('synthetic crash after stable release creation') } }
+            else if (url.includes('/releases/tags/')) {
+              if (faults.tagError) return { status: 1, stdout: `HTTP/2.0 ${faults.tagError}\n\n{}` }
+              value = releases.find(r => r.tag_name === url.split('/tags/')[1] && !(mode.startsWith('draft-hidden') && r.draft)) || null
+              if (value && !value.prerelease && crashAfterRelease) { crashAfterRelease = false; throw new Error('synthetic crash after stable release creation') }
+            }
             else if (url.endsWith('/releases') && method === 'POST') {
               assert.equal(body.draft, true, 'assets must stage before publication')
               assert.ok(tags.has(body.tag_name), 'faithful native semantics: tag exists BEFORE Release POST')
               assert.equal(body.target_commitish, sha, 'controller requests exact SHA but GitHub ignores it for existing tag')
               value = { ...body, target_commitish: 'main', id: nextRelease++, assets: [] }; releases.push(value)
               if (body.prerelease) candidate = value; else stableCreates++
+              if (!body.prerelease && faults.lostPost) return { status: 1, stdout: '', stderr: 'synthetic lost draft POST response' }
+              if (!body.prerelease && faults.postResponse) value = { ...value, ...faults.postResponse }
             }
-            else if (/\/releases\/\d+$/.test(url) && method === 'PATCH') { value = releases.find(r => r.id === Number(url.split('/').at(-1))); assert.equal(value.assets.length, 2); assert.ok(value.assets.every(a => readback.has(a.id)), 'assets must be downloaded and verified before draft becomes public'); Object.assign(value, body) }
-            else if (url.endsWith('/releases')) value = releases
+            else if (/\/releases\/\d+$/.test(url) && method === 'PATCH') { if (faults.failPatch) return { status: 1, stdout: '', stderr: 'synthetic draft publish interruption' }; value = releases.find(r => r.id === Number(url.split('/').at(-1))); assert.equal(value.assets.length, 2); assert.ok(value.assets.every(a => readback.has(a.id)), 'assets must be downloaded and verified before draft becomes public'); Object.assign(value, body); stablePatches++ }
+            else if (/\/releases\/\d+$/.test(url)) value = releases.find(r => r.id === Number(url.split('/').at(-1))) || null
+            else if (url.endsWith('/releases')) {
+              if (faults.listError) return { status: 1, stdout: `HTTP/2.0 ${faults.listError}\n\n{}` }
+              const inventory = [...(faults.padding || []), ...releases, ...(faults.extraReleases || [])], page = Number(new URL(`https://api.github.com/${endpoint}`).searchParams.get('page') || 1)
+              value = inventory.slice((page - 1) * 100, page * 100)
+            }
             else throw new Error(`Unexpected synthetic GitHub endpoint ${endpoint}`)
             if (args.includes('--include')) return value === null ? { status: 1, stdout: 'HTTP/2.0 404 Not Found\n\n{}' } : ok('HTTP/2.0 200 OK\n\n' + JSON.stringify(value))
             return ok(value)
@@ -716,8 +735,9 @@ try {
           if (bin === 'npm') {
             if (args[0] === 'dist-tag') { assert.deepEqual(args.slice(0, 4), ['dist-tag', 'add', 'dsh-paper-workbench@0.0.1', 'latest']); latest = '0.0.1'; return ok('') }
             if (args[0] === 'view') {
-              if (args.includes('dist-tags')) return ok({ latest, canary })
-              const version = args[1].split('@')[1], meta = registry.get(version)
+              if (args.includes('dist-tags')) return ok({ latest: faults.reportOldLatest ? '0.0.1' : latest, canary })
+              const version = args[1].split('@')[1], original = faults.reportAbsentFormal && version === formal ? null : registry.get(version), meta = original && version === formal && faults.registryConflict ? { ...original, dist: { integrity: pack.packageIntegrity.canary } } : original
+              if (version === formal && faults.registryError) return { status: 1, stdout: '{"error":{"code":"E503"}}', stderr: '' }
               return !meta ? { status: 1, stdout: '{"error":{"code":"E404"}}', stderr: '' } : ok(args.includes('dist.integrity') ? JSON.stringify(meta.dist.integrity) : meta)
             }
             if (args[0] === 'publish') {
@@ -736,7 +756,7 @@ try {
           }
           return commandRun(bin, args, options)
         } })
-        return { execute: () => { selectPhase('stable'); return client.workflow({ phase: 'stable', ref: sha, candidate: canary, snapshot }) }, newCanary: () => { selectPhase('canary', { canaryNumber: '91', qaRun: '124' }); return client.workflow({ phase: 'canary', ref: sha, snapshot, canaryNumber: '91', qaRun: '124' }) }, another: () => { selectPhase('canary'); return client.workflow({ phase: 'canary', ref: sha, snapshot, canaryNumber: '92', qaRun: '123' }) }, rollback: () => { selectPhase('rollback'); return client.workflow({ phase: 'rollback', ref: sha, candidate: canary, snapshot }) }, close: () => { selectPhase('verify-close'); return client.workflow({ phase: 'verify-close', ref: sha, candidate: canary, snapshot }) }, verifyClose: (state, phase = 'close') => client.verifyState(state, phase), conflict: () => tags.set(`v${formal}`, 'f'.repeat(40)), get publishes() { return publishes }, get stableCreates() { return stableCreates }, advance: () => { now += 3 * 86400000 }, get latest() { return latest }, formal }
+        return { execute: () => { selectPhase('stable'); return client.workflow({ phase: 'stable', ref: sha, candidate: canary, snapshot }) }, newCanary: () => { selectPhase('canary', { canaryNumber: '91', qaRun: '124' }); return client.workflow({ phase: 'canary', ref: sha, snapshot, canaryNumber: '91', qaRun: '124' }) }, another: () => { selectPhase('canary'); return client.workflow({ phase: 'canary', ref: sha, snapshot, canaryNumber: '92', qaRun: '123' }) }, rollback: () => { selectPhase('rollback'); return client.workflow({ phase: 'rollback', ref: sha, candidate: canary, snapshot }) }, close: () => { selectPhase('verify-close'); return client.workflow({ phase: 'verify-close', ref: sha, candidate: canary, snapshot }) }, verifyClose: (state, phase = 'close') => client.verifyState(state, phase), conflict: () => tags.set(`v${formal}`, 'f'.repeat(40)), get publishes() { return publishes }, get stableCreates() { return stableCreates }, advance: () => { now += 3 * 86400000 }, get latest() { return latest }, formal, faults, remote: { releases, tags, stored, candidate }, effects: () => ({ publishes, stableCreates, tagWrites, stableUploads, stablePatches }) }
       }
       const packageIntegrityForTest = bytes => 'sha512-' + createHash('sha512').update(bytes).digest('base64')
       if (process.platform === 'win32') {
@@ -760,7 +780,7 @@ try {
         assert.equal(crash.latest, '0.0.1')
         assert.equal(crash.publishes, 1, 'rollback must only restore a dist-tag')
         for (const mode of ['moved-head', 'stale-fresh', 'tag-conflict']) { const gate = fixtureClient(mode); assert.throws(() => gate.execute(), /head|fresh|新鲜|gap|expired|tag/); assert.equal(gate.publishes, 0) }
-        for (const mode of ['lightweight', 'annotated', 'release-crash']) {
+        for (const mode of ['draft-hidden', 'lightweight', 'annotated', 'release-crash']) {
           const gate = fixtureClient(mode)
           if (mode === 'release-crash') { assert.throws(() => gate.execute(), /synthetic crash after stable release creation/); assert.equal(gate.publishes, 1); assert.equal(gate.stableCreates, 1); gate.advance() }
           assert.equal(gate.execute().projection.stable.githubRelease, true)
@@ -777,6 +797,114 @@ try {
           assert.throws(() => gate.execute(), /tag\/SHA/, 'completed stable recovery must still reconcile actual tag identity')
           assert.equal(gate.publishes, 1)
           if (mode === 'annotated') assert.equal(gate.rollback().projection.rolledBack.latest, '0.0.1', 'rollback validates annotated lastStable ref through the same resolver')
+        }
+        // All recovery cases cross workflow(), signed durable evidence, native
+        // promotion/CI and real snapshot packing; only remote commands are fake.
+        for (const uploaded of [0, 1, 2]) {
+          const faults = { uploadLimit: uploaded, failPatch: uploaded === 2 }, gate = fixtureClient('draft-hidden-restart', faults)
+          assert.throws(() => gate.execute(), /failed|missing\/mismatched/)
+          const draft = gate.remote.releases.find(r => !r.prerelease)
+          assert.equal(draft.draft, true); assert.equal(draft.assets.length, uploaded)
+          const before = gate.effects(), ids = draft.assets.map(a => a.id)
+          gate.advance(); faults.uploadLimit = Infinity; faults.failPatch = false
+          // Re-entering workflow rereads the candidate from append-only assets.
+          const recovered = gate.execute()
+          assert.equal(recovered.projection.stable.githubRelease, true)
+          assert.deepEqual(draft.assets.slice(0, uploaded).map(a => a.id), ids)
+          assert.deepEqual(gate.effects(), { ...before, stableUploads: 2, stablePatches: 1 })
+          const count = recovered.state.events.length, done = gate.effects()
+          assert.equal(gate.execute().state.events.length, count)
+          assert.deepEqual(gate.effects(), done, 'completed stable rerun performs no remote writes')
+        }
+        for (const faults of [{ lostPost: true }, { failStableEvidence: true }]) {
+          const gate = fixtureClient('draft-hidden-uncertain', faults)
+          if (faults.failStableEvidence) { assert.throws(() => gate.execute(), /uncertain/); faults.failStableEvidence = false; gate.advance() }
+          assert.equal(gate.execute().projection.stable.githubRelease, true)
+          assert.equal(gate.stableCreates, 1); assert.equal(gate.publishes, 1)
+          assert.equal(gate.effects().stablePatches, 1)
+        }
+        const seedDraft = () => {
+          const faults = { uploadLimit: 0 }, gate = fixtureClient('draft-hidden-seeded', faults)
+          assert.throws(() => gate.execute(), /failed/)
+          faults.uploadLimit = Infinity
+          gate.advance()
+          return { gate, faults, draft: gate.remote.releases.find(r => !r.prerelease) }
+        }
+        const history = gate => ({ body: gate.remote.candidate.body, assets: gate.remote.candidate.assets.map(a => ({ ...a, bytes: gate.remote.stored.get(a.id).toString('base64') })) })
+        for (const tagOnly of [false, true]) {
+          const { gate, faults, draft } = seedDraft()
+          if (tagOnly) gate.remote.releases.splice(gate.remote.releases.indexOf(draft), 1)
+          faults.reportAbsentFormal = true; faults.reportOldLatest = true
+          const before = gate.effects(), signed = history(gate)
+          assert.throws(() => gate.execute(), /registry\/GitHub.*conflict/, 'verified GitHub effects contradict absent formal registry, even after intent expires')
+          assert.deepEqual(history(gate), signed, 'preserve the original signed intent and every durable event byte')
+          assert.deepEqual(gate.effects(), before, 'contradiction must cause no publish, tag, release, asset or draft write')
+          faults.reportAbsentFormal = false; faults.reportOldLatest = false
+          const recovered = gate.execute(), intent = recovered.state.events.find(e => e.kind === 'stable-intent')
+          assert.equal(recovered.projection.stable.githubRelease, true)
+          assert.equal(rc.canonical(intent), Buffer.from(signed.assets.find(a => JSON.parse(Buffer.from(a.bytes, 'base64')).kind === 'stable-intent').bytes, 'base64').toString(), 'recovery keeps the original signed intent')
+          const done = gate.effects(), count = recovered.state.events.length
+          assert.equal(gate.execute().state.events.length, count); assert.deepEqual(gate.effects(), done)
+        }
+        {
+          const { gate, faults } = seedDraft(), signed = history(gate), before = gate.effects()
+          faults.registryError = true
+          assert.throws(() => gate.execute(), /registry query failed/)
+          assert.deepEqual(history(gate), signed); assert.deepEqual(gate.effects(), before)
+        }
+        {
+          const gate = fixtureClient('stale-fresh')
+          assert.throws(() => gate.execute(), /expired/)
+          assert.equal(gate.publishes, 0)
+          const events = gate.remote.candidate.assets.map(a => JSON.parse(gate.remote.stored.get(a.id)))
+          assert.equal(events.at(-1).kind, 'stable-aborted', 'expired intent with no registry or GitHub effect still aborts')
+          const signed = history(gate), before = gate.effects()
+          assert.throws(() => gate.execute(), /aborted/)
+          assert.deepEqual(history(gate), signed); assert.deepEqual(gate.effects(), before)
+        }
+        const padding = Array.from({ length: 100 }, (_, i) => ({ id: 10000 + i, tag_name: `v9.9.${i}`, name: 'unrelated release' }))
+        {
+          const { gate, faults } = seedDraft()
+          faults.padding = padding
+          assert.equal(gate.execute().projection.stable.githubRelease, true, 'draft after first full inventory page must resume')
+          assert.equal(gate.stableCreates, 1); assert.equal(gate.publishes, 1)
+        }
+        const rejections = [
+          ['candidate body', ({ draft }) => { draft.body = 'untrusted ' + draft.body }, /identity/],
+          ['prerelease', ({ draft }) => { draft.prerelease = true; draft.name = 'conflicting prerelease' }, /identity/],
+          ['tag prod', ({ gate }) => gate.conflict(), /tag\/SHA/],
+          ['duplicate across pages', ({ faults, draft }) => { faults.padding = padding; faults.extraReleases = [{ ...draft, id: draft.id + 1 }] }, /ambiguous/],
+          ['repeated inventory row', ({ faults, draft }) => { faults.padding = padding; faults.extraReleases = [draft] }, /ambiguous/],
+          ['permission', ({ faults }) => { faults.listError = 403 }, /failed/],
+          ['server', ({ faults }) => { faults.listError = 500 }, /failed/],
+          ['tag permission', ({ faults }) => { faults.tagError = 403 }, /not explicit HTTP 404/],
+          ['tag server', ({ faults }) => { faults.tagError = 503 }, /not explicit HTTP 404/],
+          ['registry integrity', ({ faults }) => { faults.registryConflict = true }, /registry\/latest integrity/],
+          ['unsigned intent', ({ gate }) => { const asset = gate.remote.candidate.assets.find(a => JSON.parse(gate.remote.stored.get(a.id)).kind === 'stable-intent'); const event = JSON.parse(gate.remote.stored.get(asset.id)); event.signature = 'unsigned'; gate.remote.stored.set(asset.id, Buffer.from(JSON.stringify(event))) }, /content identity|signature/],
+          ['candidate origin', ({ gate }) => { gate.remote.candidate.draft = false }, /origin/],
+          ['foreign asset', ({ draft }) => { draft.assets.push({ id: 700, name: 'foreign.txt', size: 1 }) }, /unknown\/duplicate/],
+        ]
+        for (const [name, mutate, pattern] of rejections) {
+          const seeded = seedDraft(); mutate(seeded)
+          const before = seeded.gate.effects()
+          assert.throws(() => seeded.gate.execute(), pattern, name)
+          assert.deepEqual(seeded.gate.effects(), before, `${name}: no remote writes on refusal`)
+        }
+        for (const assetKind of ['tarball', 'checksum', 'duplicate']) {
+          const faults = { failPatch: true }, gate = fixtureClient('draft-hidden-assets', faults)
+          assert.throws(() => gate.execute(), /missing\/mismatched/)
+          faults.failPatch = false
+          const draft = gate.remote.releases.find(r => !r.prerelease), before = gate.effects()
+          if (assetKind === 'duplicate') draft.assets.push({ ...draft.assets[0], id: 9999 })
+          else gate.remote.stored.set(draft.assets[assetKind === 'tarball' ? 0 : 1].id, Buffer.from('corrupt'))
+          assert.throws(() => gate.execute(), /integrity|checksum|duplicate/, assetKind)
+          assert.deepEqual(gate.effects(), before)
+        }
+        for (const postResponse of [{ id: -1 }, { tag_name: 'v9.9.9' }, { body: 'wrong candidate' }, { prerelease: true }]) {
+          const gate = fixtureClient('draft-hidden-post-conflict', { postResponse })
+          assert.throws(() => gate.execute(), /identity/)
+          assert.equal(gate.effects().stableUploads, 0); assert.equal(gate.effects().stablePatches, 0)
+          assert.equal(gate.stableCreates, 1)
         }
       }
     })
