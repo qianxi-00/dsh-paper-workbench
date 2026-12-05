@@ -475,3 +475,13 @@
 - **Leader最终复核与去重**：在线完整57张业务Issue（49 OPEN/8 CLOSED，fixed-in-dev18、needs-human0）、84张全状态PR（5 OPEN）、40条Issue/PR评论与两分支ledger/LESSONS。#78七项、#87、#22首次并发创建、#26工作区marker、#109/B、#128、#121/B及在途PR均非同根因；两候选互相独立。Leader 重算两路固定源码各228/228 Git blob无差异；交付manifest A13项/B21项SHA256一致。仅 Leader 创建唯一合并Issue [#142](https://github.com/qianxi-00/dsh-paper-workbench/issues/142)，36513字符正文精确读回；两个fingerprint均以该issue登记v4 REPORTED，未建第二单。
 - **滚动账本与每日汇总**：本次仅更新固定 `agent/loop-memory` 的本文件：活跃表新增两行并追加本段，其余原有字节保留。父提交 `eb36f6b5d3693a22357f6c79881de6dd1f91d0c5`；提交后独立读取远端逐字节校验并检查仅一文件变动。最近账本PR #123于`2026-12-05T09:06:45Z`合入，未满24h，不提dev汇总PR；最早`2026-12-06T09:06:45Z`（北京时间12月6日17:06:45）且有新增内容时再汇总。双分支LESSONS最高Seen2，不需晋升AGENTS。
 - **证据与收尾**：`C:/Users/15146/loop/dsh-paper-workbench/open-20261205T173201Z/`，含双路REPORT/result/夹具/全部有效及历史日志、固定源码、manifest、正式回邮、Leader在线快照/模型与完整性审计、Issue精确读回和账本远端回执。两路有效测试网络及不允许的外部进程尝试均0（Node层拦截证据，不冒充OS沙箱）。主仓跟踪状态干净，未改业务源码、未运行完整测试、未操作其他轮次claim/merge-lock/checkpoint/发布通道；只释放本轮三槽，最终状态另存证据目录。
+
+<!-- loop-open:open-20261205T1830Z -->
+
+## 2026-12-06 02:30 +08 Open（容量延期）
+
+- **固定基线与 CI**：fetch 后固定唯一 `dev@55d4c0d98dde8e2d123a4c1f3fb41bc60da41203`，精确 SHA 六项 CI 均 completed/success，run `47550115184`；后续 dev 漂移不改变本轮基线。
+- **容量决定：DEFERRED_CAPACITY**。Leader 初始 guard 通过为3/6；准备资料期间其他轮次新增执行槽，Open A 预留时达到6/6，Open B guard 返回 `Concurrency cap reached (6/6); deferring open-b to protect upstream 10-session limit`。两路均未启动，已释放未使用的 A 预留槽；不将容量延期登记为 NO_NEW_FINDING 或策略 INCOMPLETE，也不更新业务模块巡检完成日期。随后专属 close Bot 以 close-dev 角色守卫通过，独立新 chat 仅追加本行政账本记录。
+- **全量去重资料与建单**：已读取58张全状态业务 Issue（50 open/8 closed；19张 fixed-in-dev，needs-human 为0）完整正文/标签及全部 PR（开放136/138/139/140/141），并读取 dev 与 agent/loop-memory 两分支的 open-ledger.md / LESSONS.md。纳入 #78 七项、#87、重复关闭 #122、最近 #142 及在途修复。没有开展两路业务巡检、没有候选；新建 Issue 0，不注册占位 fingerprint。
+- **账本汇总**：最近每日账本 PR #123 于 `2026-12-05T09:06:45Z` 合入，未满24h，本轮不提汇总 PR；最早 `2026-12-06T09:06:45Z`（北京时间12月6日17:06:45）且有新增内容时再汇总。双分支 LESSONS 最高 Seen=2，无需晋升 AGENTS。
+- **证据与边界**：Leader chat `8d807124-7be6-42a8-8238-c3af846a68ab`，事项「02:30 Open 巡检、去重与滚动账本」。证据目录 `C:/Users/15146/loop/dsh-paper-workbench/open-20261205T1830Z/`。本轮只做状态排查、资料与行政账本同步，没有业务复现、源码修复、完整测试或发布；其他轮次的 claim、merge-lock、checkpoint 和工作区均未接管。只释放本轮守卫，后续半点按当时容量和最新 dev 重新巡检。
