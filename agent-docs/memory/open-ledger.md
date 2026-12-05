@@ -377,3 +377,15 @@
 - **去重资料与零建单**：归档54张全状态Issue（46 OPEN / 8 CLOSED；14张fixed-in-dev，needs-human标签当前0）完整正文与标签、开放PR125/127/130，以及dev与滚动分支a94c15f2d32f7c070d67eb7510de03209f3bc939两支open-ledger/LESSONS；两份账本内容一致、两份LESSONS内容一致。纳入#78全部七项、#87 fixed-in-dev、重复关闭#122、最近#131和已知#49执行阻塞。没有业务巡检或新候选，不注册占位fingerprint，本轮新增Issue 0张，既有Issue不变。
 - **账本与每日汇总**：PR [#123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 已于2026-12-05T09:06:45Z（北京时间17:06:45）合入dev，merge SHA与本轮基线相同；距离最近账本汇总不足24h，不新建每日PR。下一次最早在2026-12-06T09:06:45Z（北京时间12-06 17:06:45）且有新增内容时汇总。本轮延期段落交给16:30轮既有的专属close账本写入会话串行追加，保留其先前记录与其他所有文件；Leader须读回远端后才标记账本完成。两支LESSONS最高Seen=2，无Seen≥3晋升项。
 - **证据边界与接续**：本轮仅Leader状态/CI/资料核验，没有业务复现、业务修复或完整测试，不代表已检查出无问题；后续半点Open按当时容量和最新dev重新巡检。证据目录`~/loop/dsh-paper-workbench/open-20261205T093028Z/`；Leader chat b790c21c-b947-45b8-a898-dcf2b7bd29dd，Orca事项「17:30 Open 固定基线巡检与滚动账本同步」。本轮只释放本Leader槽，未创建Open worker槽；其他轮次guard/claim/worktree保留。
+
+<!-- loop-open:open-20261205T103035Z -->
+
+## 2026-12-05 18:30 Open（固定 dev@e94b0b24；双路 INCOMPLETE）
+
+- **基线与上下文**：开轮 fetch 固定唯一 `dev@e94b0b2424a57061ad0a9001b51989524cca4d95`，该精确提交六项 CI 均 completed/success。读取 dev 与 agent/loop-memory 两分支 `open-ledger.md` / `LESSONS.md`；初始 GitHub 快照含54张全状态业务 Issue（46 open / 8 closed）及77张全状态 PR，收口刷新为54张 Issue及78张 PR（开放132/130/127）。保留 CLOSED、fixed-in-dev、needs-human、#78七项、#87及在途修复的去重上下文。本轮没有完成可复现候选验收，不将上下文准备写成业务验证通过。
+- **专属会话与参数**：Open A 新 chat `ffa5a457-2022-419f-92eb-c580bf1d0c78` / 正式 question `msg_9031a4ba75f5`；Open B 新 chat `78fee68d-84f6-4186-a5cb-af3378dc6902` / question `msg_82ba1e2cae47`。两路显式 `codex / xingchiapi/gpt-6.1-sol / xhigh`，Leader 独立读回各自 rollout 第6行预检与第19行正式 turn_context，均符合 model/xhigh。仅通过专属 Bot 新会话执行，没有裸 worker 或嵌套 subagent。
+- **Open A：INCOMPLETE**。正式回合被 Codex 安全检查中止，未通过原 question 交付正式可核证报告。复制入库的恢复行为仅停留在未完成调研，不能据此认定新缺陷或正常通过。Leader 没有代跑其业务验证，也没有重复派发原任务。
+- **Open B：INCOMPLETE**。正式回合同样被 Codex 安全检查中止，未通过原 question 交付正式可核证报告。没有最终业务验证、完整性或去重报告，不据局部工具执行痕迹推断测试通过、无新增或源码未变。未重复派发原任务。
+- **中断证据与建单结论**：Leader 独立执行两路 `agent show` 均读到 `state=done`，`agent read` 均含同一原文：`Codex stopped this response after a safety check. Review your request and send again.`。两路按 INCOMPLETE 温和收尾；本轮新建 Issue 为0，没有经过验收的候选，不注册占位 fingerprint，不把未完成标为 NO_NEW_FINDING。
+- **账本与每日汇总**：仅向固定 `agent/loop-memory` 的本文件追加本轮行政记录，保留既有内容；最近每日汇总 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，距本轮不足24小时，不另建 dev 账本 PR。不因两路策略中断改写业务教训计数或晋升 AGENTS；无业务修复、全量测试、发布或其他队列收口。
+- **事项、证据与守卫**：Leader chat `d76bd24f-c8b6-4a2e-a863-d760b0192a26`，Orca事项「18:30 Open 巡检与账本同步」。证据目录 `C:/Users/15146/loop/dsh-paper-workbench/open-20261205T103035Z/`，含双分支记忆、Issue/PR原始快照、`baseline-checks.json`、`explicit-model-verification.json`、两路 `open-a/open-b-final-show/read.json` 及行政收口记录。Leader 收口重新取得 guard 时登记总数为6/6；核实两路均done后仅释放本轮A/B预留槽，回执均ok/released=true，释放后3/6，其他轮次槽未动。Leader 自身槽在远端账本核验与最终收口时释放。上述数字为登记守卫计数，不把并发变化推断成全部任务完成。
