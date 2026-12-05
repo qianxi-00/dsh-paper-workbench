@@ -455,11 +455,15 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
       if (phase === 'probe') return { state, projection: p }
     }
     if (phase === 'stable' && !p.stable) {
-      const checkStableTag = () => {
+      let githubEffect = false
+      const checkStableTag = (registryAbsent = false) => {
         const existing = optional(`repos/${REPO}/git/ref/tags/v${p.formalVersion}`)
         if (existing) resolveTag(existing, p.formalVersion, ref)
         const published = stableRelease(p)
         need(!published || (existing && p.stableIntent), 'stable GitHub tag/release conflict before npm latest')
+        // A later absent read must not erase already verified side effects.
+        githubEffect ||= !!existing || !!published
+        need(!registryAbsent || !githubEffect, 'stable recovery registry/GitHub side effect conflict; original intent preserved')
         return published
       }
       const previousRelease = checkStableTag()
@@ -476,6 +480,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
         const distTags = () => json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--prefer-online', '--registry', 'https://registry.npmjs.org'], { env: publicCommandEnv(env) })
         if (!p.stableIntent) {
           need(!present && distTags().latest === p.lastStable.version, 'stable version/latest conflict before authorization')
+          checkStableTag(true)
           const freshIdentity = production(ref)
           validateReleaseEnvelope(state, context(freshIdentity, 'stable'))
           state = persistEvent(release, state, 'stable-intent', { operationId: digest({ candidateId: p.id, phase: 'stable' }), registryBefore: { formalAbsent: true, latest: p.lastStable.version }, packageIntegrity: p.packageIntegrity.stable, prodSha: ref, testedTree: p.testedTree, checks: freshIdentity.checks }, freshIdentity, signer)
@@ -484,10 +489,12 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
         if (present) {
           need(present.dist.integrity === p.packageIntegrity.stable && distTags().latest === p.formalVersion, 'stable recovery registry/latest integrity conflict; never republish/retag')
         } else {
-          // Re-read immediately before npm latest. An expired intent without any
-          // registry side effect is durably aborted, never reused after an outage.
+          checkStableTag(true)
+          // Abort only after both services confirm no side effect; uncertainty
+          // or contradictory GitHub evidence preserves the original intent.
           if (clock() - p.stableIntent.observedAt > FRESH_SMOKE) {
             need(distTags().latest === p.lastStable.version && registryStatus(p.formalVersion) === null, 'expired intent has ambiguous registry effect')
+            checkStableTag(true)
             persistEvent(release, state, 'stable-aborted', { formalAbsent: true, latest: p.lastStable.version, intentDigest: p.stableIntent.envelopeDigest }, identity, signer)
             throw new Error('stable intent expired; no registry side effect, new canary version/clock required')
           }
@@ -498,7 +505,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
           need(clock() - p.stableIntent.observedAt <= FRESH_SMOKE, 'final fresh evidence expired before publish')
           publishPackage({ file: pack.files.stable, version: p.formalVersion, tag: 'latest', token: env.NPM_TOKEN, run, env, beforePublish: () => {
             const final = production(ref)
-            checkStableTag()
+            checkStableTag(true)
             validateReleaseEnvelope(state, context(final, 'stable'))
             need(distTags().latest === p.lastStable.version, 'latest changed during publish registry lookup')
             need(clock() - p.stableIntent.observedAt <= FRESH_SMOKE, 'final fresh evidence expired at npm publish boundary')
