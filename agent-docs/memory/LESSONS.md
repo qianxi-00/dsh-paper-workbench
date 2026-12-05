@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-024：按 tag 查不到 draft 不代表发布不存在，恢复必须核对同一签名 tuple 的实际副作用
+- **Seen**：1（2026-12-05 stable run 47508985001；`scripts/test-release-safety.mjs`）
+- **现象**：formal npm 与不可变 tag 已写入后，控制器丢弃创建 draft 的 POST 返回值，再按 tag 查询；GitHub 的 tag 入口对 draft 返回 404，导致 `GitHub stable release identity conflict`，留下零资产草稿和未完成的 stable-intent。
+- **规避做法**：创建前及重启时完整分页读取受控 release 列表，拒绝同 tag 的多个候选或重复行，按经校验的 ID 读回同一 candidate 正文及 release 状态；POST 响应也单独验证。prod 身份仍由实际不可变 tag 解引用证明，`target_commitish` 不能替代。已有资产先核对名称唯一性和真实字节，仅补齐缺项，全部校验后才公开。已有匹配 npm 副作用通过原签名 intent 对账，保留满期、新鲜探针、来源和 payload 门禁；不能重发版本、移动 tag 或按无副作用过期 intent 重启灰度。通过公开 workflow 入口覆盖 draft 隐藏、部分上传、丢回执、跨页歧义及权限/服务错误，并交付冻结 trusted-main 的最小同源 patch；dev 修复通过不等于线上控制器已生效。
+
 ### L-019：附件完成不代表请求仍有效，排队中的 focus 也要在执行时检查原代次
 - **Seen**：1（2026-12-05 #115；`scripts/test-native-workbench.mjs`）
 - **现象**：框选截图经本地 `conv.attach` 返回后直接刷新旧 focus 并提交；同会话切篇或会话 A→B→A 时，底层 session ID 校验仍放行。只补附件回包校验还会漏掉 focus RPC 等待、排队执行以及 prepare 期间关闭重开的窗口。
