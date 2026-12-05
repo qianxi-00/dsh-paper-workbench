@@ -9,6 +9,35 @@
 
 ## 活跃教训记录
 
+### L-028：按 tag 查不到 draft 不代表发布不存在，恢复必须核对同一签名 tuple 的实际副作用
+- **Seen**：1（2026-12-05 stable run 47508985001；`scripts/test-release-safety.mjs`）
+- **现象**：formal npm 与不可变 tag 已写入后，控制器丢弃创建 draft 的 POST 返回值，再按 tag 查询；GitHub 的 tag 入口对 draft 返回 404，导致 `GitHub stable release identity conflict`，留下零资产草稿和未完成的 stable-intent。
+- **同任务 QA 返工（#135，不重复累计 Seen）**：registry 的 E404/旧 latest 不能推翻已验证的正式 tag/draft。跨服务证据矛盾或查询不确定时，在任何 abort/重新 publish 前保守停止，保留原 signed intent 与每条历史的字节；同次调用已确认的副作用不因后续缺失读回而遗忘。只有两边均明确无副作用才保留原过期 abort；一致副作用恢复仍复用原 intent。回归从公开 workflow 自然制造首资产中断，再推进 72h 注入 registry 矛盾，覆盖 tag-only、不确定查询、恢复后幂等与真正无副作用过期控制。annotated-tag 正向夹具应在真实创建阶段生成正式 tag，不能预置正式 tag 又将场景称为无副作用。
+- **规避做法**：创建前及重启时完整分页读取受控 release 列表，拒绝同 tag 的多个候选或重复行，按经校验的 ID 读回同一 candidate 正文及 release 状态；POST 响应也单独验证。prod 身份仍由实际不可变 tag 解引用证明，`target_commitish` 不能替代。已有资产先核对名称唯一性和真实字节，仅补齐缺项，全部校验后才公开。已有匹配 npm 副作用通过原签名 intent 对账，保留满期、新鲜探针、来源和 payload 门禁；不能重发版本、移动 tag 或按无副作用过期 intent 重启灰度。通过公开 workflow 入口覆盖 draft 隐藏、部分上传、丢回执、跨页歧义及权限/服务错误，并交付冻结 trusted-main 的最小同源 patch；dev 修复通过不等于线上控制器已生效。
+
+
+### L-027：来源身份相等之前必须先验证双方格式，全部页通过后再评分
+- **Seen**：1（2026-12-05 #53；`scripts/quality/test_cli.py`）
+- **现象**：gold与prediction同为`not-a-sha256`时，非空与相等检查放行，公开CLI仍exit 0、`evaluated`并输出CER。只检查gold会漏掉prediction入口；在逐页计分时才校验后页，也会先执行前页评分。
+- **规避做法**：在既有页索引阶段共用字符串/64位ASCII hex校验，全部gold和已提供prediction页通过后才计分；保留逐字身份比较与缺预测页惩罚。公开CLI及主校验入口覆盖短长、非hex、Unicode、空白、非字符串、缺失和后页坏值，检查错误不含评分；用合法大小写、大小写mismatch和正常指标作对照。格式校验不认证PDF字节或人工身份，无PDF输入的工具必须明示该边界。将既有质量CLI套件接入默认测试与CI，避免专项回归长期游离。
+
+### L-026：npm 配置探针的临时路径也可能触发上游凭据脱敏
+- **Seen**：1（2026-12-05 #128 独立 QA 返工；`scripts/test-release-safety.mjs`）
+- **现象**：Node 24.20.0 附带的 npm 11.19.0 在 `config get cache` 中以 `redact(value) !== value` 判定私密配置；隔离 TEMP 含标准带连字符 UUID 时，`@npmcli/redact` 的 UUID 规则使正常缓存路径被拒，真实子进程 exit 1，stderr 为 `The cache option is protected, and cannot be retrieved in this way`。只改变 TEMP 的普通路径、UUID 路径、同值去连字符路径、普通路径对照依次为 0/1/0/0；成功时受控缓存已被 finally 清除。
+- **规避做法**：仓外验证器为全新隔离根使用不含 UUID 格式的随机十六进制后缀，仍隔离 DATA/HOME/USERPROFILE/APPDATA/LOCALAPPDATA/TEMP/TMP；保持真实 npm、原版路径及清理断言、默认并发和超时。先保存真实 status/signal/error/stdout/stderr 与路径，再作单变量因果对照，不能以刷绿全套、跳过断言或接受 exit 1 代替修正。此结论只解释该 npm 配置探针，不解释同期 PDF 桥首次取消竞态，也不声称修复了上游 npm。
+
+### L-025：单页几何契约必须在选区快照里保留跨页拒绝状态
+- **Seen**：1（2026-12-05 #128；`scripts/test-reader-bridge.mjs`）
+- **现象**：原文 Range 的全部矩形按起始页归一化，后续页被夹到 `y=1`，强制最小高度又产生越界；菜单仍经真实 notes RPC 保存并提示成功。按钮点击时重取 live Range 还可能覆盖菜单原选区的几何身份。
+- **规避做法**：沿用单页笔记契约，在共享捕获入口核对 Range 两端的页面，将跨页拒绝状态随菜单快照传递，保存前提示分别划选且零写入；边缘矩形不能以最小尺寸突破页界。回归使用完整阅读器事件、真实 notes.save/get、新进程读回与重开渲染，覆盖正反向、选择收起/改变、近页底、过短文本、既有备注和高亮；真实浏览器和 DSH 验证分别报告。
+
+本任务首次同步 `dev` 时，上游 L-021 / L-022 已分别用于输入法与重译恢复教训；本任务几何与 npm 路径教训改为上游未用的 L-025 / L-026，保留各自原始证据和 Seen，不合并不同根因。
+
+### L-024：分页只能推进本页预算能够返回的来源，不能先双取再截断
+- **Seen**：1（2026-12-05 #21；`scripts/test-search-pagination.mjs`）
+- **现象**：普通双源检索 `limit=1` 仍各取一条并推进两个来源的位置，聚合截断后另一来源的独有结果永久不可达。四条互不重复的假上游结果通过真实 `searchOnlinePage` 翻到 exhausted 只返回两条，旧有偶数预算和 Feed 轮转测试未覆盖此路径。
+- **规避做法**：复用 Feed 的有界来源轮转思路，预算不足以同时容纳两源时只请求本轮来源；未请求或失败的来源不推进，耗尽来源让位。cursor 只携带有界调度位置并校验范围，保留查询/来源/页大小绑定，不落盘未入库结果、不缓存剩余结果。回归从公开函数遍历至终止，逐页核对预算及最终可达集合，覆盖奇偶预算、空源、单源、跨源重复及两种来源各自失败后恢复。默认 UI 的 100 条批量、真实 DSH、真实上游数据与线上发生率需分别取证；合成小批量夹具不证明这些场景受影响。
+
 ### L-019：附件完成不代表请求仍有效，排队中的 focus 也要在执行时检查原代次
 - **Seen**：1（2026-12-05 #115；`scripts/test-native-workbench.mjs`）
 - **现象**：框选截图经本地 `conv.attach` 返回后直接刷新旧 focus 并提交；同会话切篇或会话 A→B→A 时，底层 session ID 校验仍放行。只补附件回包校验还会漏掉 focus RPC 等待、排队执行以及 prepare 期间关闭重开的窗口。

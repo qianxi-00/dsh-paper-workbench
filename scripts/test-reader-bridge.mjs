@@ -683,6 +683,84 @@ const ids = items => Array.from(items, item => item.id).sort()
 
 try {
   for (const meta of [paper, other]) await store.addPaper({ ...meta, srcPath: '' })
+  // fingerprint: reader-pdf-cross-page-highlight-normalized-to-start-page
+  for (const scenario of ['forward', 'backward', 'collapsed-forward', 'collapsed-backward', 'changed-selection', 'single', 'bottom', 'tiny-edge', 'outside']) {
+    await check(`original-page highlight geometry and real persistence: ${scenario}`, async () => {
+      const existing = { page: 2, text: 'Existing highlight', note: 'Keep this note', color: 'yellow', rects: [{ x: .2, y: .2, w: .3, h: .02 }] }
+      await annotationApi['notes.save']({ id: paper.id, highlights: [existing] })
+      const before = JSON.stringify(await annotationApi['notes.get']({ id: paper.id }))
+      const cross = !['single', 'bottom', 'tiny-edge', 'outside'].includes(scenario)
+      let writes = 0, prompts = 0
+      const pendingSaves = []
+      const f = await fixture(undefined, async (url, init = {}) => {
+        const method = String(url).split('/api/')[1], args = init.body ? JSON.parse(init.body) : {}
+        if (method === 'library.get') return response({ meta: { ...paper, hasText: true }, notes: await annotationApi['notes.get']({ id: args.id }) })
+        if (method === 'notes.save') { writes++; const pending = annotationApi[method](args); pendingSaves.push(pending); return response(await pending) }
+      })
+      f.window.prompt = () => { prompts++; return 'New selection note' }
+      await f.open()
+      assert.deepEqual(f.api.state.current.notes.highlights, [existing], 'open must load the existing real notes')
+      await f.document.querySelector('[data-tab="page"]').emit('click'); await f.settle()
+      const wraps = [1, 2].map(page => f.document.querySelector(`.page-wrap[data-page="${page}"]`))
+      const spans = wraps.map((wrap, index) => {
+        wrap.getBoundingClientRect = () => ({ left: 30, top: 100 + index * 820, width: 600, height: 800, right: 630, bottom: 900 + index * 820 })
+        const span = new Element('span', `Synthetic page ${index + 1} text`)
+        wrap.querySelector('.pdf-text-layer').append(span); return span
+      })
+      const text = cross ? 'first page ending second page beginning' : 'Complete single page selection'
+      const top = scenario === 'outside' ? 901 : scenario === 'tiny-edge' ? 899.5 : scenario === 'bottom' || cross ? 870 : 180
+      const first = { left: 90, top, width: 120, height: 16 }
+      const range = { startContainer: spans[0], endContainer: cross ? spans[1] : spans[0], startOffset: 0, endOffset: 12,
+        getClientRects: () => cross ? [first, { left: 90, top: 940, width: 150, height: 16 }] : [first],
+        getBoundingClientRect: () => ({ left: 90, top, width: 150, height: 16 }), intersectsNode: () => false }
+      const selection = { rangeCount: 1, anchorNode: scenario.includes('backward') ? spans[1] : spans[0], focusNode: scenario.includes('backward') ? spans[0] : spans[cross ? 1 : 0], toString: () => text, getRangeAt: () => range }
+      f.window.getSelection = () => ({ ...selection, toString: () => 'x' })
+      await f.document.emit('mouseup', { target: spans[0] })
+      assert.equal(f.document.querySelector('.floating-menu'), null, 'short selection offers no save')
+      assert.equal(writes, 0)
+      f.window.getSelection = () => selection
+      await f.document.emit('selectionchange')
+      await f.document.emit('mouseup', { target: spans[cross ? 1 : 0] })
+      const button = f.button('高亮')
+      if (scenario.startsWith('collapsed') || !cross) f.window.getSelection = () => null
+      if (scenario === 'changed-selection') f.window.getSelection = () => ({ ...selection, getRangeAt: () => ({ ...range, endContainer: spans[0], getClientRects: () => [first] }) })
+      await f.document.emit('selectionchange')
+      await button.emit('click'); await Promise.all(pendingSaves); await f.settle()
+      f.window.getSelection = () => null
+      await f.document.emit('selectionchange'); await f.settle()
+      const saved = await annotationApi['notes.get']({ id: paper.id })
+      if (cross || scenario === 'outside') {
+        assert.equal(writes, 0, 'rejected geometry must never call notes.save')
+        assert.equal(prompts, 0, 'refuse before asking for a note')
+        assert.match(f.toast.textContent, /跨页|页面.*重新划选/)
+        assert.doesNotMatch(f.toast.textContent, /已保存/)
+        assert.equal(JSON.stringify(saved), before, 'rejection leaves existing notes byte-equivalent')
+      } else {
+        assert.equal(writes, 1); assert.equal(prompts, 1)
+        assert.equal(f.requests.findLast(r => r.url.endsWith('/notes.save')).args.highlights.length, 2, 'UI submits old and new highlights')
+        assert.equal(saved.highlights.length, 2)
+        assert.equal(saved.highlights[1].text, text)
+        assert.equal(saved.highlights[1].note, 'New selection note')
+        assert.equal(saved.highlights[1].page, 1)
+        assert.equal(saved.highlights[1].rects[0].y, (top - 100) / 800)
+        assert.match(f.toast.textContent, /已保存高亮/)
+        assert.equal(f.document.querySelector('.page-wrap[data-page="1"]').querySelectorAll('.hl').length, 1)
+      }
+      assert.deepEqual(saved.highlights[0], existing)
+      assert.ok(saved.highlights.every(h => h.rects.every(r => Number.isFinite(r.x + r.y + r.w + r.h) && r.x >= 0 && r.y >= 0 && r.x < 1 && r.y < 1 && r.w > 0 && r.h > 0 && r.x + r.w <= 1 && r.y + r.h <= 1)))
+      // A fresh process must see the same notes through the public RPC, without the UI cache.
+      const { spawnSync } = await import('node:child_process')
+      const { childEnvironment } = await import('./loop/env.mjs')
+      const env = childEnvironment({})
+      Object.assign(env, { DSH_PAPER_WORKBENCH_DATA: dataRoot, PYTHONUTF8: '1', PB_FORCE_SYNTH_SAMPLE: '1', PADDLE_OCR_TOKEN: '' })
+      const restart = spawnSync(process.execPath, ['--input-type=module', '-e', `import {createApi} from ${JSON.stringify(new URL('../lib/index.js', import.meta.url).href)}; console.log(JSON.stringify(await createApi()['notes.get']({id:'paper-a'})))`], { env, encoding: 'utf8', shell: false, windowsHide: true, timeout: 15000 })
+      assert.equal(restart.status, 0, restart.stderr)
+      assert.deepEqual(JSON.parse(restart.stdout), saved)
+      await f.open(); await f.document.querySelector('[data-tab="page"]').emit('click'); await f.settle()
+      assert.equal(f.document.querySelector('.page-wrap[data-page="2"]').querySelectorAll('.hl').length, 1, 'existing highlighter survives reopen')
+      assert.equal(f.document.querySelector('.page-wrap[data-page="1"]').querySelectorAll('.hl').length, cross || scenario === 'outside' ? 0 : 1)
+    })
+  }
   // fingerprint: reader-annotation-content-hash-conflates-distinct-occurrences
   const model = await import('../lib/doc.js')
   const shared = 'The measured accuracy is 91 percent.'
