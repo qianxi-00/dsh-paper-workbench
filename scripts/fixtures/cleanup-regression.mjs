@@ -57,6 +57,11 @@ function fixture(transform = value => value) {
     if (String(cmd).toLowerCase().includes('orca')) {
       if (args[0] === 'bot' && args[1] === 'list') return result(0, JSON.stringify({ ok: true, result: { bots: nativeBots, unreachable: [] } }))
       if (args[0] === 'bot' && args[1] === 'chats') return result(0, JSON.stringify({ ok: true, result: { bot: args[3], chats: nativeChats } }))
+      if (args[0] === 'worktree' && args[1] === 'show') {
+        const id = args[3].slice(3)
+        return result(0, JSON.stringify({ ok: true, result: { worktree: { id, repoId: REPO_ID, hostId: 'local', path: repo,
+          parentWorktreeId: null, workspaceLineage: args[3].includes('legacy-proof') ? null : undefined, parent: null } } }))
+      }
       if (args.includes('worker-list')) return result(0, JSON.stringify({ ok: true, result: { workers: [] } }))
       if (args[0] === 'worktree' && args[1] === 'ps') {
         if (queryFailure) return result(1, '', 'runtime unavailable')
@@ -126,6 +131,10 @@ function nativeFixture(mode = '', role = 'leader') {
     if (mode === 'missing-home-path') delete home.path
     if (mode === 'cross-repo') { home.botHome = false; home.repoId = 'other-repo' }
     if (mode === 'missing-owner') delete snapshot.result.worktrees[0].bot
+    if (mode === 'legacy-unowned') {
+      delete snapshot.result.worktrees[0].bot
+      snapshot.result.worktrees[0].worktreeId = `${REPO_ID}::legacy-proof`
+    }
     if (mode === 'lost-session') home.agents[0].orcaSessionId = 'unknown-chat'
     if (mode === 'unknown-agent') home.agents.push({ state: 'unknown' })
     if (mode === 'omitted-host') snapshot.result.hostScope.omittedHostIds.push('paired')
@@ -134,7 +143,7 @@ function nativeFixture(mode = '', role = 'leader') {
     if (mode === 'new-ownership' && snapshots > 1) snapshot.result.worktrees.find(row => row.path === f.wt).bot = bot.name
     return snapshot
   })
-  f.set({ nativeBots: [{ id: mode === 'wrong-bot-id' ? 'unknown-bot' : bot.id, name: bot.name }],
+  f.set({ nativeBots: [{ id: mode === 'wrong-bot-id' ? 'unknown-bot' : bot.id, name: bot.name, linked: [] }],
     nativeChats: mode === 'no-membership' ? [] : [nativeId, 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee'].map(id => ({ id, closed: false, self: id === nativeId })) })
   f.state.activeSessions.guard = { sessionId: 'guard', role: mode === 'forged-role' ? 'unknown-role' : role, roundId: 'native-round', worktree: null, nativeBinding: binding }
   return { ...f, binding, nativeId }
@@ -158,6 +167,12 @@ for (const mode of ['missing-host', 'missing-home-path', 'cross-repo', 'missing-
 
 test('cleanup #134 native: parallel proven home chats do not freeze unrelated resources', () => {
   const f = nativeFixture('parallel')
+  try { assert.equal(f.run(false).plan.removeWorktrees.length, 1); f.remains() }
+  finally { f.close() }
+})
+
+test('cleanup #134 native: legacy unowned workspace requires native null lineage and complete link proof', () => {
+  const f = nativeFixture('legacy-unowned')
   try { assert.equal(f.run(false).plan.removeWorktrees.length, 1); f.remains() }
   finally { f.close() }
 })

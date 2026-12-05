@@ -229,11 +229,27 @@ function nativeScopes(snapshot) {
     need(expected && typeof sessionId === 'string' && sessionId.length > 0, 'Unknown native guard role/session')
     need(snapshot && Array.isArray(snapshot.hostScope?.hostIds) && snapshot.hostScope.hostIds.length === 1
       && snapshot.hostScope.hostIds[0] === 'local' && snapshot.hostScope.omittedHostIds.length === 0, 'Native scope host snapshot incomplete')
-    need(snapshot.worktrees.every(row => row.hostId === 'local' && (row.repoId !== REPO_ID
-      || (Object.hasOwn(row, 'bot') && (row.bot === null || typeof row.bot === 'string')))), 'Native scope ownership snapshot incomplete')
     bots ??= read(['bot', 'list', '--json'])
     need(Array.isArray(bots.bots) && Array.isArray(bots.unreachable) && bots.unreachable.length === 0
       && bots.bots.filter(bot => bot.id === expected.id && bot.name === expected.name).length === 1, 'Native Bot identity mismatch or inventory incomplete')
+    for (const row of snapshot.worktrees) {
+      need(row.hostId === 'local', 'Native scope host mapping incomplete')
+      if (row.repoId !== REPO_ID) continue
+      // Legacy unowned rows omit `bot`. Absence alone is not proof: require the
+      // detailed native parent/lineage nulls and a complete explicit link inventory.
+      if (!Object.hasOwn(row, 'bot')) {
+        const detail = read(['worktree', 'show', '--worktree', `id:${row.worktreeId}`, '--json'])
+        const wt = detail.worktree
+        need(wt?.id === row.worktreeId && wt.repoId === REPO_ID && wt.hostId === 'local'
+          && typeof wt.path === 'string' && norm(wt.path) === norm(row.path) && detail.botOwned !== true
+          && wt.parentWorktreeId === null && wt.workspaceLineage === null && wt.parent === null
+          && bots.bots.every(bot => Array.isArray(bot.linked) && bot.linked.every(link => typeof link === 'string')
+            && !bot.linked.includes(row.worktreeId)), 'Native scope ownership snapshot incomplete')
+        row.bot = null
+      }
+      need(row.bot === null || bots.bots.some(bot => bot.name === row.bot
+        && Object.values(ROLE_BOTS).some(expected => expected.id === bot.id && expected.name === bot.name)), 'Native scope Bot owner unknown')
+    }
     if (!memberships.has(role)) memberships.set(role, read(['bot', 'chats', '--bot', expected.name, '--all', '--json']))
     const membership = memberships.get(role)
     need(membership.bot === expected.name && Array.isArray(membership.chats)
