@@ -131,7 +131,7 @@ async function fixture(options = {}) {
     removeEventListener(type, callback) { listeners.get(type)?.delete(callback) },
     __ModuleLoader__: { load(definition) { exported = definition.factory(() => React) } },
   }
-  vm.runInNewContext(source, { window, fetch, URL, File: globalThis.File, Blob: globalThis.Blob, btoa: globalThis.btoa, console, ResizeObserver: class { observe() {} disconnect() {} } }, { filename: 'lib/client.js' })
+  vm.runInNewContext(source, { window, fetch, URL, File: globalThis.File, Blob: globalThis.Blob, btoa: globalThis.btoa, atob: globalThis.atob, console, ResizeObserver: class { observe() {} disconnect() {} } }, { filename: 'lib/client.js' })
   exported.apply({ get: name => services[name], plugin: definition => definition.apply({ slots, effect: callback => callback() }) })
   assert.equal(typeof Workbench, 'function', 'apply must register the real main Workbench')
   async function settle() {
@@ -447,4 +447,154 @@ await check('legacy [p.N] citations route to unequivocally associated paper and 
   })
 })
 
+// #115: exercise the complete Workbench at the actual attachment/focus await boundaries.
+const cropPaperB = { ...reader, id: 'paper-b', title: 'Paper B', revision: 'r-b' }
+const crop = { name: 'synthetic-crop.png', mime: 'image/png', dataBase64: Buffer.from('synthetic image; no decoder or real upload').toString('base64') }
+async function cropScenario({ mode = 'local', boundary = 'attachment', transition = 'none', attachFailure = false, scopeFailure = false } = {}) {
+  const gate = deferred(), entered = deferred()
+  let armed = false, attachments = 0, scopeLost = false
+  const focus = []
+  const chats = conversations.map(conv => ({ ...conv, paperIds: [reader.id, cropPaperB.id], attachments: [] }))
+  const options = {
+    rpc: async (method, args, fallback) => {
+      if (method === 'conv.list') return { items: chats, activeId: 'a' }
+      if (method === 'library.list') return { items: [reader, cropPaperB] }
+      if (method === 'session.prepare' && armed && boundary === 'prepare') {
+        armed = false
+        entered.resolve()
+        await gate.promise
+      }
+      if (method === 'paper.context.set') {
+        focus.push(args)
+        if (armed && (boundary === 'first-focus' || boundary === 'attachment-focus' && attachments > 0)) {
+          armed = false
+          entered.resolve()
+          await gate.promise
+        }
+        return { paperContext: args, scope: { available: !(scopeLost || scopeFailure && attachments > 0), reason: 'synthetic scope unavailable' } }
+      }
+      if (method === 'conv.attach') {
+        attachments++
+        if (boundary === 'attachment') { entered.resolve(); await gate.promise }
+        if (attachFailure) throw new Error('Synthetic local attachment write failure')
+        return { conversation: chats[0], attachment: { name: args.name } }
+      }
+      return fallback(method, args)
+    },
+  }
+  if (mode !== 'local') options.fileUpload = uploads => ({
+    async upload(sessionId, file, name) {
+      uploads.push({ sessionId, name, size: file.size })
+      if (boundary === 'upload') { entered.resolve(); await gate.promise }
+      return mode === 'native' ? { ok: true, value: { receiptId: 'synthetic-receipt', file: { name } } } : { ok: true, value: {} }
+    },
+  })
+  const f = await fixture(options)
+  try {
+    await f.receive({ type: 'reader-state', paper: reader })
+    armed = true
+    await f.ask('crop-q', 'Explain the synthetic figure.', { attachment: crop })
+    if (transition !== 'none') {
+      let timeout
+      try {
+        await Promise.race([entered.promise, new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('attachment/focus seam not reached')), 1000) })])
+      } finally { clearTimeout(timeout) }
+      assert.equal(f.prompts.length, 0, 'must wait at the intended seam before transitioning')
+      if (transition === 'paper' || transition === 'paper-aba') await f.receive({ type: 'reader-state', paper: cropPaperB })
+      if (transition === 'paper-aba') await f.receive({ type: 'reader-state', paper: reader })
+      if (transition === 'conversation' || transition === 'aba') await f.choose('b')
+      if (transition === 'aba') await f.choose('a')
+      if (transition === 'close' || transition === 'reopen') await f.receive({ type: 'native-toggle' })
+      if (transition === 'reopen') await f.receive({ type: 'native-toggle' })
+      if (transition === 'unmount') await f.dispose()
+      if (transition === 'scope') scopeLost = true
+      if (transition === 'page' || transition === 'scope') await f.receive({ type: 'reader-state', paper: { ...reader, page: 2 } })
+    }
+    const focusBeforeCompletion = focus.length
+    gate.resolve()
+    await f.settle()
+    const rejected = !['none', 'page'].includes(transition) || attachFailure || scopeFailure
+    assert.equal(f.prompts.length, rejected ? 0 : 1, 'stale/failed requests never prompt; normal requests send exactly once')
+    assert.equal(f.submissions.length, rejected ? 0 : 1, 'rejection precedes optimistic submission')
+    if (transition === 'unmount') assert.equal(f.result('crop-q'), undefined, 'unmounted iframe gets no result')
+    else assert.equal(f.result('crop-q')?.ok, !rejected, 'bridge result reports the actual outcome')
+    if (!rejected) {
+      assert.equal(f.prompts[0].sessionId, 'session-a')
+      assert.equal(f.prompts[0].requestId, f.submissions[0].requestId)
+      assert.equal(attachments, mode === 'native' ? 0 : 1)
+      if (mode === 'native') assert.equal(f.prompts[0].content[0].receiptId, 'synthetic-receipt')
+      // Replaying the same reader request must never resend an accepted message.
+      await f.ask('crop-q', 'Explain the synthetic figure.', { attachment: crop })
+      assert.equal(f.prompts.length, 1)
+    }
+    if (attachFailure) assert.match(f.result('crop-q').message, /Synthetic local attachment write failure/)
+    if (scopeFailure || scopeLost) assert.match(f.result('crop-q').message, /上下文|范围/)
+    if (transition === 'paper') {
+      assert.equal(focus.at(-1)?.paperId, cropPaperB.id, 'new paper focus survives late completion')
+      if (boundary === 'attachment' || boundary === 'upload') assert.equal(focus.length, focusBeforeCompletion, 'late completion cannot enqueue an old focus')
+    }
+    assert.ok(f.references.every(record => record.cancels === 0), 'never cancel the background Agent')
+    if (transition === 'close' || transition === 'unmount') assert.ok(f.references.every(record => record.releases === 1), 'each retained view releases once')
+  } finally { gate.resolve(); await f.dispose() }
+}
+const cropCases = [
+  ...['local', 'native', 'empty-receipt'].map(mode => ({ mode })),
+  { attachFailure: true },
+  { scopeFailure: true },
+  { mode: 'empty-receipt', scopeFailure: true },
+  { transition: 'page' },
+  { mode: 'native', boundary: 'upload', transition: 'page' },
+  { mode: 'native', boundary: 'upload', transition: 'scope' },
+  { mode: 'empty-receipt', boundary: 'upload', transition: 'scope' },
+]
+for (const transition of ['paper', 'paper-aba', 'conversation', 'aba', 'close', 'reopen', 'unmount']) {
+  for (const mode of ['local', 'empty-receipt']) cropCases.push({ mode, transition })
+  cropCases.push({ mode: 'native', boundary: 'upload', transition })
+  cropCases.push({ mode: 'empty-receipt', boundary: 'upload', transition })
+  for (const boundary of ['prepare', 'first-focus', 'attachment-focus']) cropCases.push({ boundary, transition })
+}
+const cropFailures = []
+for (const options of cropCases) {
+  const name = 'crop context ' + JSON.stringify(options)
+  try { await check(name, () => cropScenario(options)) }
+  catch (error) { cropFailures.push(error); console.error('FAIL  ' + name + ': ' + error.message) }
+}
+if (cropFailures.length) throw new AggregateError(cropFailures, `${cropFailures.length} crop context scenarios failed`)
+
+await check('a crop focus waiting in the shared queue checks context before making its RPC', async () => {
+  const gate = deferred()
+  let hold = false
+  await withFixture({ rpc: async (method, args, fallback) => {
+    if (method === 'paper.context.set' && hold) { hold = false; await gate.promise }
+    return fallback(method, args)
+  } }, async f => {
+    try {
+      await f.receive({ type: 'reader-state', paper: reader })
+      hold = true
+      await f.receive({ type: 'reader-state', paper: { ...reader, page: 2 } })
+      await f.ask('queued-crop', 'queued screenshot question', { sectionId: 'crop-only-focus', attachment: crop })
+      await f.receive({ type: 'reader-state', paper: cropPaperB })
+      gate.resolve()
+      await f.settle()
+      assert.equal(f.result('queued-crop')?.ok, false)
+      assert.equal(f.prompts.length, 0)
+      assert.equal(f.calls.some(call => call.method === 'paper.context.set' && call.args.sectionId === 'crop-only-focus'), false, 'stale queued focus never reaches the backend')
+    } finally { gate.resolve() }
+  })
+})
+
+await check('an unconfirmed crop prompt is not retried after the host may have accepted it', async () => {
+  await withFixture({
+    fileUpload: () => ({ upload: async () => ({ ok: true, value: { receiptId: 'synthetic-receipt' } }) }),
+    prompt: async () => { throw new Error('Synthetic acknowledgement lost after acceptance') },
+  }, async f => {
+    await f.receive({ type: 'reader-state', paper: reader })
+    await f.ask('uncertain-crop', 'Explain figure.', { attachment: crop })
+    await f.ask('uncertain-crop', 'Explain figure.', { attachment: crop })
+    assert.equal(f.prompts.length, 1)
+    assert.equal(f.submissions.length, 1)
+    assert.equal(f.result('uncertain-crop')?.ok, false)
+    assert.ok(f.references.every(record => record.cancels === 0))
+  })
+})
 console.log(`\nPASS ${passed} / FAIL 0`)
