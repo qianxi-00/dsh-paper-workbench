@@ -1789,6 +1789,11 @@ function paintLiveChat(message) {
   if (list) list.scrollTop = list.scrollHeight
 }
 
+function isChatSubmitKey(event) {
+  // Some IMEs finish composition before the confirming keydown, leaving only 229.
+  return event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229
+}
+
 function sendChatDraft() {
   const text = String(state.chat.draft || '').trim()
   if (!text) return
@@ -5053,7 +5058,7 @@ function renderChat() {
       state.chat.draft = event.target.value
     },
     onkeydown: (event) => {
-      if (event.key === 'Enter' && !event.shiftKey) {
+      if (isChatSubmitKey(event)) {
         event.preventDefault()
         sendChatDraft()
       }
@@ -8662,7 +8667,7 @@ function renderSessionChat(aside) {
       state.chat.draft = event.target.value
     },
     onkeydown: (event) => {
-      if (event.key === 'Enter' && !event.shiftKey) {
+      if (isChatSubmitKey(event)) {
         event.preventDefault()
         const text = state.chat.draft
         state.chat.draft = ''

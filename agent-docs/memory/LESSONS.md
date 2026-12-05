@@ -111,3 +111,8 @@
 - **Seen**：1（2026-12-05 #54；`scripts/install.sh`、`scripts/test-release-safety.mjs`）
 - **现象**：Bash 安装器只检查剩余参数数量，将 `--profile --dry-run` 的预览标志吞为 profile 名称，进入真实下载流程；`--version`、`--dsh-home` 的同型解析也存在相同缺口。
 - **规避做法**：在三个分离值分支共用缺值检查，空值或以 `-` 开头的下一项在环境探测和副作用前 exit 2；保留等号形式、位置版本及合法 dry-run。回归执行真实入口，先逐项核对 PATH 替身确实命中（Git Bash 使用 `/c/...` 路径），再记录命令调用与临时 HOME、显式 DSH_HOME、暂存目录的清单和文件 SHA-256；仅有退出码或替身文件存在不能证明没有真实下载。
+
+### L-021：聊天 Enter 发送要先判定输入法边界，再取消默认行为和清草稿
+- **Seen**：1（2026-12-05 #117；`scripts/test-reader-bridge.mjs`）
+- **现象**：两个独立聊天 textarea 只判断 Enter 与 Shift，输入法确认候选词时提前提交、清空草稿并重建节点；`compositionend` 先于确认 keydown 时，`isComposing` 可能为 false，但 `keyCode` 仍为 229。
+- **规避做法**：两处发送回调复用无状态按键判断，同时排除 `isComposing` 和 `keyCode === 229`，在判定后才 preventDefault 与进入原发送流程，避免新增“吞下一次 Enter”的状态。回归从完整应用渲染的真实节点输入，核对两模式的请求次数、完整文本、草稿、节点身份及默认行为，并验证继续编辑后普通 Enter、Shift+Enter、字母键和按钮对照。DOM/VM 自动检查不代表真实 Windows IME 或 DSH 宿主原生输入框验收。
