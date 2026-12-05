@@ -513,3 +513,14 @@
 | 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
 | --- | --- | --- | --- | --- |
 | `standalone-last-conversation-remove-keeps-live-stream` | OPEN | [#145](https://github.com/qianxi-00/dsh-paper-workbench/issues/145) | 独立/app移除末条对话后旧follow/seq未失效，空注册表下仍显示下一条消息；原DOM/VM+真实conv存储40PASS/4FAIL，cold1PASS，真实宿主未验 | 2026-12-06 |
+
+
+<!-- loop-open:open-20261205T213000Z -->
+
+## 2026-12-06 05:30 +08 Open（容量延期）
+
+- **轮次与固定基线**：`open-20261205T213000Z`，Leader chat `d1e468ce-3fed-4a56-ae1c-4daea8f136fd`，Orca「05:30 Open 巡检、去重与滚动账本」。本轮 fetch 后固定 `dev@f0fb65a00631e15499ee19ea9e4ad451369f292e`；[CI 47564882460](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47564882460) 的 macOS/Windows/Ubuntu × Node 20/22 六个原生 github-actions 作业均在精确 SHA 上 completed/success。主 checkout 的 tracked/untracked status 为空；开轮滚动分支为 `aff799cc52bff4ec903a676774a70e4dda9211a0`。
+- **并发决定：DEFERRED_CAPACITY**。Leader 入场守卫返回 `Concurrency cap reached (6/6); deferring leader to protect upstream 10-session limit`，随后状态快照仍有六个既有会话。本轮不启动 open-a/open-b，不创建 worker 守卫或占位 fingerprint，不抢占既有发布、开发及其他 Leader 槽。两路业务巡检均未执行，不记作 NO_NEW_FINDING、策略 INCOMPLETE 或已完成模块巡检；新增 Issue 为 0。
+- **去重上下文**：完整分页归档 145 条 GitHub Issue/PR 条目中的全部 60 张业务 Issue（52 OPEN / 8 CLOSED，19 张 fixed-in-dev，needs-human 为 0），另取 4 张开放 PR（#138/#139/#140/#141）的完整正文与 head/base；同时读取固定 dev 与开轮 agent/loop-memory 两分支的 open-ledger.md 和 LESSONS.md。上下文包含 #78 七项、#87、重复关闭 #122、在途 #134 与最新 #144/#145；没有新候选，未调用 dedupe 注册新指纹。既有 INCOMPLETE 原任务未重试，既有 Issue、PR、claim 与 checkpoint 归属不变。
+- **账本与教训**：仅在固定 `agent/loop-memory` 的本文件追加本轮行政记录并保留已有字节，不改业务源码、LESSONS、版本或 CHANGELOG。最近每日汇总 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，尚不足 24 小时，本轮不提 dev 汇总 PR；最早 `2026-12-06T09:06:45Z`（北京时间 17:06:45）且有新增内容时再评估。两支 LESSONS 最高 Seen 均为 2，没有 Seen ≥ 3 晋升项。
+- **证据与后续**：本轮证据位于 `~/loop/dsh-paper-workbench/open-20261205T213000Z/`，保存固定基线、完整分页事实、双分支四份记忆、精确 CI、容量决定与远端账本逐字节核验。本轮未创建任何执行 Bot 会话；收口仅按本 session ID 释放自身守卫（入场被拒绝，预期无槽可释放），不释放其他轮次守卫。下一次既有每小时半点 Open 按实时容量重新决定，行政归档不代表业务巡检完成。
