@@ -367,3 +367,13 @@
 - 最新实际参数：A rollout `rollout-2026-12-05T16-46-17-01a24561-f72f-7352-abcb-ac6d8c0be547.jsonl:44`，B rollout `rollout-2026-12-05T16-46-18-01a24561-f9bc-7823-b93f-cc8657cd8f48.jsonl:33`；二者指定model/xhigh，CLI0.174.0。
 - 未跑完整 npm test/posttest 或本轮六矩阵CI，未验真实浏览器/DSH、真实磁盘满/断电、跨进程并发写、用户文库、真实PDF质量、模型/OCR/Vault或外置SQL。A恢复仅paused checkpoint暂时读失败，B仅动态确证并发字段。合成故障不推导真实发生率。
 - 两路唯一guard均已释放且其他状态保留；Leader结束时释放自身guard。PR #123 最终QA/合入期间本轮仅外部保存草稿，保持滚动分支冻结；仅在唯一合入owner正式交付写入窗口后，由专属close Bot新chat追加。每日账本 PR 已有 #123，不重复新建。
+
+<!-- loop-open:open-20261205T093028Z -->
+
+## 2026-12-05 17:30 +08 Open（容量延期）
+
+- **轮次与固定基线**：`open-20261205T093028Z`，开轮 fetch 后锁定 `dev@99e856676057dd015b4204dc1c3a062907284ffa`；精确提交 CI run [47502536718](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47502536718) 的三系统 × Node 20/22 六项 check 均 completed/success。
+- **并发决定：DEFERRED_CAPACITY**。Leader 取得 guard 为5/6，Orca两次实时快照均显示5个working会话（3 close、1 close-release、1 leader），只余一个位置，无法并行启动两路。后续部分执行槽已释放而会话仍在working时，以实际并发的更保守值决定延期。本轮没有申请Open角色槽或启动open-a/open-b，不登记为NO_NEW_FINDING或策略INCOMPLETE，不更新模块巡检完成日期。
+- **去重资料与零建单**：归档54张全状态Issue（46 OPEN / 8 CLOSED；14张fixed-in-dev，needs-human标签当前0）完整正文与标签、开放PR125/127/130，以及dev与滚动分支a94c15f2d32f7c070d67eb7510de03209f3bc939两支open-ledger/LESSONS；两份账本内容一致、两份LESSONS内容一致。纳入#78全部七项、#87 fixed-in-dev、重复关闭#122、最近#131和已知#49执行阻塞。没有业务巡检或新候选，不注册占位fingerprint，本轮新增Issue 0张，既有Issue不变。
+- **账本与每日汇总**：PR [#123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 已于2026-12-05T09:06:45Z（北京时间17:06:45）合入dev，merge SHA与本轮基线相同；距离最近账本汇总不足24h，不新建每日PR。下一次最早在2026-12-06T09:06:45Z（北京时间12-06 17:06:45）且有新增内容时汇总。本轮延期段落交给16:30轮既有的专属close账本写入会话串行追加，保留其先前记录与其他所有文件；Leader须读回远端后才标记账本完成。两支LESSONS最高Seen=2，无Seen≥3晋升项。
+- **证据边界与接续**：本轮仅Leader状态/CI/资料核验，没有业务复现、业务修复或完整测试，不代表已检查出无问题；后续半点Open按当时容量和最新dev重新巡检。证据目录`~/loop/dsh-paper-workbench/open-20261205T093028Z/`；Leader chat b790c21c-b947-45b8-a898-dcf2b7bd29dd，Orca事项「17:30 Open 固定基线巡检与滚动账本同步」。本轮只释放本Leader槽，未创建Open worker槽；其他轮次guard/claim/worktree保留。
