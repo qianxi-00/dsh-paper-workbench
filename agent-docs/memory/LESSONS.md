@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-027：分步保存的失败分支必须阻止发布未提交草稿
+- **Seen**：1（2026-12-05 #131；`scripts/test-reader-bridge.mjs`）
+- **现象**：普通设置先提交，AI 三种兼容写法均在原子替换时失败；前端 catch 只提示错误，随后仍合入 AI 草稿、关闭表单并覆盖成完整成功提示，本地已生效值与 API/磁盘/冷读不一致。
+- **规避做法**：AI 最终失败时明确说明普通设置已保存并立即返回，保留原已生效 AI 值和重试草稿；仅在保存成功后发布草稿和执行成功收尾。复用 L-009 的提交点及冷读一致性检查，在真实按钮/API/store 路径合成 ENOSPC，同时覆盖故障解除后重试、三种兼容形状、模型/温度/并发边界和凭据保持/清除，不以 UI toast 或退出码单独证明持久化。
+
 ### L-026：npm 配置探针的临时路径也可能触发上游凭据脱敏
 - **Seen**：1（2026-12-05 #128 独立 QA 返工；`scripts/test-release-safety.mjs`）
 - **现象**：Node 24.20.0 附带的 npm 11.19.0 在 `config get cache` 中以 `redact(value) !== value` 判定私密配置；隔离 TEMP 含标准带连字符 UUID 时，`@npmcli/redact` 的 UUID 规则使正常缓存路径被拒，真实子进程 exit 1，stderr 为 `The cache option is protected, and cannot be retrieved in this way`。只改变 TEMP 的普通路径、UUID 路径、同值去连字符路径、普通路径对照依次为 0/1/0/0；成功时受控缓存已被 finally 清除。
