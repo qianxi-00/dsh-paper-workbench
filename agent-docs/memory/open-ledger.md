@@ -215,3 +215,16 @@
 
 - **汇总与教训**：最近账本汇总合并为 PR81，`mergedAt=2026-12-04T04:03:17Z`；本次收口距其不足 24 小时，只同步滚动分支，不另提 dev 汇总 PR。每日门槛最早 `2026-12-05T04:03:17Z`（北京时间 12:03:17）。两分支 LESSONS 最高 Seen=2，本轮没有 Seen≥3 晋升项。
 - **证据与后续**：Leader chat `33382137-c66c-4fb2-82e4-bd8f17a9c70f`；事项“完成 12月5日06:30 Open 巡检与去重记录”。证据目录 `C:/Users/15146/loop/dsh-paper-workbench/open-20261204T223222Z/`，A 正式报告 `open-a/report.md` / `integrity-after.json`，B 正式报告 `open-b/REPORT.md` / `dedupe.md` / `probe-results.json` / `guard-release-proof.json`，Leader 收口材料在 `closeout/`。A、B 预留槽均已释放，Leader 最终收口再释放自身槽；不释放其他轮次槽。#115 留待日常 Close 按优先级原子认领，未代写修复或进入发布流程。本轮行政收口，不表示 A 完成了巡检。
+
+<!-- loop-open:open-20261204T233041Z -->
+
+### 2026-12-04 23:30 UTC · open-20261204T233041Z（CST 12-05 07:30）
+
+- **固定基线**：开轮 fetch 锁定 `dev@885a28f5a94c91d12dd8d9abecad1cc8d3542788` / tree `76808b481496766753b3167ef8d258fb8b4f02b1`；收口再次 fetch 后仍一致。两个角色均以同一固定 Git archive 执行，不取在途 PR 源码；各自225/225个Git blob一致，执行前后SHA256差异0。
+- **专属会话与并发**：open-a 新chat `2be9af17-e6fe-4d35-9058-2a1560e8a1ca` / question `msg_72fc646deae1`，open-b 新chat `4f0a0350-1c20-414f-9f81-c8bfb461c4e1` / question `msg_5171b9757a09`。显式 `codex / xingchiapi/gpt-6.1-sol / xhigh`，Leader回读两个rollout第6、19行，预检及正式turn_context均xhigh。guard峰值6/6，没有裸worker或嵌套subagent；A/B均已通过原question正式回邮并分别释放本轮-a/-b槽。
+- **Open A：NO_NEW_FINDING**。限定日志生命周期、SSE订阅结束/取消、原生session引用和提交目标检查。原jobs55/55、session26/26、native-client6/6、native-workbench14/14，补充lifecycle10/10，5进程均exit0，共111通过。已知#30异步日志读/清失败只读排除，未重新复现；专项正常通过不表示#30已修复。首轮辅助脚本将Windows路径直接传给--import导致模块加载前ERR_UNSUPPORTED_ESM_URL_SCHEME，修正为file URL后才得到最终结果；原日志保留，不计为产品发现。A的local-only preload仅限制本地检查网络，非Close开发/QA验收证据。
+- **Open B：NO_NEW_FINDING**。完整原app.js+原DOM夹具经内存RPC接真实library API/store，4篇合成论文的addedAt倒序、分类分组、标题/标签/分类/arXiv/年份过滤、搜索临时折叠、分类新增/清空/移动、100字符放行/101字符拒绝、不存在论文拒绝、标签替换/清空及磁盘/index一致性，共20 PASS/0 FAIL/0 SKIP，包装器和业务进程均exit0。首轮跨VM数组deepEqual夹具错误造成7PASS/13FAIL，仅修比较归一化后复跑；没有产品修复，不把首轮失败登记为缺陷。标签通过真实API编辑再由原UI刷新，不声称存在独立标签编辑UI。
+- **全量去重与零建单**：起始46张全状态Issue/69张PR完整正文与两分支open-ledger/LESSONS均由两角色逐条读取，涵盖fixed-in-dev、needs-human、CLOSED及#78七项、#87。收口重读46张Issue/70张PR；Issue正文/状态/标签与初始相同，新增PR116仅处理已知#52。#109/PR111已合入dev；#26/PR112、#60/PR113及#49阻塞留原负责方，#114/#115不重复。两路均无新候选，不注册占位fingerprint，不调用写入dedupe，本轮新增Issue **0**；没有补造问题或续跑历史INCOMPLETE原任务。
+- **隔离与证据边界**：仅Windows/Node24.20.0，本轮无凭据白名单子环境，导入前隔离data/profile/temp并设置AGENTS第7节环境，网络尝试均0。A用内存传输/EventEmitter/AsyncIterator及假宿主，B用原DOM/VM和真实隔离store；未验真实HTTP socket/背压、真实DSH/浏览器、在线检索、延迟/并发/跨进程/崩溃恢复、真实PDF/Vault/外部DB、付费模型/OCR或其他OS/Node。没有运行完整npm test或本轮CI，131个通过检查仅归属所列断言，不等于两个模块全覆盖或独立QA。Leader只审核已有产物、哈希、身份和输出，不代跑业务测试。
+- **每日汇总**：最新账本合入PR81 `mergedAt=2026-12-04T04:03:17Z`，收口仍不足24h。仅同步固定滚动分支 `agent/loop-memory` 的此文件；最早 `2026-12-05T04:03:17Z`（CST 12:03:17）且有未汇总新增内容时再提1张汇总PR。两分支LESSONS最高Seen=2，无Seen≥3晋升项。
+- **行政收口**：Leader chat `081ae74c-37b3-4cb9-b711-f5fe357b7e1b`，Orca事项「07:30 Open 双路巡检、去重与滚动账本收口」。证据目录 `C:/Users/15146/loop/dsh-paper-workbench/open-20261204T233041Z/`，A/B各自REPORT、脚本/原输出/身份/guard凭据已保留，Leader `closeout/`保存最终去重清单、正式turn_context和角色产物SHA256核验。账本以文件blob作CAS写入并精确读回后完成事项，Leader最终释放自身槽；不触碰其他Close/QA/Release的guard/claim/worktree。
