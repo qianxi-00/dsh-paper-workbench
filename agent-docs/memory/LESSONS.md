@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-022：npm 配置探针的临时路径也可能触发上游凭据脱敏
+- **Seen**：1（2026-12-05 #128 独立 QA 返工；`scripts/test-release-safety.mjs`）
+- **现象**：Node 24.20.0 附带的 npm 11.19.0 在 `config get cache` 中以 `redact(value) !== value` 判定私密配置；隔离 TEMP 含标准带连字符 UUID 时，`@npmcli/redact` 的 UUID 规则使正常缓存路径被拒，真实子进程 exit 1，stderr 为 `The cache option is protected, and cannot be retrieved in this way`。只改变 TEMP 的普通路径、UUID 路径、同值去连字符路径、普通路径对照依次为 0/1/0/0；成功时受控缓存已被 finally 清除。
+- **规避做法**：仓外验证器为全新隔离根使用不含 UUID 格式的随机十六进制后缀，仍隔离 DATA/HOME/USERPROFILE/APPDATA/LOCALAPPDATA/TEMP/TMP；保持真实 npm、原版路径及清理断言、默认并发和超时。先保存真实 status/signal/error/stdout/stderr 与路径，再作单变量因果对照，不能以刷绿全套、跳过断言或接受 exit 1 代替修正。此结论只解释该 npm 配置探针，不解释同期 PDF 桥首次取消竞态，也不声称修复了上游 npm。
+
 ### L-021：单页几何契约必须在选区快照里保留跨页拒绝状态
 - **Seen**：1（2026-12-05 #128；`scripts/test-reader-bridge.mjs`）
 - **现象**：原文 Range 的全部矩形按起始页归一化，后续页被夹到 `y=1`，强制最小高度又产生越界；菜单仍经真实 notes RPC 保存并提示成功。按钮点击时重取 live Range 还可能覆盖菜单原选区的几何身份。
