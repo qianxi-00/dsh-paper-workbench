@@ -53,8 +53,11 @@
 
 ### L-014：清理必须证明会话静止、精确 HEAD 已合入及任务完成，失败后逐项记录实际副作用
 - **Seen**：2（2026-12-05 #107；2026-12-05 #134 独立 QA 回收与 guard 绑定）
+- **#134 残余开发（不重复累计 Seen）**：原生会话成员关系、`self` 或 `status` 返回的 live caller 不是当前进程认证；真实只读反例中，仅替换 session 环境值仍可读回另一个 live Bot 身份。没有验证过的正式调用者/guard 所有者证明时，拒绝补绑，现存或手造 `nativeBinding` 不能缩小保护，无路径 guard 和 Bot home 继续全局保留。保存反例后裁掉无效成功路径，不把受控替身转绿当作真实授权。可独立交付的清理仍要求创建/修改年龄均至少 30 分钟、完整开放 PR 分页及每次删除前重读；只有确无关联记录的已合入干净工作区可走正常无历史记录正例，本地删除失败必须停止远端删除。限定 PR 和独立 QA 不等于整个 #134 完成。
 - **独立 QA 生命周期**：QA 分支不等于开发 claim 分支，不能靠分支前缀或无 claim 推定任务结束。用同路径、精确 HEAD、`close-qa` 终态 checkpoint 的 issue 关联 `DONE` 开发 claim，同时核验相关 Loop 分支已合入；QA 写 checkpoint 不得覆盖开发分支或把 claim 完成。保留 QA 时也保护其关联开发分支，删除 QA 分支时再次核对本地/远端 tip 等于 checkpoint SHA。同 guard 重入必须校验原 session/role/round 后才更新已有绝对目录映射，省略路径不清空、不额外占槽。botHome/角色名无法证明全部执行路径，当前接口无证据时仍全局保留；不得用自报声明解除保护。
 - **#134 同任务 QA 返工（不重复累计 Seen）**：工作区注销不代表 checkpoint 失效。分支独立清理入口和执行前 freshPlan 必须核对同路径或同分支的全部记录，终态、SHA、issue、role、path 和 branch 一致才能授予删除资格；一条陈旧 DONE 不能覆盖未终态记录。claim 索引与内部 issue 不一致时不能提供完成证明，但索引仍指向的已知 Loop 引用必须保守保护。严格身份校验用于删除授权，宽松的已知引用关联用于保留，目录消失也不能抹掉后者。用真实临时 Git 的本地/远端 refs 覆盖孤立分支、冲突记录及计划后证据变化；原 QA FAIL 与新 head 的回归/CI 分别留证。
+- **残余开发的回归反馈**：每个分支删除前重读时，先处理依赖开发引用提供合入证明的 QA 引用；否则先删完开发本地/远端引用，会使后续 QA 失去证明而残留。不能通过缓存旧授权或放宽 `branchMerged` 绕过，保留原 attached/detached/orphan QA 正例断言验证顺序。
+- **冻结链首错反馈**：空 guard 会先被整份状态的记录校验拒绝，无法到达逐 guard 的诊断。保留该早期拒绝及全局保护，并在读取失败诊断中明确身份/角色未知；原冻结 Loop 首轮 100/101 的失败记录必须保留，不能放宽断言或用先前专项通过替代最终冻结验证。
 - **同任务返工（不重复累计 Seen）**：空闲 Orca 行缺 path 仍是未知身份，必须在共享快照入口拒绝，覆盖计划、执行前和执行后观察；不能用路径 `some()` 的 false 冒充已注销。工作区保留时，同路径 checkpoint 的全部已知 Loop 分支均应保护，不依赖 checkpoint 终态或 SHA 精确匹配；删除资格仍要求终态与精确 HEAD。用已合入分支隔离验证引用保护，另测删除后快照失去 path 时登记为 null、停止分支清理。
 - **现象**：cleanup 只查询旧 worker dispatch，漏掉专属 Bot chat 与 v4 guard；`branch:null` 又跳过合并校验，活跃 detached QA 因而进入清理。Orca 失败后继续 Git 删除并 prune，没有检查剩余状态，导致 `Permission denied` 后目录虽残留，`.git` 和 Git/Orca 登记已丢失。
 - **规避做法**：读取完整 Orca worktree/chat 活跃快照和 Loop guard/claim/checkpoint；身份缺失、查询失败或未完成时保留。每次 apply 前重新刷新远端并验证精确 HEAD 的可达性，不能拿本地 dev 或同名远端分支短名代替。失败后不 fallback、不 force、不 prune，记录每一步的目录/`.git`/Git/Orca 前后状态，未知明确写 null。用临时 Git 仓库、临时 `--dir` 和受控 Orca 响应复现活跃/未合入/部分失败，同时保留已完成且已合入的正常放行对照。跨平台 fixture 的临时根、Git cwd 与删除边界先统一为 native realpath，保留防越界断言，覆盖同仓库目录别名及指向根外的链接，避免 macOS `/var` 与 `/private/var`、Windows 路径别名导致误判。
