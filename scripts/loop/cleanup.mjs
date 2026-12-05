@@ -7,7 +7,7 @@ import os from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { CORE_BRANCHES, LOOP_BRANCH_PREFIXES, REPO_ID, ROLE_BOTS, need } from './protocol.mjs'
-import { ORCA, childEnvironment } from './env.mjs'
+import { ORCA, childEnvironment, loadLibrary } from './env.mjs'
 
 function norm(p) { return path.resolve(p).toLowerCase() }
 export function isLoopBranch(branch, prefixes = LOOP_BRANCH_PREFIXES) {
@@ -27,6 +27,7 @@ export function planWorkspaceCleanup({
   prefixes = LOOP_BRANCH_PREFIXES,
   safetyIssues = [],
   completedBranches = null,
+  protectedBranches = new Set(),
 }) {
   const localMerged = mergedLocalBranches instanceof Set ? mergedLocalBranches : mergedBranches
   const remoteMerged = mergedRemoteBranches instanceof Set ? mergedRemoteBranches : mergedBranches
@@ -73,8 +74,12 @@ export function planWorkspaceCleanup({
       skippedUnmerged.push({ path: wt.path, branch: wt.branch, reason: 'HEAD/branch not proven merged into refreshed origin/dev' })
       continue
     }
-    if (wt.taskCompleted !== true) {
+    if (protectedBranches.has(wt.branch) || wt.taskCompleted !== true) {
       skippedActive.push({ path: wt.path, branch: wt.branch, reason: 'Loop task incomplete or completion identity unknown' })
+      continue
+    }
+    if (!Number.isFinite(wt.ageMs) || wt.ageMs < 30 * 60 * 1000) {
+      skippedActive.push({ path: wt.path, branch: wt.branch, reason: 'workspace younger than 30 minutes or age unknown' })
       continue
     }
     if (!wt.branch && !isLoopBranch(wt.loopBranch, prefixes)) {
@@ -85,6 +90,7 @@ export function planWorkspaceCleanup({
   }
 
   const protectedBranchSet = new Set([
+    ...protectedBranches,
     ...worktrees.filter(w => !removeWorktrees.some(r => norm(r.path) === norm(w.path))).flatMap(w => [w.loopBranch, ...(w.checkpointBranches || [])]),
     ...skippedDirty.map(s => s.branch),
     ...skippedActive.map(s => s.branch),
@@ -169,6 +175,12 @@ export function inspectGitRepo(repoRoot, baseRefs = ['origin/dev']) {
     if (norm(wt.path) === norm(mainWorktreePath) || !fs.existsSync(wt.path)) continue
     const st = git(wt.path, ['status', '--porcelain', '--untracked-files=no'])
     wt.dirtyTracked = st.ok ? st.stdout.length > 0 : null
+    try {
+      const st = fs.statSync(wt.path)
+      const timestamp = Math.max(st.birthtimeMs, st.mtimeMs)
+      wt.ageMs = Number.isFinite(st.birthtimeMs) && st.birthtimeMs > 0
+        && Number.isFinite(st.mtimeMs) && st.mtimeMs > 0 ? Date.now() - timestamp : null
+    } catch { wt.ageMs = null }
   }
 
   const localBranches = git(mainWorktreePath, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).stdout.split(/\r?\n/).filter(Boolean)
@@ -193,13 +205,68 @@ function orca(args) {
   return spawnSync(ORCA, args, { env: childEnvironment({}), encoding: 'utf8', timeout: 20000, shell: false, windowsHide: true })
 }
 
-function runtimeSnapshot() {
+function runtimeSnapshot(full = false) {
   const res = orca(['worktree', 'ps', '--json'])
   need(res.status === 0, 'Orca activity query failed; preserving workspaces')
   const parsed = JSON.parse(res.stdout)
   need(parsed.ok === true && Array.isArray(parsed.result?.worktrees) && parsed.result.truncated === false && Array.isArray(parsed.result.hostScope?.omittedHostIds) && !parsed.result.hostScope.omittedHostIds.length, 'Orca activity snapshot incomplete; preserving workspaces')
   need(parsed.result.worktrees.every(row => row && (row.repoId !== REPO_ID || (typeof row.path === 'string' && path.isAbsolute(row.path)))), 'Orca worktree path mapping incomplete; registration unknown; preserving workspaces')
-  return parsed.result.worktrees
+  return full ? parsed.result : parsed.result.worktrees
+}
+
+function nativeScopes(snapshot) {
+  let bots
+  const memberships = new Map()
+  const read = args => {
+    const res = orca(args)
+    need(res.status === 0, 'Native Bot identity query failed')
+    const parsed = JSON.parse(res.stdout)
+    need(parsed.ok === true, 'Native Bot identity query refused')
+    return parsed.result
+  }
+  return (role, sessionId, requireSelf = false) => {
+    const expected = Object.hasOwn(ROLE_BOTS, role) ? ROLE_BOTS[role] : null
+    need(expected && typeof sessionId === 'string' && sessionId.length > 0, 'Unknown native guard role/session')
+    need(snapshot && Array.isArray(snapshot.hostScope?.hostIds) && snapshot.hostScope.hostIds.length === 1
+      && snapshot.hostScope.hostIds[0] === 'local' && snapshot.hostScope.omittedHostIds.length === 0, 'Native scope host snapshot incomplete')
+    need(snapshot.worktrees.every(row => row.hostId === 'local' && (row.repoId !== REPO_ID
+      || (Object.hasOwn(row, 'bot') && (row.bot === null || typeof row.bot === 'string')))), 'Native scope ownership snapshot incomplete')
+    bots ??= read(['bot', 'list', '--json'])
+    need(Array.isArray(bots.bots) && Array.isArray(bots.unreachable) && bots.unreachable.length === 0
+      && bots.bots.filter(bot => bot.id === expected.id && bot.name === expected.name).length === 1, 'Native Bot identity mismatch or inventory incomplete')
+    if (!memberships.has(role)) memberships.set(role, read(['bot', 'chats', '--bot', expected.name, '--all', '--json']))
+    const membership = memberships.get(role)
+    need(membership.bot === expected.name && Array.isArray(membership.chats)
+      && membership.chats.some(chat => chat.id === sessionId && chat.closed === false && (!requireSelf || chat.self === true)), 'Native session is not an open member of the expected Bot')
+    const rows = snapshot.worktrees.filter(row => row.agents?.some(agent => agent.orcaSessionId === sessionId))
+    need(rows.length === 1 && rows[0].bot === expected.name && typeof rows[0].worktreeId === 'string', 'Native session location/ownership unknown')
+    const row = rows[0]
+    need(typeof row.path === 'string' && path.isAbsolute(row.path), 'Native session path unknown')
+    need(row.agents.filter(agent => agent.orcaSessionId === sessionId).every(agent => agent.agentType === 'codex'
+      && ['working', 'waiting', 'done'].includes(agent.state)), 'Native agent identity/activity unknown')
+    return {
+      binding: { version: 1, sessionId, botId: expected.id, botName: expected.name, hostId: 'local', repoId: REPO_ID, workspaceId: row.worktreeId },
+      paths: snapshot.worktrees.filter(row => row.repoId === REPO_ID && row.bot === expected.name).map(row => row.path),
+    }
+  }
+}
+
+// Binding is minted only for the actual CLI caller's native chat. Old guards keep
+// their existing conservative behavior until their own owner explicitly reenters.
+export function bindNativeSession(role, sessionId) {
+  return nativeScopes(runtimeSnapshot(true))(role, sessionId, true).binding
+}
+
+function openPullRequestBranches() {
+  const res = spawnSync('gh', ['api', 'repos/qianxi-00/dsh-paper-workbench/pulls?state=open&per_page=100', '--paginate', '--slurp'], {
+    env: childEnvironment(loadLibrary(), ['GH_TOKEN']), encoding: 'utf8', timeout: 30000, shell: false, windowsHide: true,
+  })
+  need(res.status === 0, 'Open pull request query failed; preserving workspaces and branches')
+  const pages = JSON.parse(res.stdout)
+  need(Array.isArray(pages) && pages.length > 0 && pages.every(page => Array.isArray(page) && page.every(pr =>
+    pr?.state === 'open' && typeof pr.head?.ref === 'string' && pr.head.ref.length > 0 && /^[a-f0-9]{40}$/.test(pr.head.sha))),
+  'Open pull request snapshot incomplete; preserving workspaces and branches')
+  return new Set(pages.flat().map(pr => pr.head.ref))
 }
 
 function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
@@ -207,27 +274,57 @@ function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
   if (refresh && !git(repoRoot, ['fetch', '--prune', 'origin']).ok) safetyIssues.push('Cannot refresh origin refs; merge identity unknown')
   const inspected = inspectGitRepo(repoRoot)
   if (!git(repoRoot, ['rev-parse', '--verify', 'origin/dev^{commit}']).ok) safetyIssues.push('origin/dev missing; merge identity unknown')
-  let state = { activeSessions: {}, claims: {}, checkpoints: {} }, runtime = []
+  let state = { activeSessions: {}, claims: {}, checkpoints: {} }, runtime = [], nativeSnapshot
   try {
     const parsed = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'))
     need(parsed?.schemaVersion === 4 && ['activeSessions', 'claims', 'checkpoints'].every(k => parsed[k] && typeof parsed[k] === 'object' && !Array.isArray(parsed[k])), 'Invalid Loop state')
     need(['activeSessions', 'claims', 'checkpoints'].every(k => Object.values(parsed[k]).every(v => v && typeof v === 'object' && !Array.isArray(v))), 'Invalid Loop identity record')
     state = parsed
   } catch { safetyIssues.push('Loop state missing/unreadable; task and guard identity unknown') }
-  try { runtime = runtimeSnapshot() } catch (err) { safetyIssues.push(err.message) }
+  try { nativeSnapshot = runtimeSnapshot(true); runtime = nativeSnapshot.worktrees } catch (err) { safetyIssues.push(err.message) }
+  let protectedBranches = new Set()
+  try { protectedBranches = openPullRequestBranches() } catch (err) { safetyIssues.push(`Open pull request protection unavailable: ${err.message}`) }
   const botNames = new Set(Object.values(ROLE_BOTS).map(b => b.name))
   const activePaths = new Map()
-  for (const guard of Object.values(state.activeSessions || {})) {
-    if (typeof guard?.worktree === 'string' && guard.worktree) activePaths.set(norm(guard.worktree), 'active v4 guard')
-    else safetyIssues.push('Active v4 guard has no worktree mapping; preserving all Loop workspaces')
+  const resolveScope = nativeScopes(nativeSnapshot)
+  const protectScope = (role, sessionId, binding) => {
+    const scope = resolveScope(role, sessionId)
+    if (binding) need(Object.entries(scope.binding).every(([key, value]) => binding[key] === value), 'Native guard binding no longer matches session/Bot/host/repo')
+    for (const p of scope.paths) activePaths.set(norm(p), 'native Bot resource scope active')
+    for (const cp of Object.values(state.checkpoints).filter(cp => cp.role === role)) {
+      const claim = cp.issue === null ? null : state.claims[String(cp.issue)]
+      if (cp.issue !== null && cp.issue !== undefined) need(claim?.issue === cp.issue, 'Native role checkpoint claim association unknown')
+      for (const record of [cp, claim].filter(Boolean)) {
+        if (record.worktree) {
+          need(typeof record.worktree === 'string' && path.isAbsolute(record.worktree), 'Native role resource path unknown')
+          activePaths.set(norm(record.worktree), 'native role checkpoint/claim resource active')
+        }
+        if (record.branch) protectedBranches.add(record.branch)
+      }
+    }
+  }
+  for (const [key, guard] of Object.entries(state.activeSessions || {})) {
+    if (!Object.hasOwn(ROLE_BOTS, guard.role) || guard.sessionId !== key) safetyIssues.push('Active v4 guard identity/role unknown; preserving all Loop workspaces')
+    if (typeof guard?.worktree === 'string' && path.isAbsolute(guard.worktree)) activePaths.set(norm(guard.worktree), 'active v4 guard')
+    if (guard.nativeBinding) {
+      try { protectScope(guard.role, guard.nativeBinding.sessionId, guard.nativeBinding) }
+      catch (err) { safetyIssues.push(`Active v4 guard native mapping unknown: ${err.message}`) }
+    } else if (!(typeof guard.worktree === 'string' && path.isAbsolute(guard.worktree))) safetyIssues.push('Active v4 guard has no worktree mapping; preserving all Loop workspaces')
   }
   for (const row of runtime) {
-    if (row.repoId !== REPO_ID && !(row.botHome && botNames.has(row.bot))) continue
     const agents = row.agents || []
     const idle = ['inactive', 'done'].includes(row.status) && row.terminalVerdict === 'none' && agents.every(a => a.state === 'done')
     if (!idle) {
-      if (row.botHome || !row.path) safetyIssues.push('Dedicated Bot chat active/uncertain with no worktree mapping; preserving all Loop workspaces')
-      else activePaths.set(norm(row.path), 'Orca chat/terminal active or liveness uncertain')
+      if (row.repoId === REPO_ID && row.path && !row.botHome) activePaths.set(norm(row.path), 'Orca chat/terminal active or liveness uncertain')
+      else {
+        try {
+          const role = Object.keys(ROLE_BOTS).find(role => ROLE_BOTS[role].name === row.bot)
+          need(row.botHome && botNames.has(row.bot) && row.terminalVerdict === 'none', 'Unknown active native location/terminal')
+          const active = agents.filter(agent => agent.state !== 'done')
+          need(active.length > 0, 'Active native location has no attributable agent')
+          for (const agent of active) protectScope(role, agent.orcaSessionId)
+        } catch (err) { safetyIssues.push(`Dedicated Bot chat active/uncertain with no worktree mapping: ${err.message}; preserving all Loop workspaces`) }
+      }
     }
   }
   const claims = Object.values(state.claims || {}), checkpoints = Object.values(state.checkpoints || {})
@@ -279,6 +376,17 @@ function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
       for (const branch of [c.branch, knownClaim(c)?.branch]) completedBranches.delete(branch)
     }
   }
+  // Guard/checkpoint references protect orphan refs too, after registration is gone.
+  for (const cp of checkpoints) {
+    if (!terminal(cp) || (cp.worktree && activePaths.has(norm(cp.worktree)))) {
+      for (const branch of [cp.branch, knownClaim(cp)?.branch]) if (branch) protectedBranches.add(branch)
+    }
+  }
+  for (const claim of claims) {
+    if (claim.status === 'ACTIVE' || (claim.worktree && activePaths.has(norm(claim.worktree)))) {
+      if (claim.branch) protectedBranches.add(claim.branch)
+    }
+  }
   for (const wt of inspected.worktrees) {
     wt.activeReason = activePaths.get(norm(wt.path))
     const cps = checkpoints.filter(c => c.worktree && norm(c.worktree) === norm(wt.path))
@@ -290,13 +398,17 @@ function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
       wt.taskCompleted = cps.length > 0 && cps.every(c => verifiedQa.has(c) && c.sha === wt.head && (!wt.branch || c.branch === wt.branch))
         && matching.every(completedClaim)
     }
+    // Branch issue hints can only withhold authority, never replace association proof.
+    const hintedClaim = qaBranch(wt.branch) && state.claims[/^agent\/qa-(\d+)(?:\D|$)/.exec(wt.branch)?.[1]]
+    if (wt.branch && !matching.length && !cps.length && !checkpoints.some(cp => cp.branch === wt.branch) && !hintedClaim
+      && !fs.existsSync(path.join(wt.path, '.loop-checkpoint.json'))) wt.taskCompleted = true
     if (!wt.branch) {
       const cp = cps.find(c => c.sha === wt.head && terminal(c) && isLoopBranch(c.branch))
       wt.loopBranch = cp?.branch
       wt.taskCompleted = wt.taskCompleted && Boolean(cp) && matching.every(c => c.branch === cp.branch)
     }
   }
-  return { inspected, runtime, plan: planWorkspaceCleanup({ ...inspected, safetyIssues, completedBranches, explicitBranches: new Set(explicitBranches) }) }
+  return { inspected, runtime, plan: planWorkspaceCleanup({ ...inspected, safetyIssues, completedBranches, protectedBranches, explicitBranches: new Set(explicitBranches) }) }
 }
 
 export function runCleanup({ repoRoot, dir = path.join(os.homedir(), 'loop/dsh-paper-workbench/v4'), apply = false, deleteRemote = true, explicitBranches = [] }) {
@@ -334,19 +446,21 @@ export function runCleanup({ repoRoot, dir = path.join(os.homedir(), 'loop/dsh-p
     }
     // No prune, force, or fallback after a failed removal: it can already have side effects.
     if (executed.errors.length) return { mode: 'apply', plan, executed }
-    const freshPlan = cleanupInspection(repoRoot, dir, explicitBranches, true).plan
     for (const b of plan.removeLocalBranches) {
+      const freshPlan = cleanupInspection(repoRoot, dir, explicitBranches, true).plan
       if (!freshPlan.removeLocalBranches.includes(b)) continue
       const g = git(inspected.mainWorktreePath, ['branch', '-d', b])
       if (g.ok) executed.removedLocalBranches.push(b)
-      else executed.errors.push(`local branch ${b}: ${g.stderr}`)
+      else { executed.errors.push(`local branch ${b}: ${g.stderr}`); break }
     }
+    if (executed.errors.length) return { mode: 'apply', plan, executed }
     if (deleteRemote) {
       for (const b of plan.removeRemoteBranches) {
+        const freshPlan = cleanupInspection(repoRoot, dir, explicitBranches, true).plan
         if (!freshPlan.removeRemoteBranches.includes(b)) continue
         const g = git(inspected.mainWorktreePath, ['push', 'origin', '--delete', b])
         if (g.ok) executed.removedRemoteBranches.push(b)
-        else executed.errors.push(`remote branch ${b}: ${g.stderr}`)
+        else { executed.errors.push(`remote branch ${b}: ${g.stderr}`); break }
       }
     }
   }

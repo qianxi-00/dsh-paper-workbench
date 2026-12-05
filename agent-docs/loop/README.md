@@ -30,7 +30,7 @@
 
 ```text
 node scripts/loop/v4.mjs status [--dir DIR] [--offline]
-node scripts/loop/v4.mjs guard --role ROLE --round R --session ID [--release]
+node scripts/loop/v4.mjs guard --role ROLE --round R --session ID [--worktree W] [--native-session CHAT_ID] [--release]
 node scripts/loop/v4.mjs claim --issue N --round R [--branch B] [--worktree W]
 node scripts/loop/v4.mjs unclaim --issue N [--status DONE|RELEASED|BLOCKED] [--reason TEXT]
 node scripts/loop/v4.mjs merge-lock --pr N --round R [--drift-count K] [--release] [--failed]
@@ -56,6 +56,12 @@ cleanup 的 dry-run 也会刷新 `origin` 引用；fetch 失败或缺少 `origin
 同仓库 Orca 行即使空闲，也必须具备绝对 path 映射；缺失时保留全部 Loop 清理目标。保留工作区时，同路径 checkpoint 及其按 issue 关联的开发 claim 所知 Loop 分支一并保留，未终态或陈旧 SHA 不能削弱引用保护；这些关联信息不放宽上述删除资格。未跟踪用户文件仍由普通 worktree 移除拒绝保护；不会 force 删除或清理失败后回退。
 
 apply 在每次移除前重新核验。只对已登记工作区调用无 force 的 `orca worktree rm`，其失败后不再尝试 Git 删除或 prune。`executed.worktreeResults` 记录命令及执行前后目录、`.git`、Git 和 Orca 登记状态；查询失败或快照 path 映射不完整以 `null` 表示未知。出现部分失败即停止后续分支删除，CLI 返回非零；目录残留和 `Permission denied` 均不能证明“没有影响”。
+
+无工作区 guard 可由其拥有者在原生 Bot chat 中重入同一 `session`/`role`/`round`，显式传 `--native-session`。引擎从完整本机 Orca 所有权快照、固定 Bot ID 清单、原生 chat 成员关系及调用者 `self` 生成 `nativeBinding`（version/sessionId/botId/botName/hostId/repoId/workspaceId），不增加槽位；任一核验失败均不写共享状态。旧记录不自动迁移，仍按原有目录映射保护，无目录且未绑定的 guard 仍全局保留。其他人的 guard 必须由其拥有者通过该入口补绑，不能手改 state。
+
+清理每次重新核验绑定及活跃原生 chat 的身份，保护该 Bot 拥有的全部已登记目标仓库副本和该 role 的 checkpoint/claim 已知引用。只有完整证明无业务资源的协调 Bot 才不阻塞无关工作区。此应用层协议依赖 Bot 职责与显式资源绑定约定，不提供操作系统访问隔离；未知 Bot、缺失所有权/host/会话关联、跨仓库不明活动、失联或矛盾记录均全局保留。
+
+清理额外要求目录创建/修改时间均至少经过 30 分钟，无法取证或未来时间则保留；开放 PR 用 GitHub REST 全部分页核验，失败/形状不完整则保留所有候选。干净且精确 HEAD 已合入的已登记 Loop 分支工作区，只有在没有关联 claim、checkpoint、已知 Issue 提示或本地 checkpoint 文件时才按无历史记录回收；已知任务继续执行原终态、关联与精确 SHA 规则。每次工作区/分支删除前重读活动、归属、远端和开放 PR，任一删除失败停止后续分支删除。
 
 ## 4. 严格合并队列、两阶段生命周期、熔断与自动清理
 
