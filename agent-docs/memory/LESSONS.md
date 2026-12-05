@@ -9,6 +9,13 @@
 
 ## 活跃教训记录
 
+### L-029：分步保存的失败分支必须阻止发布未提交草稿
+- **Seen**：1（2026-12-05 #131；`scripts/test-reader-bridge.mjs`）
+- **现象**：普通设置先提交，AI 三种兼容写法均在原子替换时失败；前端 catch 只提示错误，随后仍合入 AI 草稿、关闭表单并覆盖成完整成功提示，本地已生效值与 API/磁盘/冷读不一致。
+- **规避做法**：AI 最终失败时明确说明普通设置已保存并立即返回，保留原已生效 AI 值和重试草稿；仅在保存成功后发布草稿和执行成功收尾。复用 L-009 的提交点及冷读一致性检查，在真实按钮/API/store 路径合成 ENOSPC，同时覆盖故障解除后重试、三种兼容形状、模型/温度/并发边界和凭据保持/清除，不以 UI toast 或退出码单独证明持久化。
+
+本任务首次同步 `dev` 时，上游 L-027 已用于来源 SHA-256 校验教训；本条改为 L-029，保留双方原始证据和 Seen，不合并不同根因。
+
 ### L-028：按 tag 查不到 draft 不代表发布不存在，恢复必须核对同一签名 tuple 的实际副作用
 - **Seen**：1（2026-12-05 stable run 47508985001；`scripts/test-release-safety.mjs`）
 - **现象**：formal npm 与不可变 tag 已写入后，控制器丢弃创建 draft 的 POST 返回值，再按 tag 查询；GitHub 的 tag 入口对 draft 返回 404，导致 `GitHub stable release identity conflict`，留下零资产草稿和未完成的 stable-intent。
