@@ -6,9 +6,128 @@ import path from 'node:path'
 const TMP_DATA_DIR = await fsp.mkdtemp(path.join(os.tmpdir(), 'pb-test-search-pagination-'))
 process.env.DSH_PAPER_WORKBENCH_DATA = TMP_DATA_DIR
 
-import * as arxiv from '../lib/arxiv.js'
+const arxiv = await import('../lib/arxiv.js')
 
 const atom = (ids) => `<feed>${ids.map((id) => `<entry><id>https://arxiv.org/abs/${id}</id><updated>2026-11-18T00:00:00Z</updated><published>2026-11-17T00:00:00Z</published><title>Paper ${id}</title><summary>Abstract ${id}</summary></entry>`).join('')}</feed>`
+
+// Four distinct upstream results must remain reachable even with a one-item budget.
+async function collectSearch({ limit, source = 'both', arxivIds, works }) {
+  const calls = [], pages = [], items = []
+  let cursor
+  for (let step = 0; step < 20; step += 1) {
+    const page = await arxiv.searchOnlinePage({ query: 'budget fixture', source, limit, cursor, fetchImpl: async (raw) => {
+      const url = new URL(raw)
+      if (url.hostname === 'export.arxiv.org') {
+        const offset = Number(url.searchParams.get('start'))
+        const size = Number(url.searchParams.get('max_results'))
+        calls.push(['arxiv', offset, size])
+        return new Response(atom(arxivIds.slice(offset, offset + size)))
+      }
+      assert.equal(url.hostname, 'api.openalex.org')
+      const position = Number(url.searchParams.get('page'))
+      const size = Number(url.searchParams.get('per-page'))
+      calls.push(['openalex', position, size])
+      return new Response(JSON.stringify({ meta: { count: works.length }, results: works.slice((position - 1) * size, position * size) }))
+    } })
+    assert.ok(page.items.length <= limit, 'each public page must respect its requested budget')
+    assert.deepEqual(page.partialErrors, [])
+    items.push(...page.items)
+    pages.push(page)
+    cursor = page.nextCursor
+    if (!page.hasMore) {
+      assert.equal(cursor, null)
+      return { calls, pages, items }
+    }
+    assert.equal(typeof cursor, 'string')
+  }
+  assert.fail('finite upstream fixtures must terminate')
+}
+const budgetArxiv = ['2611.50001', '2611.50002']
+const budgetWorks = [
+  { id: 'https://openalex.org/W950001', title: 'OpenAlex budget A', publication_date: '2026-11-16' },
+  { id: 'https://openalex.org/W950002', title: 'OpenAlex budget B', publication_date: '2026-11-16' },
+]
+const smallBudget = await collectSearch({ limit: 1, arxivIds: budgetArxiv, works: budgetWorks })
+assert.deepEqual(smallBudget.items.map(item => item.arxivId || item.id).sort(), ['2611.50001', '2611.50002', 'W950001', 'W950002'], 'pagination must return all four distinct results before exhaustion')
+assert.deepEqual(smallBudget.calls, [['arxiv', 0, 1], ['openalex', 1, 1], ['arxiv', 1, 1], ['openalex', 2, 1], ['arxiv', 2, 1]], 'one-item pages must rotate without starving either source')
+assert.deepEqual(await fsp.readdir(TMP_DATA_DIR), [], 'unimported search results must not be persisted')
+console.log('PASS searchOnlinePage limit=1 returns all four unique results and terminates')
+
+for (const limit of [2, 3, 4, 5]) {
+  const result = await collectSearch({ limit, arxivIds: budgetArxiv, works: budgetWorks })
+  assert.deepEqual(result.items.map(item => item.arxivId || item.id).sort(), ['2611.50001', '2611.50002', 'W950001', 'W950002'], `limit=${limit} must not skip results`)
+  console.log(`PASS searchOnlinePage limit=${limit} returns all four unique results and terminates`)
+}
+for (const [arxivIds, works, expected] of [
+  [[], budgetWorks, ['W950001', 'W950002']],
+  [budgetArxiv, [], ['2611.50001', '2611.50002']],
+]) {
+  const result = await collectSearch({ limit: 1, arxivIds, works })
+  assert.deepEqual(result.items.map(item => item.arxivId || item.id).sort(), expected, 'an exhausted source must not starve the remaining source')
+}
+for (const [source, expected] of [['arxiv', ['2611.50001', '2611.50002']], ['openalex', ['W950001', 'W950002']]]) {
+  const result = await collectSearch({ source, limit: 1, arxivIds: budgetArxiv, works: budgetWorks })
+  assert.deepEqual(result.items.map(item => item.arxivId || item.id).sort(), expected)
+  assert.ok(result.calls.every(call => call[0] === source), 'single-source search must only request that source')
+}
+const duplicateWorks = [{ ...budgetWorks[0], title: 'Paper 2611.50001', doi: 'https://doi.org/10.1234/budget' }, budgetWorks[1]]
+for (const limit of [1, 4]) {
+  const result = await collectSearch({ limit, arxivIds: budgetArxiv, works: duplicateWorks })
+  assert.deepEqual([...new Set(result.items.map(item => item.title))].sort(), ['OpenAlex budget B', 'Paper 2611.50001', 'Paper 2611.50002'], 'cross-source duplicates must not hide unique results')
+  if (limit === 4) {
+    assert.equal(result.items.length, 3)
+    const merged = result.items.find(item => item.arxivId === '2611.50001')
+    assert.deepEqual([...merged.sources].sort(), ['arxiv', 'openalex'])
+    assert.equal(merged.doi, '10.1234/budget')
+  }
+}
+console.log('PASS searchOnlinePage exhausted sources, single-source and cross-source duplicate controls')
+
+// A failed one-item turn must leave its upstream position available after the other source's turn.
+for (const failedSource of ['arxiv', 'openalex']) {
+  let fail = true, cursor
+  const calls = [], returned = [], errors = []
+  const options = { query: 'one item retry', source: 'both', limit: 1, fetchImpl: async (raw) => {
+    const url = new URL(raw)
+    const provider = url.hostname === 'export.arxiv.org' ? 'arxiv' : 'openalex'
+    const position = Number(url.searchParams.get(provider === 'arxiv' ? 'start' : 'page'))
+    calls.push([provider, position])
+    if (provider === failedSource && fail) return new Response('fixture unavailable', { status: 400 })
+    return provider === 'arxiv'
+      ? new Response(atom(position === 0 ? ['2611.50003'] : []))
+      : new Response(JSON.stringify({ meta: { count: 1 }, results: budgetWorks.slice(0, 1) }))
+  } }
+  for (let step = 0; step < 8; step += 1) {
+    const page = await arxiv.searchOnlinePage({ ...options, cursor })
+    assert.ok(page.items.length <= 1)
+    errors.push(...page.partialErrors)
+    returned.push(...page.items.map(item => item.arxivId || item.id))
+    cursor = page.nextCursor
+    if (page.partialErrors.length) {
+      assert.equal(page.partialErrors[0].source, failedSource)
+      assert.equal(page.warnings.length, 1)
+      assert.equal(page.hasMore, true)
+      fail = false
+    }
+    if (!page.hasMore) break
+  }
+  assert.equal(cursor, null, 'recovery must eventually exhaust both sources')
+  assert.equal(errors.length, 1)
+  assert.deepEqual(returned.sort(), ['2611.50003', 'W950001'])
+  assert.deepEqual(calls.filter(call => call[0] === failedSource).slice(0, 2).map(call => call[1]), failedSource === 'arxiv' ? [0, 0] : [1, 1], 'failed source must retry its unchanged position')
+}
+const oneCursor = smallBudget.pages[0].nextCursor
+const noFetch = async () => assert.fail('invalid cursors must be rejected before upstream requests')
+for (const patch of [{ query: 'other' }, { source: 'arxiv' }, { limit: 2 }]) {
+  await assert.rejects(arxiv.searchOnlinePage({ query: 'budget fixture', source: 'both', limit: 1, cursor: oneCursor, fetchImpl: noFetch, ...patch }), /游标与当前查询/)
+}
+for (const nextProvider of [-1, 2, 0.5, '1', null]) {
+  const state = JSON.parse(Buffer.from(oneCursor.slice(3), 'base64url'))
+  state.nextProvider = nextProvider
+  await assert.rejects(arxiv.searchOnlinePage({ query: 'budget fixture', source: 'both', limit: 1, cursor: 'v1.' + Buffer.from(JSON.stringify(state)).toString('base64url'), fetchImpl: noFetch }), /游标来源队列无效/)
+}
+assert.deepEqual(await fsp.readdir(TMP_DATA_DIR), [], 'pagination must not persist unimported results or cursor caches')
+console.log('PASS searchOnlinePage limit=1 partialErrors recovery and cursor identity/bounds')
 
 assert.equal(typeof arxiv.searchOnlinePage, 'function', 'searchOnlinePage must be exported')
 

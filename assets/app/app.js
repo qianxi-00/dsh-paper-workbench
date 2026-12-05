@@ -536,6 +536,13 @@ function capturePageSelectionRects() {
   const start = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement)
   const wrap = start?.closest?.('.page-wrap')
   if (!wrap || typeof wrap.getBoundingClientRect !== 'function' || typeof range.getClientRects !== 'function') return null
+  const end = range.endContainer
+  const endElement = end?.nodeType === 1 ? end : end?.parentElement
+  // The legacy note contract owns exactly one page. Keep rejection in the
+  // menu snapshot too, so collapsing/changing the live selection cannot save it.
+  if (endElement?.closest?.('.page-wrap') !== wrap) {
+    return { error: '暂不支持跨页高亮，请在每一页分别划选后保存' }
+  }
   const wb = wrap.getBoundingClientRect()
   if (!wb || !(wb.width > 0 && wb.height > 0)) return null
   const page = Number(wrap.getAttribute('data-page')) || state.page || 1
@@ -544,8 +551,11 @@ function capturePageSelectionRects() {
     if (!r || !(r.width > 0.5 && r.height > 0.5)) continue
     const x = Math.max(0, Math.min(1, (r.left - wb.left) / wb.width))
     const y = Math.max(0, Math.min(1, (r.top - wb.top) / wb.height))
-    const w = Math.max(0.002, Math.min(1 - x, r.width / wb.width))
-    const h = Math.max(0.002, Math.min(1 - y, r.height / wb.height))
+    const w = Math.min(1 - x, r.width / wb.width)
+    const h = Math.min(1 - y, r.height / wb.height)
+    if (![x, y, w, h].every(Number.isFinite) || x >= 1 || y >= 1 || w <= 0 || h <= 0) {
+      return { error: '选区超出页面，请在页面内重新划选' }
+    }
     out.push({ x, y, w, h })
   }
   return out.length > 0 ? { page, rects: out } : null
@@ -6999,11 +7009,12 @@ async function translateSelectionCard(text, fallbackHost = null, extra = {}) {
 }
 
 async function addHighlight(text, capturedPageRects = null) {
+  const liveRects = capturedPageRects || capturePageSelectionRects() || selectionMemory.pageRects
+  if (liveRects?.error) { toast(liveRects.error); return }
   const note = window.prompt('给这段高亮加个备注（可留空）：') || ''
   const notes = state.current.notes || { highlights: [] }
   let page = state.page
   let rects = []
-  const liveRects = capturePageSelectionRects() || capturedPageRects || selectionMemory.pageRects
   if (liveRects && Array.isArray(liveRects.rects) && liveRects.rects.length > 0) {
     page = liveRects.page || page
     rects = liveRects.rects
