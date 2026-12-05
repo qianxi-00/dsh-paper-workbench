@@ -389,3 +389,13 @@
 - **中断证据与建单结论**：Leader 独立执行两路 `agent show` 均读到 `state=done`，`agent read` 均含同一原文：`Codex stopped this response after a safety check. Review your request and send again.`。两路按 INCOMPLETE 温和收尾；本轮新建 Issue 为0，没有经过验收的候选，不注册占位 fingerprint，不把未完成标为 NO_NEW_FINDING。
 - **账本与每日汇总**：仅向固定 `agent/loop-memory` 的本文件追加本轮行政记录，保留既有内容；最近每日汇总 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，距本轮不足24小时，不另建 dev 账本 PR。不因两路策略中断改写业务教训计数或晋升 AGENTS；无业务修复、全量测试、发布或其他队列收口。
 - **事项、证据与守卫**：Leader chat `d76bd24f-c8b6-4a2e-a863-d760b0192a26`，Orca事项「18:30 Open 巡检与账本同步」。证据目录 `C:/Users/15146/loop/dsh-paper-workbench/open-20261205T103035Z/`，含双分支记忆、Issue/PR原始快照、`baseline-checks.json`、`explicit-model-verification.json`、两路 `open-a/open-b-final-show/read.json` 及行政收口记录。Leader 收口重新取得 guard 时登记总数为6/6；核实两路均done后仅释放本轮A/B预留槽，回执均ok/released=true，释放后3/6，其他轮次槽未动。Leader 自身槽在远端账本核验与最终收口时释放。上述数字为登记守卫计数，不把并发变化推断成全部任务完成。
+
+<!-- loop-open:open-20261205T113000Z -->
+
+## 2026-12-05 19:30 +08 Open（容量延期）
+
+- **轮次与基线**：`open-20261205T113000Z`，Leader chat `256fa013-928e-4e8c-a4d0-e0a01ebdfa90`。fetch 后固定 `dev@e94b0b2424a57061ad0a9001b51989524cca4d95` / tree `207670e234103c8d82e82eb372474f68893b6767`；[原生 CI 47508923354](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47508923354) 六项均 completed/success。主 checkout tracked/untracked status 为空。
+- **并发决定：DEFERRED_CAPACITY**。本轮 Leader guard 成功时登记 5/6，包含既有两个 Close Dev、接管 Leader 和 Close QA；11:35:50Z 复查仍为 5/6，最多只剩一个槽位，无法同时启动两路。未抢占或释放其他轮次槽位，未申请 Open A/B 槽、未启动 Bot chat/裸 worker/subagent。本轮状态不是 NO_NEW_FINDING 或策略 INCOMPLETE，没有业务巡检，也不更新模块巡检完成日期。
+- **去重上下文与零建单**：归档 GitHub 全部55张业务 Issue（47 OPEN / 8 CLOSED，15张 fixed-in-dev，needs-human 当前0）完整正文与标签、79张全状态 PR（4张 OPEN：127/130/132/133），以及 dev 与滚动分支 `68c045418245ea1c6af62034fa6d606e258225ee` 两支 open-ledger/LESSONS。包含 #78 七项、#87、重复关闭 #122、新近 #134 和既有 #49 执行阻塞；没有新候选或经过验收的结论，不调用 dedupe 登记占位 fingerprint，新 Issue 0张。上一轮双路 INCOMPLETE 维持原记录，没有重试其原任务或将局部输出当完成报告。
+- **账本与每日汇总**：仅在固定 `agent/loop-memory` 追加本轮行政记录并保留原有字节与其他文件。最近每日 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z`（北京时间17:06:45）合入，merge SHA `99e856676057dd015b4204dc1c3a062907284ffa`；不足24h，不提新 dev 账本 PR。下次最早 `2026-12-06T09:06:45Z` 且有新增记录时汇总。两支 LESSONS 最高 Seen=2，没有 Seen>=3 晋升项。
+- **证据与后续**：原始资料、六 CI、并发决定和远端追加核验保存于 `~/loop/dsh-paper-workbench/open-20261205T113000Z/`，关联 Orca「19:30 Open 固定基线巡检与防重账本收口」。Leader 未写业务代码或跑完整测试；既有开发/QA/发布仍由原 owner 处理。本轮收口仅释放本 Leader session，A/B 未创建任何槽位；现有半点 Open 下轮按新容量和最新 dev 重新判断。行政归档完成不代表业务巡检完成。
