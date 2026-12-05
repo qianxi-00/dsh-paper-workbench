@@ -86,4 +86,6 @@ python scripts/quality/evaluate.py --gold C:/path/frozen-gold.json `
 
 prediction每页使用同样 `page_id`、`source_sha256`、`text`、words与关系数组。关系节点必须已独立映射到gold ID，并带 `alignment_reviewed_by`；不能仅把模型声称的对应关系当真值。文本CER不依赖节点ID。正文归一化仅NFC与CRLF→LF，公式符号不做NFKC折叠；词匹配要求归一化文字一致与IoU>=0.5，一对一最大匹配后多余同位预测计重复。相同文字但不同位置的合法实例不会被当重复。
 
+gold与prediction所有已提供页的 `source_sha256` 必须是恰好64个ASCII十六进制字符的字符串（`0-9`、`a-f`、`A-F`），缺失、空白及其他类型在评分前拒绝，exit 1、`status:error`，不输出metrics或page_scores。接受大写及混合大小写的格式，但不裁剪或转换字段；两边仍逐字比较，大小写不同也报source hash mismatch。缺预测页继续按空预测计分。CLI没有PDF输入；格式与相等检查不能证明摘要对应真实源字节，也不能认证人工标注或复核人的身份。
+
 自造fixture测试中的名字、文字与数值仅验证算法和失败分支，绝不计入真实人工页数或基准成绩。真实评测应按类别与原生/合成分别报告，再按论文family计算统计置信区间；目前工具只输出逐页与总体CER基础统计，不能冒称已完成整个评测协议。

@@ -7,7 +7,7 @@ import childProcess from 'node:child_process'
 import { syncBuiltinESMExports } from 'node:module'
 import { test, mock } from 'node:test'
 import { runCleanup } from '../loop/cleanup.mjs'
-import { emptyState } from '../loop/v4.mjs'
+import { emptyState, readState, saveCheckpoint } from '../loop/v4.mjs'
 import { REPO_ID } from '../loop/protocol.mjs'
 
 const spawn = childProcess.spawnSync
@@ -22,12 +22,14 @@ function fixture(transform = value => value) {
   git(root, 'init', '--bare', remote)
   git(repo, 'init', '--initial-branch=dev'); git(repo, 'config', 'user.name', 'Test'); git(repo, 'config', 'user.email', 'test@example.invalid')
   git(repo, 'config', 'core.autocrlf', 'false')
+  fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '\n.loop-checkpoint.json\n')
   fs.writeFileSync(path.join(repo, 'source.txt'), 'base\n')
   git(repo, 'add', '.'); git(repo, 'commit', '-m', 'base'); git(repo, 'remote', 'add', 'origin', remote); git(repo, 'push', '-u', 'origin', 'dev')
   const wt = path.join(root, 'qa'), branch = 'agent/qa-107'
   git(repo, 'worktree', 'add', '-b', branch, wt, 'dev')
   const state = emptyState()
   state.claims['107'] = { issue: 107, worktree: wt, branch, status: 'DONE' }
+  state.checkpoints.qa = { issue: 107, role: 'close-qa', worktree: wt, branch, sha: git(wt, 'rev-parse', 'HEAD'), stage: 'DONE' }
   const registered = new Set([repo, wt])
   let fault = '', active = false, unknown = false, queryFailure = false, badMapping = false, lateActive = false, snapshots = 0, removed = false
   const result = (status, stdout = '', stderr = '') => ({ status, stdout, stderr })
@@ -79,10 +81,211 @@ function fixture(transform = value => value) {
     guard() { state.activeSessions.guard = { role: 'close-qa', sessionId: 'guard', worktree: badMapping ? null : wt } },
     detached() {
       git(wt, 'checkout', '--detach')
-      state.checkpoints.qa = { worktree: wt, branch, sha: git(wt, 'rev-parse', 'HEAD'), stage: 'DONE' }
+      state.checkpoints.qa = { ...state.checkpoints.qa, worktree: wt, branch, sha: git(wt, 'rev-parse', 'HEAD'), stage: 'DONE' }
     },
     close() { patch.mock.restore(); syncBuiltinESMExports(); assert.ok(root.startsWith(fs.realpathSync.native(os.tmpdir()) + path.sep)); fs.rmSync(root, { recursive: true, force: true }) },
   }
+}
+
+function independentQa(f, detached = false) {
+  const devBranch = 'agent/issue-107'
+  f.git(f.repo, 'branch', devBranch)
+  f.git(f.repo, 'push', 'origin', devBranch, f.branch)
+  f.state.claims['107'] = { issue: 107, worktree: f.repo, branch: devBranch, status: 'DONE' }
+  if (detached) f.detached()
+  fs.writeFileSync(path.join(f.dir, 'state.json'), JSON.stringify(f.state))
+  saveCheckpoint(f.dir, { ...f.state.checkpoints.qa, key: 'qa', summary: 'Terminal independent QA evidence', nextStep: 'Leader verifies merge and inactivity' })
+  Object.assign(f.state, readState(f.dir))
+  assert.equal(f.state.claims['107'].branch, devBranch, 'QA checkpoint must preserve development association')
+  return devBranch
+}
+
+for (const mode of ['IN_PROGRESS', 'ready-for-qa', 'sha', 'issue', 'role', 'path', 'branch']) {
+  test(`cleanup #134 rework F1: orphan QA rejects conflicting ${mode} evidence in plan and apply`, () => {
+    const f = fixture()
+    try {
+      const dev = independentQa(f)
+      f.state.claims['108'] = { ...f.state.claims['107'], issue: 108 }
+      const other = { ...f.state.checkpoints.qa }
+      if (['IN_PROGRESS', 'ready-for-qa'].includes(mode)) other.stage = mode
+      if (mode === 'sha') other.sha = '0'.repeat(40)
+      if (mode === 'issue') other.issue = 108
+      if (mode === 'role') other.role = 'leader'
+      if (mode === 'path') other.worktree = path.join(f.root, 'other-qa')
+      if (mode === 'branch') other.branch = dev
+      f.state.checkpoints.other = other
+      f.git(f.repo, 'worktree', 'remove', f.wt); f.registered.delete(f.wt)
+      for (const apply of [false, true]) {
+        const r = f.run(apply, true)
+        for (const branch of [f.branch, dev]) {
+          assert.ok(!r.plan.removeLocalBranches.includes(branch), 'all related evidence must authorize local deletion')
+          assert.ok(!r.plan.removeRemoteBranches.includes(branch), 'all related evidence must authorize remote deletion')
+          assert.ok(f.git(f.repo, 'show-ref', '--heads').includes('refs/heads/' + branch))
+          assert.ok(f.git(f.repo, 'ls-remote', '--heads', 'origin', branch).includes('refs/heads/' + branch))
+        }
+        assert.deepEqual(r.executed.errors, [])
+      }
+    } finally { f.close() }
+  })
+}
+
+for (const orphan of [false, true]) {
+  test(`cleanup #134 rework F2: inconsistent claim retains every known QA/development reference (orphan=${orphan})`, () => {
+    const f = fixture()
+    try {
+      const dev = independentQa(f), other = 'agent/issue-108'
+      f.git(f.repo, 'branch', other); f.git(f.repo, 'push', 'origin', other)
+      f.state.claims['107'].issue = 108
+      f.state.claims['108'] = { ...f.state.claims['107'], branch: other, issue: 109 }
+      f.state.checkpoints.other = { ...f.state.checkpoints.qa, branch: other, issue: 108, stage: 'IN_PROGRESS' }
+      if (orphan) { f.git(f.repo, 'worktree', 'remove', f.wt); f.registered.delete(f.wt) }
+      for (const apply of [false, true]) {
+        const r = f.run(apply, true)
+        assert.deepEqual(r.plan.removeWorktrees, [])
+        for (const branch of [f.branch, dev, other]) {
+          assert.ok(!r.plan.removeLocalBranches.includes(branch), 'unknown identity cannot erase a known local reference')
+          assert.ok(!r.plan.removeRemoteBranches.includes(branch), 'unknown identity cannot erase a known remote reference')
+          assert.ok(f.git(f.repo, 'show-ref', '--heads').includes('refs/heads/' + branch))
+          assert.ok(f.git(f.repo, 'ls-remote', '--heads', 'origin', branch).includes('refs/heads/' + branch))
+        }
+        if (!orphan) f.remains()
+      }
+    } finally { f.close() }
+  })
+}
+
+test('cleanup #134 rework F2: orphan development branch cannot inherit DONE from a mismatched claim index', () => {
+  const f = fixture()
+  try {
+    const dev = independentQa(f)
+    f.git(f.repo, 'worktree', 'remove', f.wt); f.registered.delete(f.wt)
+    f.state.checkpoints = {}; f.state.claims['107'].issue = 108
+    const r = f.run(true, true)
+    assert.ok(!r.plan.removeLocalBranches.includes(dev))
+    assert.ok(!r.plan.removeRemoteBranches.includes(dev))
+  } finally { f.close() }
+})
+
+for (const orphan of [false, true]) {
+  test(`cleanup #134 rework F1/F2: fresh branch inspection rejects evidence changed after planning (orphan=${orphan})`, () => {
+    let changed = false
+    const f = fixture(snapshot => {
+      if (!changed && !f.registered.has(f.wt)) {
+        changed = true
+        f.state.checkpoints.unfinished = { ...f.state.checkpoints.qa, stage: 'IN_PROGRESS' }
+        f.state.claims['107'].issue = 108
+        fs.writeFileSync(path.join(f.dir, 'state.json'), JSON.stringify(f.state))
+      }
+      return snapshot
+    })
+    try {
+      const dev = independentQa(f)
+      if (orphan) { f.git(f.repo, 'worktree', 'remove', f.wt); f.registered.delete(f.wt) }
+      const r = f.run(true, true)
+      assert.equal(changed, true)
+      assert.ok(r.plan.removeLocalBranches.includes(f.branch), 'initial evidence was eligible')
+      assert.deepEqual(r.executed.errors, [])
+      for (const branch of [f.branch, dev]) {
+        assert.ok(!r.executed.removedLocalBranches.includes(branch), 'fresh inspection must retain changed local evidence')
+        assert.ok(!r.executed.removedRemoteBranches.includes(branch), 'fresh inspection must retain changed remote evidence')
+        assert.ok(f.git(f.repo, 'show-ref', '--heads').includes('refs/heads/' + branch))
+        assert.ok(f.git(f.repo, 'ls-remote', '--heads', 'origin', branch).includes('refs/heads/' + branch))
+      }
+    } finally { f.close() }
+  })
+}
+
+test('cleanup #134 rework: matching terminal records allow safe orphan QA reclamation', () => {
+  const f = fixture()
+  try {
+    independentQa(f)
+    f.state.checkpoints.confirmation = { ...f.state.checkpoints.qa, stage: 'COMPLETED' }
+    f.git(f.repo, 'worktree', 'remove', f.wt); f.registered.delete(f.wt)
+    const preview = f.run(false, true)
+    assert.ok(preview.plan.removeLocalBranches.includes(f.branch))
+    assert.ok(preview.plan.removeRemoteBranches.includes(f.branch))
+    const r = f.run(true, true)
+    assert.deepEqual(r.executed.errors, [])
+    assert.ok(r.executed.removedLocalBranches.includes(f.branch))
+    assert.ok(r.executed.removedRemoteBranches.includes(f.branch))
+    assert.equal(f.git(f.repo, 'ls-remote', '--heads', 'origin', f.branch), '')
+  } finally { f.close() }
+})
+
+for (const detached of [false, true]) {
+  test(`cleanup #134: independent terminal QA with exact merged HEAD is reclaimed (${detached ? 'detached' : 'attached'})`, () => {
+    const f = fixture()
+    try {
+      independentQa(f, detached)
+      const preview = f.run(false, true)
+      assert.deepEqual(preview.plan.removeWorktrees.map(w => path.resolve(w.path)), [f.wt])
+      f.remains()
+      const r = f.run(true, true)
+      assert.deepEqual(r.executed.errors, [])
+      assert.deepEqual(r.executed.removedWorktrees.map(p => path.resolve(p)), [f.wt])
+      assert.ok(r.executed.removedLocalBranches.includes(f.branch))
+      assert.ok(r.executed.removedRemoteBranches.includes(f.branch))
+      assert.equal(fs.existsSync(f.wt), false)
+      assert.equal(f.registered.has(f.wt), false)
+      assert.deepEqual(r.executed.worktreeResults[0].after, { directoryExists: false, gitFileExists: false, gitRegistered: false, orcaRegistered: false })
+    } finally { f.close() }
+  })
+}
+
+for (const mode of ['missing-checkpoint', 'unfinished', 'wrong-sha', 'wrong-role', 'missing-issue', 'wrong-issue', 'missing-claim', 'active-claim', 'unmerged-dev', 'wrong-branch', 'remote-drift', 'unmerged', 'dirty', 'untracked', 'guard', 'late-active', 'related-unfinished']) {
+  test(`cleanup #134: independent QA preserves all associated branches on ${mode}`, () => {
+    const f = fixture()
+    try {
+      const devBranch = independentQa(f)
+      if (mode === 'missing-checkpoint') delete f.state.checkpoints.qa
+      if (mode === 'unfinished') f.state.checkpoints.qa.stage = 'ready-for-qa'
+      if (mode === 'wrong-sha') f.state.checkpoints.qa.sha = '0'.repeat(40)
+      if (mode === 'wrong-role') f.state.checkpoints.qa.role = 'leader'
+      if (mode === 'missing-issue') delete f.state.checkpoints.qa.issue
+      if (mode === 'wrong-issue') f.state.checkpoints.qa.issue = 999
+      if (mode === 'missing-claim') delete f.state.claims['107']
+      if (mode === 'active-claim') f.state.claims['107'].status = 'ACTIVE'
+      if (mode === 'wrong-branch') f.state.checkpoints.qa.branch = devBranch
+      if (mode === 'dirty') fs.writeFileSync(path.join(f.wt, 'source.txt'), 'unsaved QA\n')
+      if (mode === 'untracked') fs.writeFileSync(path.join(f.wt, 'notes.txt'), 'uncommitted user notes\n')
+      if (mode === 'guard') f.guard()
+      if (mode === 'late-active') f.set({ lateActive: true })
+      if (mode === 'related-unfinished') f.state.checkpoints.other = { ...f.state.checkpoints.qa, branch: devBranch, stage: 'ready-for-qa' }
+      if (mode === 'remote-drift') {
+        fs.writeFileSync(path.join(f.repo, 'source.txt'), 'new merged revision\n'); f.git(f.repo, 'commit', '-am', 'new merged revision')
+        f.git(f.repo, 'push', 'origin', 'dev', `HEAD:refs/heads/${f.branch}`)
+      }
+      if (mode === 'unmerged' || mode === 'unmerged-dev') {
+        fs.writeFileSync(path.join(f.wt, 'source.txt'), 'unmerged QA\n'); f.git(f.wt, 'commit', '-am', 'unmerged')
+        if (mode === 'unmerged') f.state.checkpoints.qa.sha = f.git(f.wt, 'rev-parse', 'HEAD')
+        else { f.git(f.repo, 'update-ref', 'refs/heads/' + devBranch, f.git(f.wt, 'rev-parse', 'HEAD')); f.git(f.wt, 'reset', '--hard', 'origin/dev') }
+      }
+      const r = f.run(true, true)
+      assert.deepEqual(r.executed.removedWorktrees, [])
+      assert.ok(!r.executed.removedLocalBranches.includes(f.branch))
+      assert.ok(!r.executed.removedRemoteBranches.includes(f.branch))
+      if (!['missing-checkpoint', 'missing-issue', 'wrong-issue', 'missing-claim'].includes(mode)) {
+        assert.ok(!r.executed.removedLocalBranches.includes(devBranch), 'retained QA protects its known development branch')
+        assert.ok(!r.executed.removedRemoteBranches.includes(devBranch))
+      }
+      f.remains()
+    } finally { f.close() }
+  })
+}
+
+for (const bot of ['leader', 'open-a', 'open-b', 'close', 'close-qa', 'close-release']) {
+  test(`cleanup #134: ${bot} botHome without proven execution mapping remains globally protected`, () => {
+    const f = fixture(snapshot => {
+      snapshot.result.worktrees.push({ botHome: true, bot, path: path.join(f.root, 'bot-home'), status: 'working', terminalVerdict: 'none', agents: [{ state: 'working' }] })
+      return snapshot
+    })
+    try {
+      const r = f.run(true)
+      assert.deepEqual(r.plan.removeWorktrees, [])
+      assert.match(r.plan.safetyIssues.join(' '), /Dedicated Bot/)
+      f.remains()
+    } finally { f.close() }
+  })
 }
 
 test('cleanup #107: canonical cwd aliases stay contained and links outside the temporary root are rejected', () => {
