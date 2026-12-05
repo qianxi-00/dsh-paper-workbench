@@ -79,7 +79,11 @@ async function main() {
   await expectError('vault.open 拒绝非 .md 文件', () =>
     api['vault.open']({ path: path.join(root, 'index.json') }),
   )
+  const sourceStat = await fsp.stat(pdf)
   await store.writeTextCache(meta.id, {
+    // Declare the synthetic PDF's matching text layer: an unversioned cache is
+    // stale and must not be promoted if parsing these intentionally fake bytes fails.
+    source: { path: pdf, size: sourceStat.size, mtimeMs: sourceStat.mtimeMs },
     pages: [{ n: 2, w: 600, h: 800, blocks: [{ x: 40, y: 100, x2: 500, y2: 120, size: 11, text: 'Prompt tuning safety probe.' }] }],
   })
   const docHits = await api['search.doc']({ id: meta.id, query: 'safety' })

@@ -664,9 +664,135 @@ async function runWorkspaceSkillsTests() {
   }
 }
 
+async function runWorkspaceSkillsPreservationTests() {
+  const assetsDir = path.join(tmpRoot, 'synthetic-templates')
+  await fsp.mkdir(path.join(assetsDir, 'synthetic-skill'), { recursive: true })
+  await fsp.writeFile(path.join(assetsDir, 'AGENTS.md'), '# Managed synthetic rules\nMANAGED_BODY\n')
+  await fsp.writeFile(path.join(assetsDir, 'synthetic-skill', 'SKILL.md'), '# Synthetic skill\n')
+
+  const sentinel = 'USER_用户规则_🧪'
+  const malformed = [
+    ['orphan-begin', '# User\r\n' + BEGIN_MARKER + '\r\n' + sentinel + '\r\n'],
+    ['trailing-space', '# User\n' + sentinel + '  \t '],
+    ['orphan-end', END_MARKER + '\n' + sentinel + '\t'],
+    ['reversed', END_MARKER + '\r\n' + sentinel + '\r\n' + BEGIN_MARKER],
+    ['multiple-begins', BEGIN_MARKER + '\nfirst user\n' + BEGIN_MARKER + '\n' + sentinel],
+    ['damaged-marker', '<!-- pb:skills:begin v1 --\n' + sentinel + '\n'],
+    ['whitespace-only', '\ufeff  \t '],
+  ]
+  const valid = []
+  for (const eol of ['\n', '\r\n']) {
+    for (const bom of ['', '\ufeff']) {
+      const prefix = bom + '# 用户前缀 🧪  \t' + eol + eol
+      const suffix = eol + '用户后缀 Ω\t  '
+      valid.push([
+        (eol === '\n' ? 'LF' : 'CRLF') + (bom ? '-BOM' : ''),
+        prefix + '<!-- pb:skills:begin v0 -->' + eol + 'OLD_BODY' + eol + END_MARKER + suffix,
+        prefix, suffix,
+      ])
+    }
+  }
+  // An unmatched BEGIN before a complete block must stay outside the replaced range.
+  const orphanPrefix = BEGIN_MARKER + '\n' + sentinel + '\n'
+  valid.push(['orphan-before-valid', orphanPrefix + BEGIN_MARKER + '\nOLD_BODY\n' + END_MARKER + '\nUSER_SUFFIX', orphanPrefix, '\nUSER_SUFFIX'])
+
+  for (const [name, original, prefix = original, suffix = ''] of [...malformed, ...valid]) {
+    const workspace = path.join(tmpRoot, 'preserve-' + name)
+    const target = path.join(workspace, 'AGENTS.md')
+    await fsp.mkdir(workspace, { recursive: true })
+    await fsp.writeFile(target, original)
+    await ensureWorkspaceSkills(workspace, { assetsDir })
+    const first = await fsp.readFile(target)
+    const prefixBytes = Buffer.from(prefix)
+    const suffixBytes = Buffer.from(suffix)
+    const eol = original.includes('\r\n') ? '\r\n' : '\n'
+    const managedBlock = [BEGIN_MARKER, '# Managed synthetic rules', 'MANAGED_BODY', END_MARKER].join(eol)
+    check('preserve-' + name + ': 首次部署逐字节保留未受管前后缀',
+      first.subarray(0, prefixBytes.length).equals(prefixBytes) &&
+      (!suffixBytes.length || first.subarray(-suffixBytes.length).equals(suffixBytes)) &&
+      first.includes(Buffer.from(managedBlock)) && !first.includes(Buffer.from('OLD_BODY')))
+
+    const skillFile = path.join(workspace, '.dsh', 'skills', 'synthetic-skill', 'SKILL.md')
+    const unchangedFiles = [target, skillFile]
+    const oldTime = new Date('2000-01-01T00:00:00Z')
+    for (const file of unchangedFiles) await fsp.utimes(file, oldTime, oldTime)
+    const before = await Promise.all(unchangedFiles.map(file => fsp.stat(file)))
+    const writeFile = fsp.writeFile
+    let writes = 0
+    let secondResult
+    try {
+      fsp.writeFile = async (...args) => { writes += 1; return writeFile(...args) }
+      secondResult = await ensureWorkspaceSkills(workspace, { assetsDir })
+    } finally {
+      fsp.writeFile = writeFile
+    }
+    const second = await fsp.readFile(target)
+    const after = await Promise.all(unchangedFiles.map(file => fsp.stat(file)))
+    check('preserve-' + name + ': 重复部署保留原字节且无写入或 mtime 变化',
+      second.equals(first) && secondResult.updated.length === 0 && secondResult.skipped.length === 2 &&
+      writes === 0 && before.every((stat, i) => stat.mtimeMs === after[i].mtimeMs))
+  }
+
+  const reloaded = await import('../lib/workspace-skills.js?preservation-regression')
+  for (const reload of [false, true]) {
+    const workspace = path.join(tmpRoot, reload ? 'cross-reload-queue' : 'same-module-queue')
+    const target = path.join(workspace, 'AGENTS.md')
+    await fsp.mkdir(workspace, { recursive: true })
+    const original = BEGIN_MARKER + '\n' + sentinel + '\n'
+    await fsp.writeFile(target, original)
+    const rename = fsp.rename
+    let agentsRenames = 0
+    let results
+    try {
+      fsp.rename = async (...args) => {
+        if (args[1] === target) agentsRenames += 1
+        return rename(...args)
+      }
+      results = await Promise.all(Array.from({ length: 8 }, (_, i) =>
+        (reload && i % 2 ? reloaded.ensureWorkspaceSkills : ensureWorkspaceSkills)(workspace, { assetsDir })))
+    } finally {
+      fsp.rename = rename
+    }
+    const bytes = await fsp.readFile(target)
+    check((reload ? 'cross-reload' : 'same-module') + ': 八次并发仅写一次且保留孤立 BEGIN 后用户原字节',
+      agentsRenames === 1 && results.filter(result => result.updated.includes('AGENTS.md')).length === 1 &&
+      bytes.subarray(0, Buffer.byteLength(original)).equals(Buffer.from(original)))
+  }
+
+  const workspace = path.join(tmpRoot, 'rename-failure')
+  const target = path.join(workspace, 'AGENTS.md')
+  await fsp.mkdir(workspace, { recursive: true })
+  const original = Buffer.from(BEGIN_MARKER + '\n' + sentinel + '\t ')
+  await fsp.writeFile(target, original)
+  const rename = fsp.rename
+  let rejected = false
+  try {
+    fsp.rename = async (...args) => {
+      if (args[1] === target) throw Object.assign(new Error('synthetic rename failure'), { code: 'EACCES' })
+      return rename(...args)
+    }
+    await ensureWorkspaceSkills(workspace, { assetsDir })
+  } catch (error) {
+    rejected = error.code === 'EACCES'
+  } finally {
+    fsp.rename = rename
+  }
+  check('rename-failure: 错误透传、原字节不变且临时文件清理',
+    rejected && (await fsp.readFile(target)).equals(original) &&
+    !(await fsp.readdir(workspace)).some(name => name.startsWith('AGENTS.md.tmp-')))
+  const recovered = await reloaded.ensureWorkspaceSkills(workspace, { assetsDir })
+  const recoveredBytes = await fsp.readFile(target)
+  const repeated = await ensureWorkspaceSkills(workspace, { assetsDir })
+  check('rename-failure: 跨重载队列继续部署并保持内容与幂等',
+    recovered.updated.includes('AGENTS.md') && repeated.updated.length === 0 &&
+    recoveredBytes.subarray(0, original.length).equals(original) &&
+    (await fsp.readFile(target)).equals(recoveredBytes))
+}
+
 try {
   await runExplainTests()
   await runWorkspaceSkillsTests()
+  await runWorkspaceSkillsPreservationTests()
   console.log('')
   console.log('结果：PASS ' + pass + ' / FAIL ' + fail)
   if (fail > 0) process.exitCode = 1

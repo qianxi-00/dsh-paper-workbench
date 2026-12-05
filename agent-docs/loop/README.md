@@ -1,6 +1,6 @@
-# Orca Loop v4 轻量工程闭环指南
+# Orca Loop v4.1 轻量工程闭环指南
 
-本目录是 `dsh-paper-workbench` 的 **Loop v4** 运行规范（2026-12-04 重构，取代旧版重仪式 Loop v3）。设计原则：**以 GitHub Issue / PR / CI 为业务真相源，本机工具只保留最小硬护栏**，让单角色会话控制在 20–40 轮内稳定闭环。
+本目录是 `dsh-paper-workbench` 的 **Loop v4.1** 运行规范（在 2026-12-04 Loop v4 轻量架构基础上，补齐每小时错峰调度、严格 `dev` 串行合并队列、三级熔断与分级灰度发布列车）。设计原则：**以 GitHub Issue / PR / CI 为业务真相源，本机工具只保留最小硬护栏**，让单角色会话控制在 20–40 轮内稳定闭环。
 
 ## 1. 固定拓扑与硬约束
 
@@ -8,17 +8,17 @@
 - **6 个现有 Bot 槽位（职责严格分离）**：
   | 角色 | Orca Bot 名 | Bot ID | 核心职责 |
   | --- | --- | --- | --- |
-  | Leader | `leader` | `a48e792a-ea6e-4e95-b1df-94d41693a724` | 启动并发检查、派发与汇总、防重记账（`open-ledger.md`/`LESSONS.md`）、Close 合并后自动清理与中文汇报 |
-  | Open A | `open-a` | `f933d449-c7ac-4dea-9a15-13f5fa76f682` | 只读测试/可靠性视角：复现 Bug、边界条件、并发/恢复/安全回归 |
+  | Leader | `leader` | `a48e792a-ea6e-4e95-b1df-94d41693a724` | 并发与合并队列守卫、派发汇总、防重与熔断裁决（`open-ledger.md`/`LESSONS.md`）、Close 合并后清理与中文汇报 |
+  | Open A | `open-a` | `f933d449-c7ac-4dea-9a15-13f5fa76f682` | 只读测试/可靠性视角：复现真实 Bug、并发/恢复/安全回归（拒绝空泛防御性单测建议） |
   | Open B | `open-b` | `27c9d588-01f7-4e4f-849a-60d176babe0f` | 只读需求/体验视角：用户流程、规格缺口、文档漂移、市场与安装体验 |
-  | Close Dev | `close` | `cffc9f8c-1bf2-49b7-944a-3e95f91a6a47` | 在独立 worktree（`agent/...`）修根因、写可复现回归、提交 PR 并附带 Close 教训 |
-  | Close QA | `close-qa` | `a322e28f-d6c6-4f60-b2ed-ca4d9dc70b2a` | 在独立 worktree 独立验收 exact SHA/tree、CI 6 矩阵与核心流程，给出明确 `PASS`/`FAIL`/`BLOCKED` |
-  | Close Release | `close-release` | `9e1d7b00-520f-4b43-81c3-10fcbdd271ba` | `dev→test→prod→main` 晋升、调用受信 `release.yml`（24h canary→stable）、Minor/Major 自动向插件市场提 PR |
+  | Close Dev | `close` | `cffc9f8c-1bf2-49b7-944a-3e95f91a6a47` | 在独立 worktree（`agent/...`）修根因、写可复现回归、提交 `Refs #N` PR（不改版本号/`CHANGELOG.md`）并追加 Close 教训 |
+  | Close QA | `close-qa` | `a322e28f-d6c6-4f60-b2ed-ca4d9dc70b2a` | 在独立 worktree 独立验收 exact SHA/tree、6 矩阵 CI（同步 `dev` 新 SHA 须重验）与核心流程，给出明确 `PASS`/`FAIL`/`BLOCKED` |
+  | Close Release | `close-release` | `9e1d7b00-520f-4b43-81c3-10fcbdd271ba` | `dev→test→prod→main` 晋升、发布列车更新版本/CHANGELOG、调用受信 `release.yml`（分级 canary→stable）、Minor/Major 自动向市场提 PR |
 - **统一模型与思考深度**：全部 6 Bot、Automation 及子 worker 统一锁定 `codex` + `xingchiapi/gpt-6.1-sol` + **`xhigh`**。
 - **并发硬顶（保护上游 10 并发上限）**：Loop 总并发会话硬限 **≤ 6**（留 4 槽给人工日常对话与重试）；**所有角色严禁嵌套拉起 subagent**。
-- **定时双入口（`0 */2 * * *` `Asia/Shanghai`）**：
-  - Open：`fa4aaefb-1cdf-44d3-ac9a-1aecdf165e2f`
-  - Close：`829dcef9-488b-4e54-95d4-63b7e03112a7`
+- **每小时错峰双入口（`Asia/Shanghai`）**：
+  - `loop-close`（`829dcef9-488b-4e54-95d4-63b7e03112a7`）：`0 * * * *`（每小时 `:00`）
+  - `loop-open`（`fa4aaefb-1cdf-44d3-ac9a-1aecdf165e2f`）：`30 * * * *`（每小时 `:30`）
   - 每次触发新开 `leader` 会话（`--runs-in new`），绝不复用旧长会话。
 
 ## 2. 100 轮对话上限双保险
@@ -26,30 +26,47 @@
 1. **代理层积极折叠**：`billion-context` 已为 `xingchiapi/gpt-6.1-sol` 显式配置 `200000` 折叠窗口与 3 个备用摘要模型（`workbuddy-ai` / `opencode-go` / `auto` 的 `deepseek-v4.1-flash`），优先在单会话内折叠早期轮次。
 2. **引擎层 Checkpoint 换会话接力**：任何角色单次会话超过 **70 轮** 或遇到上游 `400` 100 轮限制时，立刻执行 `node scripts/loop/v4.mjs checkpoint ...` 把当前 `branch`/`sha`/`stage`/`summary`/`nextStep` 写入 sidecar 与 `<worktree>/.loop-checkpoint.json`，结束当前会话并由 Leader 新开 `xhigh` 会话无缝续跑。
 
-## 3. 轻量 CLI 入口（取代旧 v3 18 命令仪式）
+## 3. 轻量 CLI 入口
 
 ```text
-node scripts/loop/v4.mjs status [--dir DIR]
+node scripts/loop/v4.mjs status [--dir DIR] [--offline]
 node scripts/loop/v4.mjs guard --role ROLE --round R --session ID [--release]
 node scripts/loop/v4.mjs claim --issue N --round R [--branch B] [--worktree W]
 node scripts/loop/v4.mjs unclaim --issue N [--status DONE|RELEASED|BLOCKED] [--reason TEXT]
+node scripts/loop/v4.mjs merge-lock --pr N --round R [--drift-count K] [--release] [--failed]
+node scripts/loop/v4.mjs rework --issue N [--round R] [--reason TEXT] [--reset]
+node scripts/loop/v4.mjs release-plan --current X.Y.Z [--commits-json FILE] [--patches-since-minor N] [--labels-json FILE]
 node scripts/loop/v4.mjs checkpoint --key K --role ROLE --stage S --summary TEXT --next TEXT [--issue N] [--branch B] [--sha SHA] [--worktree W] [--turns N]
 node scripts/loop/v4.mjs dedupe --fingerprint FP --title T [--issue N] [--round R]
 node scripts/loop/v4.mjs env-check
 node scripts/loop/v4.mjs release-verify --state FILE --phase canary|probe|stable|close
 
-node scripts/loop/cleanup.mjs [--repo-root PATH] [--apply] [--no-remote] [--branch B]
+node scripts/loop/cleanup.mjs [--repo-root PATH] [--dir LOOP_STATE_DIR] [--apply] [--no-remote] [--branch B]
 node scripts/loop/market.mjs --version X.Y.Z [--apply] [--force-patch]
 ```
 
-默认轻量状态目录为 `~/loop/dsh-paper-workbench/v4`（测试必须传临时 `--dir`，严禁污染真实状态目录）。
+默认轻量状态目录为 `~/loop/dsh-paper-workbench/v4`（测试必须传临时 `--dir`，严禁污染真实状态目录）。`npm test` 与 `posttest` 通过 [run-tests.mjs](../../scripts/run-tests.mjs) 按 worker 独立临时目录并发执行（PR #88 提速改造）。
 
-## 4. 工作记忆与自动清理规则
+cleanup 的 dry-run 也会刷新 `origin` 引用；fetch 失败或缺少 `origin/dev` 时保留。清理要求 HEAD 已合入刷新后的 `origin/dev`、tracked 文件干净、匹配的 claim 全部为 `DONE`，且该工作区 checkpoint（如有）为 `DONE` / `COMPLETED` / `CLEANUP_READY`。detached QA 还要求同一路径、精确 HEAD 的终态 Loop checkpoint 和相同分支 claim。`ready-for-qa` 不表示任务完成。状态缺失、Bot chat 活跃性查询失败或 guard/chat 无法映射到工作区时保留并报告原因；无法映射的活跃专属 Bot/guard 会保守阻止本次全部 Loop 清理。
 
-- **工作记忆**：Open 读写 [open-ledger.md](../memory/open-ledger.md)（写入固定滚动分支 `agent/loop-memory`，每日由 Leader 汇总合入一次 `dev`）；Close 教训写入 [LESSONS.md](../memory/LESSONS.md)（随业务 PR 合入 `dev`，同一根因累计 ≥ 3 次晋升入根 [AGENTS.md](../../AGENTS.md)）。
-- **自动清理红线**：Close PR 合并后，Leader 立即运行 `node scripts/loop/cleanup.mjs --apply` 清理已合并 Loop worktree、本地/远端分支并回收退出态 worker；每日顺带巡检扫尾。**红线：未合并分支、非 Loop 前缀分支、活跃 worker 占用目录、或含未提交源码改动的脏 worktree 绝不硬删，自动跳过并在中文汇报中置顶告警。**
+同仓库 Orca 行即使空闲，也必须具备绝对 path 映射；缺失时保留全部 Loop 清理目标。保留工作区时，同路径 checkpoint 已知的 Loop 分支一并保留，未终态或陈旧 SHA 不能削弱引用保护；这些关联信息不放宽上述删除资格。
 
-## 5. 发布与插件市场接缝
+apply 在每次移除前重新核验。只对已登记工作区调用无 force 的 `orca worktree rm`，其失败后不再尝试 Git 删除或 prune。`executed.worktreeResults` 记录命令及执行前后目录、`.git`、Git 和 Orca 登记状态；查询失败或快照 path 映射不完整以 `null` 表示未知。出现部分失败即停止后续分支删除，CLI 返回非零；目录残留和 `Permission denied` 均不能证明“没有影响”。
 
-- 发布核心门禁继续由受保护的 [release.yml](../../.github/workflows/release.yml) 与 [release-candidate-cli.mjs](../../scripts/release-candidate-cli.mjs) 守护（`release-qa` / `release` 双环境签名 + 6 矩阵 CI + 24h canary 探针 + 不可变 tag/integrity）。
-- 仅 **Minor / Major 正式版**（如 `1.3.0`、`1.4.0`、`2.0.0`；Patch 默认跳过）在 `stable` + `main` 同步核验后，由 `close-release` 执行 `node scripts/loop/market.mjs --version X.Y.Z --apply`：自动向 **Awesome DSH Plugin** 提更新 PR（若 `GH_TOKEN` 缺跨仓提 PR 权限，自动退化为推送 fork 分支并输出一键 compare URL），同时跑 `distribution:check` 四源校验与 Bruce ≥ 5 stars 探测。
+## 4. 严格合并队列、两阶段生命周期、熔断与自动清理
+
+- **严格 `dev` 合并队列**：`dev` 分支保护开启 `strict: true`；普通 Close PR **严禁**修改 `package.json` 版本号或 `CHANGELOG.md`。合入 `dev` 前必须经 `v4.mjs merge-lock` 串行拿锁（30 分钟自动过期）：文本冲突打回 `close`；无冲突同步 `origin/dev` 后必须重跑 6/6 CI 并由 `close-qa` 复验新 SHA；`driftCount >= 2` 授予 `priorityMerge` 防饿死优先权直至合入。
+- **两阶段 Issue 生命周期**：PR 正文只写 `Refs #<N>`（禁止自动关单）；合入 `dev` 后贴 `fixed-in-dev` 标签；仅在 `stable` + `prod→main` + `verify-close` 全部核验通过后正式关单。
+- **三类熔断红线**：
+  1. 单 Issue 返工 `v4.mjs rework` 累计 **≥ 3** 次自动熔断、`claims[N]` 置 `BLOCKED`，打 `needs-human` 标签交人工；
+  2. `dev` 基线变红时立即冻结普通合入，优先修复 `dev`；
+  3. `release.yml` / canary / `NPM_TOKEN` 故障时暂停发布并告警，**严禁改动现有 npm `latest`**。
+- **工作记忆与自动清理**：Open 读写 [open-ledger.md](../memory/open-ledger.md)（写入 `agent/loop-memory` 每日汇总提 PR 合入 `dev`）；Close 教训写入 [LESSONS.md](../memory/LESSONS.md)（`Seen ≥ 3` 晋升入根 [AGENTS.md](../../AGENTS.md)）。Close PR 合并后 Leader 立即执行 `cleanup.mjs --apply`；未合并分支、非 Loop 前缀分支、活跃 worker 目录及含未提交改动的脏 worktree 绝不硬删并置顶告警。
+- **Windows 代理卫生**：访问 GitHub / npm 遇 HTTP/2 或 TLS 抖动时，PowerShell 使用 `$env:GODEBUG='http2client=0'`，`git` 可用 `-c http.sslBackend=openssl`，瞬时失败重试 3–5 次。
+
+## 5. 分级发布列车与插件市场接缝
+
+- 发布核心门禁继续由受保护的 [release.yml](../../.github/workflows/release.yml) 与 [release-candidate-cli.mjs](../../scripts/release-candidate-cli.mjs) 守护（`release-qa` / `release` 双环境签名 + 6 矩阵 CI + canary 探针 + 不可变 tag/integrity）。
+- 发布级别由 `node scripts/loop/v4.mjs release-plan` 统一判定，且**版本号与 `CHANGELOG.md` 仅在发布列车调度时更新**：
+  - **Patch（`1.3.x`）**：无 `feat:`、自上次 Minor 累计 `< 5` 个 Patch 且无 `release:minor` 标签 → **2 小时** canary（探针最大间隔 **`75m`**），**不提**插件市场 PR；
+  - **Minor（`1.4.0`）**：满足任一条件（提交含 `feat:`、累计 `>= 5` 个 Patch、或含 `release:minor` 标签）→ **24 小时** canary（探针最大间隔 **`135m`**），`stable` + `main` + `verify-close` 同步核验通过后由 `close-release` 执行 `market.mjs --version X.Y.Z --apply` 自动向 **Awesome DSH Plugin** 提更新 PR（缺跨仓权限退化为 compare URL）并跑 `distribution:check` 与 Bruce ≥ 5 stars 探测。
