@@ -78,9 +78,7 @@ async function paper(id, translated = true) {
 async function terminal(id) {
   return until(async () => {
     const value = (await api['zhpdf.status']({id})).job
-    if (!value || !['done', 'error', 'paused'].includes(value.status)) return false
-    const persisted = JSON.parse(await fs.readFile(store.paperFile(id,'zhpdf.job.json'),'utf8'))
-    return persisted.status === value.status && value
+    return value && ['done', 'error', 'paused'].includes(value.status) && value
   }, 'terminal '+id)
 }
 async function removeWhenIdle(id) {
@@ -129,11 +127,15 @@ for (const [stage, occurrence] of [['doc',1],['doc',2],['doc',3],['translate',1]
     if (removed) assert.equal(await exists(store.paperDir(id)), false, 'late task recreated the successfully removed paper directory')
     assert.match(removalError?.message || '', /中文版.*运行/, 'busy API removal must be explicitly rejected')
     assert.deepEqual(await fs.readFile(store.paperFile(id, 'paper.pdf')), original)
-    assert.equal(state.status, fail ? 'error' : 'done')
-    assert.equal(JSON.parse(await fs.readFile(store.paperFile(id,'zhpdf.job.json'),'utf8')).status, state.status)
+    assert.equal(state.status, fail ? 'error' : 'done', JSON.stringify(state))
     globalThis.__zhLifecycleBoundary = undefined
     globalThis.__zhLifecycleOmit = undefined
-    await restoreAndCheck(id, await removeWhenIdle(id))
+    // A successful guarded removal proves the run's final write has settled.
+    // Reading the destination while atomic rename is pending can itself cause
+    // EPERM on Windows; inspect the relocated record only after this barrier.
+    const removedAfterSettled = await removeWhenIdle(id)
+    assert.equal(JSON.parse(await fs.readFile(path.join(removedAfterSettled.trashed,'zhpdf.job.json'),'utf8')).status, state.status)
+    await restoreAndCheck(id, removedAfterSettled)
   })
 }
 
@@ -147,6 +149,7 @@ test('移出后 prepare/resume 拒绝缺失论文，恢复后能重新生成', a
   await restoreAndCheck(id, removed)
   await api['zhpdf.prepare']({id})
   assert.equal((await terminal(id)).status, 'done')
+  await removeWhenIdle(id)
 })
 
 test('真实目标冲突及历史孤立任务残留保留双方字节', async () => {
@@ -225,6 +228,7 @@ test('暂停任务移出恢复后继续，已变更源仍被身份门禁拒绝',
   await fs.writeFile(store.paperFile(id,'paper.pdf'),original)
   assert.equal((await api['zhpdf.resume']({id})).job.id,first.id)
   assert.equal((await terminal(id)).status,'done')
+  await removeWhenIdle(id)
 })
 
 test('独立冷启动接续 running，paused 等待继续，恢复时仍拒绝忙任务移出', async () => {
@@ -252,9 +256,12 @@ test('独立冷启动接续 running，paused 等待继续，恢复时仍拒绝�
       await resuming;
       const deadline=Date.now()+5000;
       while(true){
-        const saved=JSON.parse(await fs.readFile(store.paperFile(id,'zhpdf.job.json'),'utf8'));
+        const saved=(await api['zhpdf.status']({id})).job;
         if(saved.status==='error') throw new Error(saved.error);
-        if(saved.status==='done') break;
+        if(saved.status==='done') {
+          try {await api['zhpdf.inspect']({id});break}
+          catch(error){if(!/中文版.*运行/.test(error.message))throw error}
+        }
         if(Date.now()>deadline) throw new Error('cold recovery timeout');
         await new Promise(r=>setTimeout(r,5));
       }
@@ -278,6 +285,38 @@ test('同 id 新入库不能继承已移出论文的暂停任务代次', async (
   const next=(await api['zhpdf.prepare']({id})).job
   assert.notEqual(next.id,'zj-old-generation')
   assert.equal((await terminal(id)).status,'done')
+  await removeWhenIdle(id)
   assert.equal(JSON.parse(await fs.readFile(path.join(old.trashed,'zhpdf.job.json'),'utf8')).id,'zj-old-generation')
   assert.deepEqual(await fs.readFile(path.join(old.trashed,'paper.pdf')),original)
+})
+
+test('移出之前发起的迟到状态读取不能重新缓存旧任务代次', async () => {
+  const id='late-status-generation'
+  await paper(id)
+  await store.writeJsonAtomic(store.paperFile(id,'zhpdf.job.json'),{
+    version:1,id:'zj-old-status',paperId:id,purpose:'zhpdf',status:'paused',phase:'checking',createdAt:new Date().toISOString(),error:'',
+  })
+  const readFile=fs.readFile, entered=deferred(), held=deferred()
+  let intercepted=false
+  fs.readFile=async function(file,...args) {
+    const value=await readFile.call(this,file,...args)
+    if (!intercepted && file===store.paperFile(id,'zhpdf.job.json')) {
+      intercepted=true;entered.resolve();await held.promise
+    }
+    return value
+  }
+  let late,removed
+  try {
+    late=api['zhpdf.status']({id})
+    await entered.promise
+    await assert.rejects(otherApi['library.remove']({id}),/中文版.*运行/)
+  } finally {held.resolve();fs.readFile=readFile}
+  assert.equal((await late).job.id,'zj-old-status')
+  removed=await removeWhenIdle(id)
+  assert.equal((await api['zhpdf.status']({id})).job,null)
+  await paper(id)
+  assert.notEqual((await api['zhpdf.prepare']({id})).job.id,'zj-old-status')
+  assert.equal((await terminal(id)).status,'done')
+  await removeWhenIdle(id)
+  assert.equal(JSON.parse(await fs.readFile(path.join(removed.trashed,'zhpdf.job.json'),'utf8')).id,'zj-old-status')
 })
