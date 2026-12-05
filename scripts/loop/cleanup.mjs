@@ -408,7 +408,13 @@ function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
       wt.taskCompleted = wt.taskCompleted && Boolean(cp) && matching.every(c => c.branch === cp.branch)
     }
   }
-  return { inspected, runtime, plan: planWorkspaceCleanup({ ...inspected, safetyIssues, completedBranches, protectedBranches, explicitBranches: new Set(explicitBranches) }) }
+  const plan = planWorkspaceCleanup({ ...inspected, safetyIssues, completedBranches, protectedBranches, explicitBranches: new Set(explicitBranches) })
+  // QA reclamation still needs the associated development refs as merge proof.
+  // Remove dependent QA refs first; every individual deletion is freshly checked.
+  const qaFirst = (a, b) => Number(qaBranch(b)) - Number(qaBranch(a))
+  plan.removeLocalBranches.sort(qaFirst)
+  plan.removeRemoteBranches.sort(qaFirst)
+  return { inspected, runtime, plan }
 }
 
 export function runCleanup({ repoRoot, dir = path.join(os.homedir(), 'loop/dsh-paper-workbench/v4'), apply = false, deleteRemote = true, explicitBranches = [] }) {
