@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import fsp from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
 import vm from 'node:vm'
+import { childEnvironment } from './loop/env.mjs'
 
 const source = await readFile(new URL('../assets/app/app.js', import.meta.url), 'utf8')
 const origin = 'http://paper.test'
@@ -683,6 +686,88 @@ const ids = items => Array.from(items, item => item.id).sort()
 
 try {
   for (const meta of [paper, other]) await store.addPaper({ ...meta, srcPath: '' })
+  // fingerprint: settings-ai-save-failure-overwritten-by-success
+  for (const scenario of ['ai-failure-retry', 'ordinary-failure', 'nested', 'flat', 'legacy', 'min', 'max', 'clear-credentials']) {
+    await check(`settings save preserves committed AI and retry draft: ${scenario}`, async () => {
+      const beforeAi = { translateModel: null, chatModel: null, concurrency: 10, temperature: 0.2 }
+      const testCredential = `fixture-${process.pid}-${scenario}`
+      await store.setConfig({ ai: beforeAi, storage: 'link', ocr: { token: testCredential }, database: { password: testCredential } })
+      const calls = []
+      let fault = scenario === 'ai-failure-retry' ? 'ai' : scenario === 'ordinary-failure' ? 'ordinary' : ''
+      const f = await fixture(undefined, async (url, init = {}) => {
+        const method = String(url).split('/api/')[1], args = init.body ? JSON.parse(init.body) : {}
+        if (method === 'settings.set' || method === 'ai.settings.set') {
+          calls.push({ method, args })
+          if (method === 'ai.settings.set' && (scenario === 'legacy' || (scenario === 'flat' && args.patch.ai))) {
+            return { ok: false, status: 400, json: async () => ({ error: 'unsupported shape' }) }
+          }
+        }
+        try { return response(await annotationApi[method](args)) }
+        catch (error) { return { ok: false, status: 500, json: async () => ({ error: error.message }) } }
+      })
+      f.api.state.settings = await annotationApi['settings.get']()
+      f.api.state.aiConfig = JSON.parse(JSON.stringify(f.api.state.settings.config.ai))
+      const committed = JSON.parse(JSON.stringify(f.api.state.aiConfig))
+      const draft = { translateModel: { provider: 'fixture', model: 'translate-next' }, chatModel: { provider: 'fixture', model: 'chat-next' }, temperature: 0.7, concurrency: scenario === 'min' ? 1 : scenario === 'max' ? 100 : 23 }
+      f.api.state.aiDraft = draft
+      f.api.state.showSettings = true
+      f.api.render()
+      f.api.state.settingsDraft.storage = 'copy'
+      if (scenario === 'clear-credentials') {
+        f.api.state.ocrClear = true
+        f.api.state.settingsDraft.database.clearPassword = true
+      }
+      const originalRename = fsp.rename
+      let failures = 0
+      fsp.rename = async (from, to) => {
+        if (to === path.join(dataRoot, 'config.json') && fault) {
+          const next = JSON.parse(await readFile(from, 'utf8'))
+          const aiWrite = next.ai.concurrency === draft.concurrency
+          if (fault === 'ordinary' || aiWrite) { failures++; throw Object.assign(new Error('synthetic ENOSPC'), { code: 'ENOSPC' }) }
+        }
+        return originalRename(from, to)
+      }
+      const persisted = async expected => {
+        assert.deepEqual((await annotationApi['ai.settings.get']()).config.ai, expected)
+        assert.deepEqual(JSON.parse(await readFile(path.join(dataRoot, 'config.json'), 'utf8')).ai, expected)
+        const cold = spawnSync(process.execPath, ['--input-type=module', '-e', `import {getConfig} from ${JSON.stringify(new URL('../lib/store.js', import.meta.url).href)};const c=await getConfig();console.log(JSON.stringify({ai:c.ai,storage:c.storage}))`], { env: { ...childEnvironment({}), DSH_PAPER_WORKBENCH_DATA: dataRoot, PYTHONUTF8: '1' }, encoding: 'utf8', windowsHide: true, timeout: 15000 })
+        assert.equal(cold.status, 0, cold.stderr)
+        const config = JSON.parse(cold.stdout)
+        assert.deepEqual(config.ai, expected)
+        assert.equal(config.storage, scenario === 'ordinary-failure' && fault ? 'link' : 'copy')
+      }
+      try {
+        await f.document.querySelector('#settings-save').emit('click')
+        if (fault) {
+          assert.equal(failures, fault === 'ai' ? 3 : 1)
+          await persisted(committed)
+          assert.deepEqual(JSON.parse(JSON.stringify(f.api.state.aiConfig)), committed, 'failed patch must not become effective locally')
+          assert.equal(f.api.state.showSettings, true, 'failed draft remains open')
+          assert.equal(f.api.state.aiDraft, draft, 'retry uses the same draft')
+          assert.deepEqual(JSON.parse(JSON.stringify(draft)), { translateModel: { provider: 'fixture', model: 'translate-next' }, chatModel: { provider: 'fixture', model: 'chat-next' }, temperature: 0.7, concurrency: 23 })
+          assert.match(f.toast.textContent, fault === 'ai' ? /普通设置已保存.*AI 设置保存失败.*ENOSPC/ : /设置保存失败.*ENOSPC/)
+          assert.notEqual(f.toast.textContent, '设置已保存')
+          if (fault === 'ordinary') { assert.equal(calls.length, 1); return }
+          assert.deepEqual(calls.map(call => call.method), ['settings.set', 'ai.settings.set', 'ai.settings.set', 'settings.set'])
+          assert.deepEqual(calls[1].args.patch, { ai: draft })
+          assert.deepEqual(calls[2].args.patch, draft)
+          assert.deepEqual(calls[3].args.patch, { ai: draft })
+          fault = ''
+          await f.document.querySelector('#settings-save').emit('click')
+        }
+        assert.equal(f.api.state.showSettings, false)
+        assert.equal(f.toast.textContent, '设置已保存')
+        await persisted({ ...committed, ...draft })
+        assert.deepEqual(JSON.parse(JSON.stringify(f.api.state.aiConfig)), { ...committed, ...draft })
+        assert.equal(calls.length, scenario === 'legacy' ? 4 : scenario === 'flat' ? 3 : scenario === 'ai-failure-retry' ? 6 : 2)
+        const raw = JSON.parse(await readFile(path.join(dataRoot, 'config.json'), 'utf8'))
+        assert.equal(raw.ocr.token, scenario === 'clear-credentials' ? '' : testCredential)
+        assert.equal(raw.database.password, scenario === 'clear-credentials' ? '' : testCredential)
+        assert.equal(f.api.state.ocrToken, '')
+        assert.equal(f.api.state.ocrClear, false)
+      } finally { fsp.rename = originalRename }
+    })
+  }
   // fingerprint: reader-pdf-cross-page-highlight-normalized-to-start-page
   for (const scenario of ['forward', 'backward', 'collapsed-forward', 'collapsed-backward', 'changed-selection', 'single', 'bottom', 'tiny-edge', 'outside']) {
     await check(`original-page highlight geometry and real persistence: ${scenario}`, async () => {
