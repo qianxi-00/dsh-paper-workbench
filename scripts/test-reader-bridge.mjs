@@ -997,6 +997,195 @@ try {
       } finally { restore() }
     })
   }
+  for (const boundary of ['text.json', 'ocr.md', 'layout.json', 'layout-data/current.json', 'layout-data/revisions/source.json']) {
+    await check(`complete archive propagates ${boundary} source EIO when rebuilding a missing document`, async () => {
+      const id = paper.id
+      const fsp = (await import('node:fs/promises')).default
+      const originalRead = fsp.readFile
+      const originalText = 'Supported rebuild source retains this complete archive body.'
+      await store.clearDocCache(id)
+      await store.clearTrans(id)
+      await fsp.unlink(store.paperFile(id, 'text.json')).catch(error => { if (error.code !== 'ENOENT') throw error })
+      if (boundary === 'ocr.md') await store.writeOcr(id, originalText)
+      else {
+        await store.writeOcr(id, '')
+        await store.writeTextCache(id, { pages: [{ page: 1, w: 600, h: 800, blocks: [{ type: 'text', text: originalText, bbox: [30, 30, 560, 60] }] }] })
+      }
+      const target = store.paperFile(id, boundary)
+      if (boundary.startsWith('layout')) {
+        await fsp.mkdir(path.dirname(target), { recursive: true })
+        if (boundary.includes('/revisions/')) await fsp.writeFile(store.paperFile(id, 'layout-data/current.json'), JSON.stringify({ revision: 'source' }))
+        await fsp.writeFile(target, JSON.stringify(boundary.endsWith('current.json') ? { cleared: true } : { version: 1, blocks: [] }))
+      }
+      const built = await model.getDoc(id)
+      const paragraph = built.doc.paragraphs.find(p => p.text.includes(originalText))
+      assert.ok(paragraph, 'normal source must supply the actual exported body')
+      await store.mergeTrans(id, { entries: { [paragraph.hash]: { zh: '重建来源完整译文 114' } } })
+      const normal = await annotationApi['paper.exportMarkdown']({ id })
+      assert.ok(normal.markdown.includes(originalText) && normal.markdown.includes('重建来源完整译文 114'))
+      const sourceBytes = await originalRead(target)
+      const records = async () => JSON.stringify(await Promise.all([store.readNotes(id), store.readTrans(id), store.readAnnotations(id), store.readStudyNotes(id), store.readTrans(other.id), store.readStudyNotes(other.id)]))
+      const before = await records()
+      const f = await fixture('?embed=1&native=1', async (url, init) => {
+        const method = url.split('/api/')[1], args = init.body ? JSON.parse(init.body) : {}
+        if (method === 'doc.get') return response(await annotationApi[method](args))
+        if (method === 'paper.exportMarkdown') {
+          try { return response(await annotationApi[method](args)) }
+          catch (error) { return { ok: true, json: async () => ({ ok: false, error: error.message }) } }
+        }
+      })
+      await f.open(); f.api.state.tab = 'notes'; f.api.render(true)
+      const click = async () => { await f.button('导出 Markdown').emit('click'); await f.settle() }
+      await click()
+      assert.equal(f.downloads.length, 1)
+      assert.equal(await f.downloads[0].blob.text(), normal.markdown)
+      await store.clearDocCache(id)
+      const message = '正文重建源读取失败 ' + boundary
+      let reads = 0
+      fsp.readFile = async (file, ...args) => {
+        if (path.resolve(String(file)) === path.resolve(target)) { reads++; throw Object.assign(new Error(message), { code: 'EIO' }) }
+        return originalRead(file, ...args)
+      }
+      try {
+        let error
+        try { await annotationApi['paper.exportMarkdown']({ id }) } catch (caught) { error = caught }
+        await click()
+        const failedUi = { downloads: f.downloads.length, toast: f.toast.textContent }
+        fsp.readFile = originalRead
+        assert.deepEqual(await originalRead(target), sourceBytes)
+        assert.equal(await records(), before)
+        const retry = await annotationApi['paper.exportMarkdown']({ id })
+        await click()
+        assert.equal(retry.markdown, normal.markdown)
+        assert.equal(await f.downloads.at(-1).blob.text(), normal.markdown)
+        console.log('REBUILD_ARCHIVE ' + JSON.stringify({ boundary, error: error?.message, reads, ...failedUi, retryDownloads: f.downloads.length }))
+        assert.equal(error?.code, 'EIO')
+        assert.equal(reads, 2)
+        assert.equal(failedUi.downloads, 1)
+        assert.equal(failedUi.toast, '导出失败：' + message)
+        assert.equal(f.downloads.length, 2)
+      } finally {
+        fsp.readFile = originalRead
+        if (boundary.startsWith('layout')) await fsp.unlink(target)
+        if (boundary.includes('/revisions/')) await fsp.unlink(store.paperFile(id, 'layout-data/current.json'))
+      }
+    })
+  }
+  for (const failure of ['EIO', 'JSON']) {
+    await check(`legacy translation ${failure} rejects the real archive download and preserves the migration source`, async () => {
+      const id = paper.id
+      const fsp = (await import('node:fs/promises')).default
+      const backend = await store.getDbBackend()
+      const originalRead = fsp.readFile
+      const file = store.paperFile(id, 'trans.json')
+      const migrated = store.paperFile(id, 'trans.json.migrated')
+      const originalText = 'Legacy source original must survive an incomplete archive.'
+      await store.writeTextCache(id, { pages: [{ page: 1, w: 600, h: 800, blocks: [{ type: 'text', text: originalText, bbox: [30, 30, 560, 60] }] }] })
+      await store.clearDocCache(id)
+      await store.clearAnnotations(id)
+      const built = await model.getDoc(id)
+      const paragraph = built.doc.paragraphs.find(p => p.text.includes(originalText))
+      assert.ok(paragraph)
+      await store.writeNotes(id, { highlights: [{ text: '旧格式高亮 114' }] })
+      await store.saveAnnotations(id, annotation('legacy-ann', paragraph.hash, originalText, '旧格式批注 114'))
+      await store.saveStudyNote(id, { id: 'legacy-study', markdown: '旧格式研读笔记 114' })
+      const legacy = JSON.stringify({ version: 1, target: 'zh', entries: { [paragraph.hash]: { zh: '旧格式正文译文 114' } } })
+      await backend.transClear(id)
+      await fsp.writeFile(file, legacy)
+      const normal = await annotationApi['paper.exportMarkdown']({ id })
+      for (const text of [originalText, '旧格式正文译文 114', '旧格式高亮 114', '旧格式批注 114', '旧格式研读笔记 114']) assert.ok(normal.markdown.includes(text), text)
+      const snapshot = async () => JSON.stringify(await Promise.all([store.readNotes(id), store.readDoc(id), store.readAnnotations(id), store.readStudyNotes(id), store.readAnnotations(other.id), store.readTrans(other.id), store.readStudyNotes(other.id)]))
+      const before = await snapshot()
+      const f = await fixture('?embed=1&native=1', async (url, init) => {
+        const method = url.split('/api/')[1]
+        const args = init.body ? JSON.parse(init.body) : {}
+        if (method === 'doc.get') return response(await annotationApi[method](args))
+        if (method === 'paper.exportMarkdown') {
+          try { return response(await annotationApi[method](args)) }
+          catch (error) { return { ok: true, json: async () => ({ ok: false, error: error.message }) } }
+        }
+      })
+      await f.open()
+      f.api.state.tab = 'notes'; f.api.render(true)
+      const click = async () => { await f.button('导出 Markdown').emit('click'); await f.settle() }
+      await click()
+      assert.equal(f.downloads.length, 1)
+      assert.equal(await f.downloads[0].blob.text(), normal.markdown)
+      await backend.transClear(id)
+      await fsp.unlink(migrated)
+      const sourceBytes = failure === 'JSON' ? '{invalid legacy JSON' : legacy
+      await fsp.writeFile(file, sourceBytes)
+      let reads = 0
+      fsp.readFile = async (target, ...args) => {
+        if (path.resolve(String(target)) === path.resolve(file)) {
+          reads++
+          if (failure === 'EIO') throw Object.assign(new Error('旧格式译文源读取失败'), { code: 'EIO' })
+        }
+        return originalRead(target, ...args)
+      }
+      try {
+        // Ordinary readers keep their compatibility fallback; complete archives must not inherit it.
+        assert.deepEqual((await store.readTrans(id)).entries, {})
+        const skippedReads = reads
+        const withoutTrans = await annotationApi['paper.exportMarkdown']({ id, includeTrans: false })
+        assert.ok(withoutTrans.markdown.includes('旧格式研读笔记 114'))
+        assert.equal(reads, skippedReads, 'includeTrans=false must not read the translation source')
+        let apiError
+        try { await annotationApi['paper.exportMarkdown']({ id }) } catch (error) { apiError = error }
+        await click()
+        const failedUi = { downloads: f.downloads.length, toast: f.toast.textContent }
+        assert.equal(await originalRead(file, 'utf8'), sourceBytes, 'failed reads must never clear the source')
+        await assert.rejects(fsp.access(migrated), { code: 'ENOENT' }, 'failed reads must not mark migration complete')
+        assert.deepEqual((await backend.transAll(id)).entries, {}, 'no partial migration may be committed')
+        assert.equal(await snapshot(), before, 'source records and other paper must remain unchanged')
+        assert.equal(reads, 3, 'ordinary reader, direct API and UI must reach the actual file boundary')
+        fsp.readFile = originalRead
+        await fsp.writeFile(file, legacy)
+        const retry = await annotationApi['paper.exportMarkdown']({ id })
+        await click()
+        assert.equal(retry.markdown, normal.markdown)
+        assert.equal(await f.downloads.at(-1).blob.text(), normal.markdown)
+        assert.equal(await fsp.readFile(migrated, 'utf8'), legacy)
+        assert.equal((await store.readTrans(id)).entries[paragraph.hash].zh, '旧格式正文译文 114')
+        assert.equal(await snapshot(), before)
+        console.log('LEGACY_ARCHIVE ' + JSON.stringify({ failure, error: apiError?.message, code: apiError?.code, ...failedUi, retryDownloads: f.downloads.length }))
+        assert.ok(failure === 'JSON' ? apiError instanceof SyntaxError : apiError?.code === 'EIO', 'complete archive must preserve the source error')
+        assert.equal(failedUi.downloads, 1, 'failed complete archive must not create a success download')
+        assert.equal(failedUi.toast, '导出失败：' + apiError.message)
+        assert.equal(f.downloads.length, 2)
+      } finally { fsp.readFile = originalRead }
+    })
+  }
+  await check('legacy translation absence and empty entries succeed; populated DB ignores unrelated legacy I/O', async () => {
+    const id = paper.id
+    const fsp = (await import('node:fs/promises')).default
+    const backend = await store.getDbBackend()
+    const file = store.paperFile(id, 'trans.json')
+    await backend.transClear(id)
+    for (const source of [null, { version: 1, entries: {} }]) {
+      if (source) await fsp.writeFile(file, JSON.stringify(source))
+      else await fsp.unlink(file).catch(error => { if (error.code !== 'ENOENT') throw error })
+      const empty = await annotationApi['paper.exportMarkdown']({ id })
+      assert.ok(empty.markdown.includes('旧格式研读笔记 114'))
+      assert.doesNotMatch(empty.markdown, /双语对照存档/)
+      assert.deepEqual((await backend.transAll(id)).entries, {})
+    }
+    const paragraph = (await store.readDoc(id)).paragraphs.find(p => p.text.includes('Legacy source original'))
+    await store.mergeTrans(id, { entries: { [paragraph.hash]: { zh: '数据库正文译文 114' } } })
+    await fsp.writeFile(file, '{irrelevant invalid legacy source')
+    const originalRead = fsp.readFile
+    let reads = 0
+    fsp.readFile = async (target, ...args) => {
+      if (path.resolve(String(target)) === path.resolve(file)) { reads++; throw Object.assign(new Error('无关旧文件 EIO'), { code: 'EIO' }) }
+      return originalRead(target, ...args)
+    }
+    try {
+      const populated = await annotationApi['paper.exportMarkdown']({ id })
+      assert.ok(populated.markdown.includes('数据库正文译文 114'))
+      assert.equal(reads, 0, 'authoritative DB translations must not depend on an unused legacy file')
+      assert.equal(await originalRead(file, 'utf8'), '{irrelevant invalid legacy source')
+    } finally { fsp.readFile = originalRead }
+  })
   await check('strict archive cannot join an in-flight lenient document read', async () => {
     const id = paper.id
     const fsp = (await import('node:fs/promises')).default
