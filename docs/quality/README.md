@@ -52,6 +52,10 @@ python scripts/quality/test_cli.py
 
 `node scripts/quality/score-layout.mjs <paperId> [--data=<数据根>]` 用 PDF 文本层做参照，输出字符比、行覆盖率、重复率与质量状态；实测记录见 [BASELINE.md](BASELINE.md)。它只用于同一篇论文不同版本的相对比较，不能替代本页下面的人工 gold 评测。
 
+完整提取时退出码为 0，JSON 的 `extractionStatus` 为 `complete`，`scoredPageCount` 等于 `pageCount`，`failedPages` 为空，原有指标数值保持不变。任一页提取失败时仍检查其余页，退出码为 1，JSON 输出 `extractionStatus: "incomplete"`、所有失败页的 1-based 页码 `failedPages`、成功提取的页数 `scoredPageCount` 及原版面身份/页数/块数；省略字符数、比值、重复率等整篇指标与 `quality`，stderr 保留各页诊断。调用者必须先检查退出码及提取状态，再读取完整报告；失败后可解除故障并重跑。正常提取的无文本空页计入 `scoredPageCount`，没有文本且没有块时，四项零分母比值仍为 `null`，不会误标成提取失败。
+
+`npm test` 包含 `scripts/test-score-layout.py`：仅在随机临时目录合成 PDF，用真实本地 PyMuPDF 桥接检查正常/空页、单页及多页/全部失败、原桥接错误协议和重试恢复。单页故障仅在测试子进程的原生文本提取处注入，不调用云服务，也不改动共享 PDF 桥接。
+
 规则改进后可以用已归档的原始响应离线重建：`node scripts/quality/rebuild-layout.mjs <paperId>`（默认 dry-run；`--apply` 才发布为新 revision，不重新上传、不产生费用）。
 
 ## 人工采样与盲测
