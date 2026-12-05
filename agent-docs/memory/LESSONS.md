@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-028：异步依赖工厂应在所属检查的异常边界内等待
+- **Seen**：1（2026-12-06 #31；`lib/doctor.js`、`scripts/test-doctor.mjs`）
+- **现象**：doctor 在构建运行环境时把异步后端工厂的 Promise 当作后端对象，漏掉 PostgreSQL/MySQL 的 `info()`，转而将本地 SQLite 成功报告为外部库健康；仅在构建阶段补 await 又会让工厂失败中断其它检查。原 Issue 最小断言 exit 1，扩展回归在旧实现为 52 PASS / 21 FAIL。
+- **规避做法**：保留懒获取函数，在数据库单项的 try 内等待工厂和 info；失败保留 error，不用本地库成功替代。通过公开 `runDoctor` 注入合成后端，覆盖 PG/MySQL 健康与失败、同步工厂、工厂和 info 抛错/拒绝、后续检查继续、显式依赖优先和本地/JSON 降级。合成探针不能作为真实数据库或 DSH/UI 验收证据。
+
 ### L-027：来源身份相等之前必须先验证双方格式，全部页通过后再评分
 - **Seen**：1（2026-12-05 #53；`scripts/quality/test_cli.py`）
 - **现象**：gold与prediction同为`not-a-sha256`时，非空与相等检查放行，公开CLI仍exit 0、`evaluated`并输出CER。只检查gold会漏掉prediction入口；在逐页计分时才校验后页，也会先执行前页评分。
