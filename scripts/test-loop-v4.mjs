@@ -1,0 +1,420 @@
+#!/usr/bin/env node
+// Offline regression tests for Loop v4 lightweight engine, concurrency guard,
+// checkpoint handoff, safe automatic workspace cleanup, and Minor/Major market PR helper.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { test } from 'node:test'
+import { EXECUTION_DEFAULTS } from './loop/protocol.mjs'
+import {
+  acquireMergeLock,
+  acquireSession,
+  claimIssue,
+  launchSpec,
+  main as loopCli,
+  planNextRelease,
+  readState,
+  recordOpenFinding,
+  recordRework,
+  releaseClaim,
+  releaseMergeLock,
+  releaseSession,
+  resetRework,
+  saveCheckpoint,
+} from './loop/v4.mjs'
+import { inspectGitRepo, isLoopBranch, planWorkspaceCleanup, runCleanup } from './loop/cleanup.mjs'
+import { buildCompareUrl, checkBruceEligibility, patchAwesomeYaml, resolveNpmCommand, shouldSubmitMarketPr } from './loop/market.mjs'
+
+function mkTemp(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix)) }
+
+test('launchSpec pins codex + xingchiapi/gpt-6.1-sol + xhigh and disables nested subagents', () => {
+  const spec = launchSpec()
+  assert.equal(spec.agent, 'codex')
+  assert.equal(spec.model, 'xingchiapi/gpt-6.1-sol')
+  assert.equal(spec.effort, 'xhigh')
+  assert.equal(spec.allowNestedSubagents, false)
+  assert.equal(spec.maxConcurrency, 6)
+  assert.deepEqual(spec.argv, ['--agent', 'codex', '--model', 'xingchiapi/gpt-6.1-sol', '--effort', 'xhigh'])
+  assert.throws(() => launchSpec({ effort: 'max' }), /xhigh/)
+  assert.throws(() => launchSpec({ allowNestedSubagents: true }), /subagent/i)
+  assert.throws(() => launchSpec({ model: 'other/model' }), /model/)
+  assert.throws(() => launchSpec({ maxConcurrency: 7 }), /maxConcurrency/)
+  assert.throws(() => launchSpec({ maxConcurrency: 99 }), /maxConcurrency/)
+  assert.throws(() => launchSpec({ maxConcurrency: 0 }), /maxConcurrency/)
+})
+
+test('concurrency guard enforces <= 6 sessions including external workers and supports release', () => {
+  const dir = mkTemp('loop-v4-conc-')
+  try {
+    for (let i = 1; i <= 4; i++) {
+      const res = acquireSession(dir, { sessionId: `s-${i}`, role: 'open-a', roundId: 'r1', externalActive: 2 })
+      assert.equal(res.ok, true)
+    }
+    // 4 tracked + 2 external = 6 -> 7th must fail; API cannot raise maxConcurrency above 6
+    assert.throws(() => acquireSession(dir, { sessionId: 's-5', role: 'close-dev', roundId: 'r2', externalActive: 2 }), /Concurrency cap/)
+    assert.throws(() => acquireSession(dir, { sessionId: 's-5', role: 'close-dev', roundId: 'r2', externalActive: 2, maxConcurrency: 7 }), /maxConcurrency/)
+    // Idempotent re-acquire of existing session succeeds
+    assert.equal(acquireSession(dir, { sessionId: 's-1', role: 'open-a', roundId: 'r1', externalActive: 2 }).idempotent, true)
+    // Release frees a slot
+    assert.equal(releaseSession(dir, { sessionId: 's-4' }).released, true)
+    assert.equal(acquireSession(dir, { sessionId: 's-5', role: 'close-dev', roundId: 'r2', externalActive: 2 }).ok, true)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('claim lock prevents duplicate issue ownership across rounds and checkpoint writes handoff file', () => {
+  const dir = mkTemp('loop-v4-claim-')
+  const wt = mkTemp('loop-v4-wt-')
+  try {
+    const c1 = claimIssue(dir, { issue: 42, roundId: 'round-a', branch: 'agent/fix-42', worktree: wt })
+    assert.equal(c1.claim.stage, 'DEVELOPING')
+    assert.equal(claimIssue(dir, { issue: 42, roundId: 'round-a' }).idempotent, true)
+    assert.throws(() => claimIssue(dir, { issue: 42, roundId: 'round-b' }), /already claimed/)
+
+    const cp = saveCheckpoint(dir, {
+      key: 'issue-42', issue: 42, role: 'close-dev', stage: 'FEATURE_QA',
+      branch: 'agent/fix-42', sha: 'a'.repeat(40), worktree: wt, turnsUsed: 72,
+      reason: 'turn-budget-handoff', summary: 'Implemented fix and unit test', nextStep: 'Run independent QA on commit aaa...',
+    })
+    assert.equal(cp.checkpoint.resumeSpec.effort, 'xhigh')
+    assert.equal(JSON.parse(fs.readFileSync(path.join(wt, '.loop-checkpoint.json'), 'utf8')).nextStep, 'Run independent QA on commit aaa...')
+    assert.equal(readState(dir).claims['42'].stage, 'FEATURE_QA')
+
+    releaseClaim(dir, { issue: 42, status: 'DONE', reason: 'PR merged' })
+    // Completed claim can be re-claimed in a future regression round if reopened
+    assert.equal(claimIssue(dir, { issue: 42, roundId: 'round-c' }).claim.roundId, 'round-c')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(wt, { recursive: true, force: true })
+  }
+})
+
+test('open-dedupe rejects duplicate fingerprints case-insensitively and CLI status works offline', async () => {
+  const dir = mkTemp('loop-v4-open-')
+  try {
+    assert.equal(recordOpenFinding(dir, { fingerprint: 'VL-Cancel-Signal', title: 'VL cancel leak', issue: 99, roundId: 'r1' }).duplicate, false)
+    const dup = recordOpenFinding(dir, { fingerprint: 'vl-cancel-signal', title: 'Same bug', roundId: 'r2' })
+    assert.equal(dup.duplicate, true)
+    assert.equal(dup.existing.issue, 99)
+
+    const status = await loopCli(['status', '--dir', dir, '--offline'])
+    assert.equal(status.schemaVersion, 4)
+    assert.equal(status.openDedupeCount, 1)
+    assert.equal(status.defaults.maxConcurrency, EXECUTION_DEFAULTS.maxConcurrency)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('cleanup planner protects dirty tracked worktrees, unmerged branches, active workers, and non-loop branches', () => {
+  const plan = planWorkspaceCleanup({
+    mainWorktreePath: '/repo/main',
+    worktrees: [
+      { path: '/repo/main', branch: 'dev', dirtyTracked: true },
+      { path: '/repo/wt-merged-clean', branch: 'agent/fix-1', dirtyTracked: false },
+      { path: '/repo/wt-merged-dirty', branch: 'agent/fix-2', dirtyTracked: true },
+      { path: '/repo/wt-unmerged', branch: 'agent/wip-3', dirtyTracked: false },
+      { path: '/repo/wt-active', branch: 'agent/fix-4', dirtyTracked: false },
+      { path: '/repo/wt-human', branch: 'feat/human-work', dirtyTracked: false },
+    ],
+    localBranches: ['dev', 'main', 'agent/fix-1', 'agent/fix-2', 'agent/wip-3', 'agent/fix-4', 'feat/human-work', 'qianxi-00/loop-old'],
+    remoteBranches: ['dev', 'agent/fix-1', 'agent/fix-2', 'agent/wip-3'],
+    mergedBranches: new Set(['agent/fix-1', 'agent/fix-2', 'agent/fix-4', 'feat/human-work', 'qianxi-00/loop-old']),
+    workers: [
+      { dispatchId: 'ctx_live', state: 'ready', liveness: 'live', activity: 'working', worktreePath: '/repo/wt-active' },
+      { dispatchId: 'ctx_dead', state: 'failed', liveness: 'exited', terminalState: 'reclaimable', worktreePath: '/repo/wt-merged-clean' },
+    ],
+  })
+  assert.deepEqual(plan.removeWorktrees.map(w => w.branch), ['agent/fix-1'])
+  assert.deepEqual(plan.removeLocalBranches.sort(), ['agent/fix-1', 'qianxi-00/loop-old'])
+  assert.deepEqual(plan.removeRemoteBranches, ['agent/fix-1'])
+  assert.deepEqual(plan.reclaimWorkers.map(w => w.dispatchId), ['ctx_dead'])
+  assert.deepEqual(plan.skippedDirty.map(s => s.branch), ['agent/fix-2'])
+  assert.deepEqual(plan.skippedUnmerged.map(s => s.branch), ['agent/wip-3'])
+  assert.deepEqual(plan.skippedActive.map(s => s.branch), ['agent/fix-4'])
+  assert.deepEqual(plan.skippedNonLoop.map(s => s.branch), ['feat/human-work'])
+  assert.equal(plan.hasAlerts, true)
+  assert.equal(isLoopBranch('dev'), false)
+  assert.equal(isLoopBranch('agent/test'), true)
+})
+
+test('real temporary Git repo cleanup removes only merged clean Loop worktrees and preserves dirty/unmerged ones', () => {
+  const base = mkTemp('loop-v4-gitclean-')
+  const mainRepo = path.join(base, 'repo')
+  const wtClean = path.join(base, 'wt-clean')
+  const wtDirty = path.join(base, 'wt-dirty')
+  const wtUnmerged = path.join(base, 'wt-unmerged')
+  const git = (cwd, ...args) => {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
+    assert.equal(r.status, 0, `git ${args.join(' ')} failed: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  try {
+    fs.mkdirSync(mainRepo)
+    git(mainRepo, 'init', '--initial-branch=dev')
+    git(mainRepo, 'config', 'user.name', 'Test')
+    git(mainRepo, 'config', 'user.email', 'test@example.invalid')
+    fs.writeFileSync(path.join(mainRepo, 'a.txt'), 'init\n')
+    git(mainRepo, 'add', '.'); git(mainRepo, 'commit', '-m', 'init')
+
+    // Merged & clean
+    git(mainRepo, 'worktree', 'add', '-b', 'agent/merged-clean', wtClean, 'dev')
+    // Merged & dirty tracked
+    git(mainRepo, 'worktree', 'add', '-b', 'agent/merged-dirty', wtDirty, 'dev')
+    fs.writeFileSync(path.join(wtDirty, 'a.txt'), 'dirty\n')
+    // Unmerged
+    git(mainRepo, 'worktree', 'add', '-b', 'agent/unmerged-wip', wtUnmerged, 'dev')
+    fs.writeFileSync(path.join(wtUnmerged, 'b.txt'), 'wip\n')
+    git(wtUnmerged, 'add', '.'); git(wtUnmerged, 'commit', '-m', 'wip')
+
+    const dry = runCleanup({ repoRoot: mainRepo, apply: false, deleteRemote: false })
+    assert.deepEqual(dry.plan.removeWorktrees.map(w => w.branch), ['agent/merged-clean'])
+    assert.deepEqual(dry.plan.skippedDirty.map(s => s.branch), ['agent/merged-dirty'])
+    assert.deepEqual(dry.plan.skippedUnmerged.map(s => s.branch), ['agent/unmerged-wip'])
+
+    const applied = runCleanup({ repoRoot: mainRepo, apply: true, deleteRemote: false })
+    assert.equal(applied.executed.removedWorktrees.length, 1)
+    assert.deepEqual(applied.executed.removedLocalBranches, ['agent/merged-clean'])
+    assert.equal(fs.existsSync(wtClean), false)
+    assert.equal(fs.existsSync(wtDirty), true)
+    assert.equal(fs.existsSync(wtUnmerged), true)
+    assert.ok(inspectGitRepo(mainRepo).localBranches.includes('agent/merged-dirty'))
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('market PR helper enforces Minor/Major policy, patches Awesome YAML, builds compare fallback and checks Bruce stars', () => {
+  assert.equal(shouldSubmitMarketPr('1.3.0').eligible, true)
+  assert.equal(shouldSubmitMarketPr('2.0.0').kind, 'major')
+  assert.equal(shouldSubmitMarketPr('1.3.1').eligible, false)
+  assert.equal(shouldSubmitMarketPr('1.3.1', { forcePatch: true }).eligible, true)
+  assert.equal(shouldSubmitMarketPr('1.3.0-canary.1').eligible, false)
+
+  const sampleYaml = `name: dsh-paper-workbench\nversion: "1.2.0"\ntarball: https://github.com/qianxi-00/dsh-paper-workbench/releases/download/v1.2.0/dsh-paper-workbench-1.2.0.tgz\n`
+  const patched = patchAwesomeYaml(sampleYaml, { version: '1.3.0' })
+  assert.equal(patched.changed, true)
+  assert.match(patched.updated, /version: "1\.3\.0"/)
+  assert.match(patched.updated, /v1\.3\.0\/dsh-paper-workbench-1\.3\.0\.tgz/)
+  assert.equal(buildCompareUrl({ branch: 'update/dsh-paper-workbench-v1.3.0' }), 'https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/compare/main...qianxi-00:update/dsh-paper-workbench-v1.3.0?expand=1')
+  assert.equal(checkBruceEligibility(4).eligible, false)
+  assert.equal(checkBruceEligibility(5).eligible, true)
+  // Windows-safe npm invocation without shell:true (resolves npm-cli.js via process.execPath)
+  const npmCmd = resolveNpmCommand(['--version'])
+  assert.equal(npmCmd.bin, process.execPath)
+  const ver = spawnSync(npmCmd.bin, npmCmd.args, { encoding: 'utf8', shell: false, windowsHide: true })
+  assert.equal(ver.status, 0, ver.stderr)
+  assert.match(ver.stdout.trim(), /^\d+\.\d+\.\d+/)
+})
+
+test('cleanup redlines keep local vs remote merged sets separate and block explicit core/non-loop overrides', () => {
+  // P1: local agent/probe is merged, remote origin/agent/probe has unmerged commits -> remote MUST NOT be deleted
+  const plan = planWorkspaceCleanup({
+    mainWorktreePath: '/repo/main',
+    worktrees: [
+      { path: '/repo/main', branch: 'dev', dirtyTracked: false },
+      { path: '/repo/wt-test', branch: 'test', dirtyTracked: false },
+      { path: '/repo/wt-human', branch: 'feat/human', dirtyTracked: false },
+    ],
+    localBranches: ['dev', 'test', 'agent/probe', 'feat/human'],
+    remoteBranches: ['dev', 'agent/probe', 'feat/human'],
+    mergedLocalBranches: new Set(['agent/probe', 'feat/human', 'test']),
+    mergedRemoteBranches: new Set([]),
+    explicitBranches: new Set(['test', 'feat/human']),
+  })
+  assert.deepEqual(plan.removeWorktrees, [])
+  assert.deepEqual(plan.removeLocalBranches, ['agent/probe'])
+  assert.deepEqual(plan.removeRemoteBranches, [])
+  assert.ok(plan.skippedUnmerged.some(s => s.branch === 'origin/agent/probe'))
+  assert.ok(plan.skippedNonLoop.some(s => s.branch === 'test'))
+  assert.ok(plan.skippedNonLoop.some(s => s.branch === 'feat/human'))
+})
+
+test('merge-lock serializes dev-merge, auto-expires after 30m, and enforces priorityMerge starvation protection', async () => {
+  const dir = mkTemp('loop-v4-mergelock-')
+  const t0 = Date.now()
+  try {
+    const first = acquireMergeLock(dir, { pr: 42, roundId: 'r1', nowMs: t0 })
+    assert.equal(first.ok, true)
+    assert.equal(first.mergeLock.pr, '42')
+    assert.equal(Date.parse(first.mergeLock.expiresAt), t0 + 30 * 60000)
+
+    // Same PR + round is idempotent
+    const idem = acquireMergeLock(dir, { pr: '42', roundId: 'r1', nowMs: t0 + 1000 })
+    assert.equal(idem.ok, true)
+    assert.equal(idem.idempotent, true)
+
+    // Another PR is refused while lock is active
+    const conflict = acquireMergeLock(dir, { pr: 43, roundId: 'r2', nowMs: t0 + 60000 })
+    assert.equal(conflict.ok, false)
+    assert.match(conflict.reason, /#42/)
+
+    // CLI exits non-zero with JSON error on lock conflict
+    const cliConflict = spawnSync(process.execPath, ['scripts/loop/v4.mjs', 'merge-lock', '--pr', '43', '--round', 'r2', '--dir', dir], { encoding: 'utf8', windowsHide: true })
+    assert.equal(cliConflict.status, 1)
+    assert.match(JSON.parse(cliConflict.stderr).error, /#42/)
+
+    // Auto-expires after 30 minutes
+    const expiredTakeover = acquireMergeLock(dir, { pr: 43, roundId: 'r2', nowMs: t0 + 30 * 60000 })
+    assert.equal(expiredTakeover.ok, true)
+    assert.equal(expiredTakeover.mergeLock.pr, '43')
+
+    // Non-owner cannot release active lock
+    assert.equal(releaseMergeLock(dir, { pr: 44, roundId: 'r9' }).ok, false)
+
+    // Starvation protection: PR 50 with driftCount >= 2 sets priorityMerge even while PR 43 holds lock
+    const p50Queued = acquireMergeLock(dir, { pr: 50, roundId: 'r3', driftCount: 2, nowMs: t0 + 31 * 60000 })
+    assert.equal(p50Queued.ok, false)
+    assert.equal(readState(dir).priorityMerge.pr, '50')
+
+    // After PR 43 releases, PR 51 (even with higher driftCount) is blocked by priorityMerge PR 50
+    assert.equal(releaseMergeLock(dir, { pr: 43, roundId: 'r2', ok: true }).ok, true)
+    const blocked = acquireMergeLock(dir, { pr: 51, roundId: 'r4', driftCount: 3, nowMs: t0 + 32 * 60000 })
+    assert.equal(blocked.ok, false)
+    assert.equal(blocked.blockedByPriorityPr, '50')
+    assert.equal(readState(dir).priorityMerge.pr, '50')
+
+    // PR 50 acquires and releases with --failed -> mergeLock clears, priorityMerge persists
+    assert.equal(acquireMergeLock(dir, { pr: 50, roundId: 'r3', nowMs: t0 + 33 * 60000 }).ok, true)
+    const failedRel = await loopCli(['merge-lock', '--pr', '50', '--round', 'r3', '--release', '--failed', '--dir', dir])
+    assert.equal(failedRel.ok, true)
+    assert.equal(failedRel.clearedPriority, false)
+    assert.equal(acquireMergeLock(dir, { pr: 51, roundId: 'r4', nowMs: t0 + 34 * 60000 }).blockedByPriorityPr, '50')
+
+    // PR 50 re-acquires and releases cleanly -> priorityMerge clears, PR 51 can proceed
+    assert.equal(acquireMergeLock(dir, { pr: 50, roundId: 'r5', nowMs: t0 + 35 * 60000 }).ok, true)
+    const cleanRel = await loopCli(['merge-lock', '--pr', '50', '--round', 'r5', '--release', '--dir', dir])
+    assert.equal(cleanRel.ok, true)
+    assert.equal(cleanRel.clearedPriority, true)
+    assert.equal(readState(dir).priorityMerge, null)
+    assert.equal(acquireMergeLock(dir, { pr: 51, roundId: 'r4', nowMs: t0 + 36 * 60000 }).ok, true)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('rework circuit breaker triggers at 3 attempts, blocks active claim with needs-human, and resets via CLI', async () => {
+  const dir = mkTemp('loop-v4-rework-')
+  try {
+    claimIssue(dir, { issue: 77, roundId: 'r1', branch: 'agent/issue-77' })
+
+    const rw1 = recordRework(dir, { issue: 77, roundId: 'r1', reason: 'QA fail 1' })
+    assert.deepEqual(rw1, { ok: true, issue: '77', reworkCount: 1, circuitBroken: false, recommendedLabel: null })
+    assert.equal(readState(dir).claims['77'].status, 'ACTIVE')
+
+    const rw2 = recordRework(dir, { issue: 77, roundId: 'r2', reason: 'QA fail 2' })
+    assert.deepEqual(rw2, { ok: true, issue: '77', reworkCount: 2, circuitBroken: false, recommendedLabel: null })
+    assert.equal(readState(dir).claims['77'].status, 'ACTIVE')
+
+    const rw3 = await loopCli(['rework', '--issue', '77', '--round', 'r3', '--reason', 'QA fail 3', '--dir', dir])
+    assert.deepEqual(rw3, { ok: true, issue: '77', reworkCount: 3, circuitBroken: true, recommendedLabel: 'needs-human' })
+    const st = readState(dir)
+    assert.equal(st.claims['77'].status, 'BLOCKED')
+    assert.equal(st.claims['77'].reason, 'QA fail 3')
+    assert.equal(st.reworks['77'].history.length, 3)
+    assert.equal(st.reworks['77'].circuitBroken, true)
+
+    const rst = await loopCli(['rework', '--issue', '77', '--reset', '--dir', dir])
+    assert.equal(rst.reset, true)
+    assert.equal(rst.reworkCount, 0)
+    assert.equal(rst.circuitBroken, false)
+    assert.equal(resetRework(dir, { issue: 77 }).reset, false)
+    assert.equal(recordRework(dir, { issue: 77, roundId: 'r4', reason: 'fresh start' }).reworkCount, 1)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('planNextRelease classifies none, patch (2h) and minor (24h + marketPr) triggers via API and CLI', async () => {
+  const dir = mkTemp('loop-v4-plan-')
+  try {
+    for (const bad of ['', '1.3', '01.3.0', 'v1.3.0', '1.3.0-canary.1', null]) {
+      assert.throws(() => planNextRelease({ currentVersion: bad }), /Invalid SemVer/)
+    }
+
+    assert.deepEqual(
+      planNextRelease({ currentVersion: '1.3.0', commits: [], patchesSinceMinor: 5, labels: ['release:minor'] }),
+      { tier: 'none', nextVersion: '1.3.0', canaryHours: 0, marketPr: false, reasons: ['no unreleased commits'] },
+    )
+
+    const patchPlan = planNextRelease({
+      currentVersion: '1.3.0',
+      commits: ['fix: guard race', { subject: 'ci: parallelize suites' }, { title: 'docs: clarify loop' }],
+      patchesSinceMinor: 4,
+    })
+    assert.equal(patchPlan.tier, 'patch')
+    assert.equal(patchPlan.nextVersion, '1.3.1')
+    assert.equal(patchPlan.canaryHours, 2)
+    assert.equal(patchPlan.marketPr, false)
+
+    for (const commits of [
+      ['fix: a', 'feat(reader): new view'],
+      [{ subject: 'feat!: breaking change' }],
+      [{ title: 'FEAT: uppercase feature' }],
+      [{ title: 'chore: prep', labels: [{ name: 'release:minor' }] }],
+    ]) {
+      const p = planNextRelease({ currentVersion: '1.3.2', commits, patchesSinceMinor: 0 })
+      assert.equal(p.tier, 'minor')
+      assert.equal(p.nextVersion, '1.4.0')
+      assert.equal(p.canaryHours, 24)
+      assert.equal(p.marketPr, true)
+    }
+
+    const byPatchCount = planNextRelease({ currentVersion: '1.3.5', commits: ['fix: bug'], patchesSinceMinor: 5 })
+    assert.equal(byPatchCount.tier, 'minor')
+    assert.equal(byPatchCount.nextVersion, '1.4.0')
+    assert.equal(byPatchCount.canaryHours, 24)
+    assert.equal(byPatchCount.marketPr, true)
+
+    const byLabel = planNextRelease({ currentVersion: '1.3.1', commits: ['fix: bug'], labels: [' Release:Minor '] })
+    assert.equal(byLabel.tier, 'minor')
+    assert.equal(byLabel.nextVersion, '1.4.0')
+
+    const commitsFile = path.join(dir, 'commits.json')
+    const labelsFile = path.join(dir, 'labels.json')
+    fs.writeFileSync(commitsFile, JSON.stringify([{ subject: 'fix: small tweak' }]))
+    fs.writeFileSync(labelsFile, JSON.stringify(['release:minor']))
+    const cliPlan = await loopCli(['release-plan', '--current', '1.3.0', '--commits-json', commitsFile, '--patches-since-minor', '1', '--labels-json', labelsFile])
+    assert.equal(cliPlan.tier, 'minor')
+    assert.equal(cliPlan.nextVersion, '1.4.0')
+    assert.equal(cliPlan.canaryHours, 24)
+    assert.equal(cliPlan.marketPr, true)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('legacy v4 state.json remains backward compatible and status exposes v4.1 fields and help', async () => {
+  const dir = mkTemp('loop-v4-compat-')
+  try {
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({
+      schemaVersion: 4,
+      updatedAt: '2026-12-04T00:00:00.000Z',
+      activeSessions: {},
+      claims: {},
+      checkpoints: {},
+      openDedupe: {},
+      candidate: null,
+      candidates: {},
+    }))
+
+    const st0 = await loopCli(['status', '--dir', dir, '--offline'])
+    assert.equal(st0.mergeLock, null)
+    assert.equal(st0.priorityMerge, null)
+    assert.equal(st0.reworks.totalTracked, 0)
+    assert.deepEqual(st0.reworks.circuitBrokenIssues, [])
+
+    acquireMergeLock(dir, { pr: 89, roundId: 'r1' })
+    recordRework(dir, { issue: 91, roundId: 'r1', reason: 'flake' })
+    const st1 = await loopCli(['status', '--dir', dir, '--offline'])
+    assert.equal(st1.mergeLock.pr, '89')
+    assert.equal(st1.reworks.totalTracked, 1)
+    assert.equal(st1.reworks.byIssue['91'].count, 1)
+
+    const help = await loopCli(['--help'])
+    assert.match(help.help, /merge-lock/)
+    assert.match(help.help, /rework/)
+    assert.match(help.help, /release-plan/)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
