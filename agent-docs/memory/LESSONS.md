@@ -9,6 +9,13 @@
 
 ## 活跃教训记录
 
+### L-031：同步 try/catch 包不住异步存储，旁路读写也要在共享边界处理 rejection
+- **Seen**：1（2026-12-06 #30；`lib/jobs.js`、`scripts/test-jobs.mjs`）
+- **现象**：任务日志的 `list`/`clear` 只在同步调用边界使用 `try/catch`，统一数据库后端返回 Promise 时，后续 rejection 直接穿透，既没有约定的空结构/0 fallback，也没有 warning；同一模块的 `append` 已有单独的 Promise rejection 处理，导致兄弟入口契约不一致。
+- **规避做法**：在 logger 共享边界用最小的同步/异步兼容包装：同步成功保持原返回类型，异步成功保留 Promise 值，同步抛错和异步拒绝分别回退并告警。warning 只包含可定位的固定操作标识，不回显存储错误原文。回归需同时覆盖两种成功路径、两种失败路径、调用参数、论文事件归属、active 快照、clear 后编号与 append 对照；现有 RPC 层的 catch 不能替代 logger 层契约测试。
+
+本任务 Sync1 同步 `dev` 时，上游 L-028 已用于发布恢复教训；本条由原 L-028 改为 L-031，保留 #30 原始内容与 Seen=1，不覆盖或合并上游教训。
+
 ### L-030：异步依赖工厂应在所属检查的异常边界内等待
 - **Seen**：1（2026-12-06 #31；`lib/doctor.js`、`scripts/test-doctor.mjs`）
 - **现象**：doctor 在构建运行环境时把异步后端工厂的 Promise 当作后端对象，漏掉 PostgreSQL/MySQL 的 `info()`，转而将本地 SQLite 成功报告为外部库健康；仅在构建阶段补 await 又会让工厂失败中断其它检查。原 Issue 最小断言 exit 1，扩展回归在旧实现为 52 PASS / 21 FAIL。
