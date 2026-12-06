@@ -6185,7 +6185,8 @@ function renderSettings() {
             try {
               await saveAiPatch(aiPatch)
             } catch (error) {
-              toast('AI 设置保存失败：' + error.message)
+              toast('普通设置已保存；AI 设置保存失败：' + error.message)
+              return
             }
             state.aiConfig = Object.assign({}, state.aiConfig, aiPatch)
             state.showSettings = false
