@@ -577,3 +577,22 @@
 - **全量去重输入**：完整分页归档 149 条 Issue/PR 条目中的 60 张业务 Issue（52 OPEN / 8 CLOSED、21 张 fixed-in-dev、0 张 needs-human），另归档 89 张全状态 PR，开放 6 张为 #140/#141/#146/#147/#148/#149。覆盖 #78 七项既有发现、#87、重复关闭 #122 和在途 #56/#57/#134/#145；读取固定 dev 与开轮 agent/loop-memory 两分支的 open-ledger.md 和 LESSONS.md。没有新候选，不注册占位指纹、不续跑旧 INCOMPLETE、不刷新模块深巡日期。
 - **模型与每日汇总**：Orca 原生会话为 leader/codex；本轮实际 rollout 的 session_meta.cwd 和 turn_context 核对为 leader bot home、`xingchiapi/gpt-6.1-sol / xhigh`。最近每日账本 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，未满 24h；最早 `2026-12-06T09:06:45Z`（北京时间 17:06:45）且有新增未汇总内容时再评估，不新提每日 PR。两分支明确 Seen 字段最高均为 2，无 Seen≥3 晋升项。
 - **账本与收口**：本轮仅在固定滚动分支追加本条，按文件 blob SHA 比较后更新并核对远端全部字节与旧内容前缀。证据根 `~/loop/dsh-paper-workbench/open-20261206T023129Z/` 保存完整分页、精确 CI、双分支四份记忆、容量判定及实际模型字段。未运行完整或业务测试；结束只释放本 Leader session，本轮没有执行 Bot/worker 守卫。既有 Close 的 claim/guard/merge-lock/工作区继续由其原协调负责，下一次既有半点 Open 按实时容量重新判断。
+
+
+<!-- loop-open:open-20261206T033028Z -->
+
+## 2026-12-06 11:30 +08 Open · 1 NEW_FINDING / Open A INCOMPLETE
+
+- **轮次与固定基线**：round `open-20261206T033028Z`；Leader chat `979cbdf1-5ba0-4126-b161-af2804e30bb9`，父事项「11:30 Open 双路巡检与滚动账本同步」。固定 `dev@7ae7b7c9a25d5981752efe60c7cb63a36a1e8f54`，tree `1685561da6e20f121de10402f44a8e7e4a0cc825`；没有随随后远端变化移动调研基线。开轮滚动分支为 `1714bdf43bc7811732034b75924af69a9c2fb3c1`。开轮精确 CI 为 5 success / 1 in_progress，非 6/6 全绿结论；本轮只读调研及记忆记录，不执行普通合入或发布。
+- **容量、原生身份与执行参数**：Leader 入场守卫 3/6；资料准备期间其他轮次加入后，派发前两路依次预留至 6/6，未突破硬顶。分别在专属 open-a/open-b Bot 的原生 folder 新开 `0a1576e5-5f04-4c9b-8e72-c426aab950fa` / `d6a8aed0-d9c4-45f2-835a-ca21d70357a5`，显式 `codex / xingchiapi/gpt-6.1-sol / xhigh`。Leader 独立核对原生 Bot/agent 归属及真实 rollout，Open A 第 6/151 行与 Open B 第 6 行 turn_context 均匹配；没有 worker-start、嵌套 subagent 或角色替代。Leader 派发后先释放自身槽位，回邮收口时重新取得守卫。两路各自槽位均在其终态释放，只保留他轮原有守卫。
+- **Open A：INCOMPLETE，不作缺陷结论**。仅完成部分只读调研和固定源码快照，完整去重与动态验证均未完成。末次执行调用在参数解析阶段报 `failed to parse function arguments: EOF while parsing a string at line 1 column 529`，未进入 shell；Leader 的原生 agent read 另独立记录 `Codex stopped this response after a safety check. Review your request and send again.`。三个草稿均 UNEXECUTED，没有语法检查、正常放行/预期拒绝对照或确认缺陷。不重试原请求、不换模型规避；只下达行政封存和释放自身 guard 的后续 question `msg_85c19e9ddf2e`。报告、JSON、错误及释放原件均保存。该支路不能记成 NO_NEW_FINDING，不能刷新该模块为完成深巡。
+- **Open B：NEW_FINDING / P2**。固定源码原 `attachTables` 在 PDF 格线提取无结果、正常回退 HTML 表格时，忽略 `buildTableModelFromHtml` 已给出的 `quality.ok=false`；第二次质量检查只检查截断后的模型，因而仍发布缺少末行/末列的结构，且 `warnings=[]`。401×2 被截为 400 行，2×41 被截为 40 列，均 `attached=1`；400×2、2×40 和普通表、合并单元格为正常对照。原后端 → 原文档投影 → 原完整阅读器 DOM 路径可见截断后的可选结构。原 HTML/PDF 和数据库未被此路径修改，界面通用识别提示仍存在；不声称原文数据丢失、真实系统剪贴板复制或像素验收。
+
+| Fingerprint | 状态 | Issue | 核证范围 |
+| --- | --- | --- | --- |
+| `reader-table-attachment-ignores-builder-truncation-quality` | REPORTED / P2 | [#151](https://github.com/qianxi-00/dsh-paper-workbench/issues/151) | 单一根因；构建器已确认的行列截断未阻止附加与阅读器结构发布 |
+
+- **原始证据与独立核证**：Open B 两次全新定向进程各 11 场景、96 PASS / 8 FAIL / 0 fixtureErrors、exit 1；8 个失败断言是两个超限边界下同根因的四个表象，不是 8 个问题，不累计重复执行为新覆盖。原表格模型专项 160 PASS / 0 FAIL、exit 0，实际 16 项重复 10 轮。Leader 独立读取全部原始进程结果，核对 43 份交付文件 SHA-256 和固定 Git 树的 229 个源码 blob，均零不匹配。没有由 Leader 重跑业务测试或改业务实现。
+- **全量去重与唯一建单**：开轮及建单前完整分页归档、比对 60 张业务 Issue（52 OPEN / 8 CLOSED）、90 张全状态 PR，及 dev / agent/loop-memory 两分支四份 open-ledger.md / LESSONS.md；包含 fixed-in-dev、needs-human、#78 七项、#87 与开放 PR #141/#146/#147/#148/#149/#150。分别排除 #5 数字实体解码、#38 跨度属性误读、#7 多批 OCR 后续页、#19 归档输入冲突，均非本项根因。轻量引擎 `dedupe` 返回 duplicate=false、仅注册上述 1 个 fingerprint；Leader 仅新建 #151，远端正文、bug 标签与 OPEN 状态逐字读回一致。Open A 不注册占位 fingerprint。
+- **每日汇总门槛**：最近账本 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合并，当前未满 24h。本轮不另提每日 PR；最早 `2026-12-06T09:06:45Z`（北京时间 17:06:45）且仍有未汇总内容时再评估。LESSONS 原件只读，不覆盖 dev 中较新的教训。
+- **验证边界与收口**：只有 Windows / Node v24.20.0、正常合成数据、原业务函数与仓库 DOM/VM 夹具；未验证真实 DSH、真实浏览器/剪贴板/图像像素、真实 PDF/Python、云 OCR、真实文库、外部数据库、跨平台或完整 npm 生命周期。证据根 `~/loop/dsh-paper-workbench/open-20261206T033028Z/`。账本仅向固定滚动分支的本文件追加，采用文件 blob SHA 比较后更新，保留旧内容全部字节，并独立核对远端新内容与提交仅触及该路径；随后仅释放本轮 Leader 槽位。他轮 claim、guard、merge-lock、PR 与工作区保持原有归属。
