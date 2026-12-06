@@ -566,3 +566,14 @@
 - **去重输入**：完整分页归档 147 条 Issue/PR 条目，其中业务 Issue 60 张（52 OPEN / 8 CLOSED），另归档全部 87 张 PR，开放 PR 为 #140/#141/#146/#147。资料覆盖 fixed-in-dev、needs-human、#78 七项既有指纹、#87、重复关闭 #122 及最新 #144/#145；读取固定 dev 和开轮 `agent/loop-memory@3e025d693f6155fe675dd5fe51bf2c4a90e6d948` 两分支的 open-ledger.md 与 LESSONS.md。没有新候选，不续跑旧 INCOMPLETE 任务，不更新模块深巡日期。
 - **模型与每日汇总**：本会话 Orca 原生归属为 leader/codex，实际 rollout 的 session_meta 与 turn_context 确认为 `xingchiapi/gpt-6.1-sol / xhigh`。最近每日账本 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，本轮尚未满 24h；最早 `2026-12-06T09:06:45Z`（北京时间 17:06:45）且有未汇总新增内容时再评估，不另建汇总 PR。两分支明确 Seen 字段最高均为 2，无 Seen≥3 晋升项。
 - **账本与收口范围**：仅向固定 `agent/loop-memory` 的本文件追加本轮行政记录，按文件 blob SHA 比较后更新，保留此前全部字节。证据根 `~/loop/dsh-paper-workbench/open-20261206T013344Z/` 保存完整分页、双分支四份记忆、精确 CI、守卫与 Orca 状态、实际模型字段及远端逐字节核验。Leader 未跑业务测试；没有业务代码、版本、发布或现有修单调度变更。远端核验后仅释放本轮 Leader session；本轮没有执行 Bot 或 worker 守卫，其他轮次的 guard、claim、merge-lock 和工作区保持原有归属。后续既有半点 Open 按实时容量重新评估。
+
+
+<!-- loop-open:open-20261206T023129Z -->
+
+## 2026-12-06 10:30 +08 Open · DEFERRED_CAPACITY
+
+- **轮次与容量**：round `open-20261206T023129Z`，Leader chat `d4033b71-f0cd-409d-b647-3e896b048c9c`，Orca「10:30 Open 固定基线巡检与账本记录」。Leader 入场与派发前复查均为 5/6 个登记守卫、0 活跃裸 worker，仅余一个槽，不能同时启动两路专属 Bot。open-a/open-b 均 NOT_STARTED，派发 0、新 Issue 0、新 fingerprint 0；容量延期不等同于 NO_NEW_FINDING，也不是策略 INCOMPLETE，本轮没有业务巡检结论。
+- **固定基线与 CI**：fetch 后固定 `dev@2d9b74e7c9c53f0e148685061d2b62ac68f09630`；精确原生 CI [47592749023](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47592749023) 的 macOS/Windows/Ubuntu × Node 20/22 六项均 completed/success。主 checkout 为干净 dev。开轮滚动分支为 `27e6e1cca504e5955dd8c5504fb29bf5494649f2`。
+- **全量去重输入**：完整分页归档 149 条 Issue/PR 条目中的 60 张业务 Issue（52 OPEN / 8 CLOSED、21 张 fixed-in-dev、0 张 needs-human），另归档 89 张全状态 PR，开放 6 张为 #140/#141/#146/#147/#148/#149。覆盖 #78 七项既有发现、#87、重复关闭 #122 和在途 #56/#57/#134/#145；读取固定 dev 与开轮 agent/loop-memory 两分支的 open-ledger.md 和 LESSONS.md。没有新候选，不注册占位指纹、不续跑旧 INCOMPLETE、不刷新模块深巡日期。
+- **模型与每日汇总**：Orca 原生会话为 leader/codex；本轮实际 rollout 的 session_meta.cwd 和 turn_context 核对为 leader bot home、`xingchiapi/gpt-6.1-sol / xhigh`。最近每日账本 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，未满 24h；最早 `2026-12-06T09:06:45Z`（北京时间 17:06:45）且有新增未汇总内容时再评估，不新提每日 PR。两分支明确 Seen 字段最高均为 2，无 Seen≥3 晋升项。
+- **账本与收口**：本轮仅在固定滚动分支追加本条，按文件 blob SHA 比较后更新并核对远端全部字节与旧内容前缀。证据根 `~/loop/dsh-paper-workbench/open-20261206T023129Z/` 保存完整分页、精确 CI、双分支四份记忆、容量判定及实际模型字段。未运行完整或业务测试；结束只释放本 Leader session，本轮没有执行 Bot/worker 守卫。既有 Close 的 claim/guard/merge-lock/工作区继续由其原协调负责，下一次既有半点 Open 按实时容量重新判断。
