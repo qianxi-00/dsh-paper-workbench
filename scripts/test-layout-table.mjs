@@ -1,11 +1,12 @@
 /**
- * lib/layout-table.js 自测脚本（纯离线，无网络无 fs）。
+ * 表格模型纯函数与附加→文档→完整阅读器 DOM 回归（离线合成数据）。
  *
  * 覆盖：rowspan/colspan 展开成网格占位、表头识别、HTML 实体解码、<br> 换行、
  * 伪表拒绝、行列上限、PyMuPDF 网格构建、质量判定。至少 15 条断言。
  * 运行：node scripts/test-layout-table.mjs
  */
 import assert from 'node:assert/strict'
+import { runTableQualityReader } from './fixtures/table-quality-reader.mjs'
 
 import {
   buildTableModelFromHtml,
@@ -253,6 +254,8 @@ async function run(attempt) {
 
 try {
   for (let attempt = 1; attempt <= RUNS; attempt += 1) await run(attempt)
+  // 集成场景只跑一轮，不把纯函数的重复轮次算作新增覆盖。
+  await runTableQualityReader()
 } catch (error) {
   stats.fail += 1
   console.log('FAIL  测试脚本自身异常')

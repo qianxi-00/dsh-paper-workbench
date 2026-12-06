@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-I151：对有界投影的复查不能覆盖生产者已经确认的质量失败
+- **Seen**：1（2026-12-06 #151；`lib/layout.js`、`scripts/fixtures/table-quality-reader.mjs`）
+- **现象**：HTML 构建器把 401 行/41 列表格截断至 400 行/40 列，并保留 `quality.ok=false` 与具体原因；附加层只复查已经变小的网格，仍将不完整可选结构投影到阅读器且没有原因警告。原 HTML、图像和纯文本证据并未丢失。
+- **规避做法**：共享消费门槛先尊重生产者的明确拒绝，再执行原结构检查；多个失败原因完整传给降级 warning，无原因时也保持拒绝。回归穿过原 `attachTables`、`buildLayoutDoc` 和完整未改阅读器 DOM，检查超限输入无结构网格而原 HTML、图片节点与纯文本 fallback 保留，同时保留正常边界、PDF 优先、真实跨度/表头/placeholder 与既有拒绝对照。专项在旧实现为 17 个独立场景、137 PASS /18 FAIL /0 fixtureErrors；默认表格入口只运行一次集成场景，重复轮次不累计覆盖。DOM/VM 与合成 PDF 边界不证明真实 DSH、图像像素、PDF 提取或系统剪贴板验收。
+
 ### L-030：异步依赖工厂应在所属检查的异常边界内等待
 - **Seen**：1（2026-12-06 #31；`lib/doctor.js`、`scripts/test-doctor.mjs`）
 - **现象**：doctor 在构建运行环境时把异步后端工厂的 Promise 当作后端对象，漏掉 PostgreSQL/MySQL 的 `info()`，转而将本地 SQLite 成功报告为外部库健康；仅在构建阶段补 await 又会让工厂失败中断其它检查。原 Issue 最小断言 exit 1，扩展回归在旧实现为 52 PASS / 21 FAIL。
