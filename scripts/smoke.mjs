@@ -39,6 +39,7 @@ async function rpc(method, args = {}) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(args),
   })
+  if (!response.ok) throw new Error(method + ' HTTP ' + response.status)
   const data = await response.json()
   if (!data.ok) throw new Error(method + '：' + data.error)
   return data.value

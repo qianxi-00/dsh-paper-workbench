@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-056：成功信封不能替代 HTTP 成功状态，诊断回归要执行真实 CLI
+- **Seen**：1（2026-12-06 #56；`scripts/test-smoke.mjs`）
+- **现象**：smoke RPC 只检查 JSON 的 `ok`，本地合成 HTTP 服务在首个 health 或后续 library.list 返回 503 成功信封时，真实 smoke CLI 仍输出 48 PASS / 0 FAIL 并 exit 0；302、400 也被接受。非 2xx 的畸形 JSON 则丢失方法名与状态诊断。这不证明真实 DSH 服务会产生不一致信封。
+- **规避做法**：在解析和接受成功信封前检查 `response.ok`，失败保留方法名与 HTTP 状态。默认 `npm test` 执行真实 smoke CLI 的 loopback 合成回归，覆盖 200/201/299 成功、首个与后续 RPC 的非 2xx 成功信封、业务错误、畸形 JSON 及非 2xx 非 JSON；保留旧实现失败日志与同一 npm 生命周期的 test/posttest 结果。合成服务只验证诊断脚本，不代替真实 DSH、模型或宿主认证验收。
+
 ### L-I124：移出目录前必须和后台写入者共享论文生命周期边界
 - **Seen**：1（2026-12-05 #124；`scripts/test-zhpdf-lifecycle.mjs`）
 - **现象**：索引删除和目录 rename 均成功，但中文版检查、补译或生成等待结束后仍保存失败状态；原子写的 mkdir 重建原路径，使正确的回收站冲突保护阻止恢复。仅在独立组装的 manager 测试会遗漏生产 API 持有另一个 manager 的协调缺口。
