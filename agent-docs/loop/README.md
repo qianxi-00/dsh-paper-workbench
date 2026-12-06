@@ -47,9 +47,13 @@ node scripts/loop/market.mjs --version X.Y.Z [--apply] [--force-patch]
 
 默认轻量状态目录为 `~/loop/dsh-paper-workbench/v4`（测试必须传临时 `--dir`，严禁污染真实状态目录）。`npm test` 与 `posttest` 通过 [run-tests.mjs](../../scripts/run-tests.mjs) 按 worker 独立临时目录并发执行（PR #88 提速改造）。
 
-cleanup 的 dry-run 也会刷新 `origin` 引用；fetch 失败或缺少 `origin/dev` 时保留。清理要求 HEAD 已合入刷新后的 `origin/dev`、tracked 文件干净、匹配的 claim 全部为 `DONE`，且该工作区 checkpoint（如有）为 `DONE` / `COMPLETED` / `CLEANUP_READY`。detached QA 还要求同一路径、精确 HEAD 的终态 Loop checkpoint 和相同分支 claim。`ready-for-qa` 不表示任务完成。状态缺失、Bot chat 活跃性查询失败或 guard/chat 无法映射到工作区时保留并报告原因；无法映射的活跃专属 Bot/guard 会保守阻止本次全部 Loop 清理。
+cleanup 的 dry-run 也会刷新 `origin` 引用；fetch 失败或缺少 `origin/dev` 时保留。清理要求 HEAD 已合入刷新后的 `origin/dev`、tracked 文件干净、匹配的 claim 全部为 `DONE`，且该工作区 checkpoint（如有）为 `DONE` / `COMPLETED` / `CLEANUP_READY`。detached 工作区还要求同一路径、精确 HEAD 的终态 Loop checkpoint。`ready-for-qa` 不表示任务完成。状态缺失、Bot chat 活跃性查询失败或 guard/chat 无法映射到工作区时保留并报告原因；无法映射的活跃专属 Bot/guard 会保守阻止本次全部 Loop 清理，不能仅凭 `leader` / `open-*` 角色名或 `botHome` 推断它们没有工作区执行能力。
 
-同仓库 Orca 行即使空闲，也必须具备绝对 path 映射；缺失时保留全部 Loop 清理目标。保留工作区时，同路径 checkpoint 已知的 Loop 分支一并保留，未终态或陈旧 SHA 不能削弱引用保护；这些关联信息不放宽上述删除资格。
+独立 QA（`agent/qa-*`、`agent/qa<编号>*` 或 `close-qa` checkpoint）的同路径 checkpoint 必须全部为 `close-qa` 终态、精确匹配当前 HEAD，附着工作区还必须匹配当前分支。每条记录通过正整数 `issue` 精确关联同编号开发 claim：claim 必须 `DONE`、具有绝对工作区路径及 Loop 分支，该分支现有本地/远端引用均已合入刷新后的 `origin/dev`。缺记录、错 SHA、活动未知或未完成 claim 均保留；不能由“没有 claim/PR”推断完成。QA 分支本身若要删除，其现有本地/远端 tip 还须全部等于终态 checkpoint SHA；工作区移除后重新检查这些证据才删除分支。QA 保存 checkpoint 不覆盖开发 claim 的分支或归属，也不将 claim 状态改成 `DONE`。旧 QA 无法提供上述证据时继续保留，不自动补造终态。
+
+同 session guard 重入仅允许原 role/round 一致的更新；提供已有绝对目录时绑定其真实路径，不增加槽位且仍检查并发上限，省略 `--worktree` 保留已有映射。非法路径、身份不一致或不合法外部并发数在写状态前拒绝。该绑定仅为显式映射，不能替未知执行角色证明全部访问路径；本轮未解决无路径 botHome 的全局保留。
+
+同仓库 Orca 行即使空闲，也必须具备绝对 path 映射；缺失时保留全部 Loop 清理目标。保留工作区时，同路径 checkpoint 及其按 issue 关联的开发 claim 所知 Loop 分支一并保留，未终态或陈旧 SHA 不能削弱引用保护；这些关联信息不放宽上述删除资格。未跟踪用户文件仍由普通 worktree 移除拒绝保护；不会 force 删除或清理失败后回退。
 
 apply 在每次移除前重新核验。只对已登记工作区调用无 force 的 `orca worktree rm`，其失败后不再尝试 Git 删除或 prune。`executed.worktreeResults` 记录命令及执行前后目录、`.git`、Git 和 Orca 登记状态；查询失败或快照 path 映射不完整以 `null` 表示未知。出现部分失败即停止后续分支删除，CLI 返回非零；目录残留和 `Permission denied` 均不能证明“没有影响”。
 
