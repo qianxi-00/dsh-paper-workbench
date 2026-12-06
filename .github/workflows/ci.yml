@@ -56,8 +56,17 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Cache pip packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/Library/Caches/pip
+            ~/AppData/Local/pip/Cache
+          key: pip-pymupdf-${{ runner.os }}-py312-v1
+
       - name: Install Python dependencies (PyMuPDF)
-        run: python -m pip install --upgrade pip pymupdf
+        run: python -m pip install --disable-pip-version-check pymupdf
 
       - name: Syntax check (node --check)
         shell: bash
@@ -65,7 +74,7 @@ jobs:
           node -e "
           const fs = require('node:fs');
           const path = require('node:path');
-          const { execFileSync } = require('node:child_process');
+          const { spawn } = require('node:child_process');
           function walk(dir, ext, out = []) {
             for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
               const full = path.join(dir, entry.name);
@@ -79,17 +88,25 @@ jobs:
             ...walk('scripts', '.mjs'),
             'assets/app/app.js'
           ];
-          for (const file of targets) {
-            execFileSync(process.execPath, ['--check', file], { stdio: 'inherit' });
-          }
-          console.log('Syntax check passed for ' + targets.length + ' files.');
+          (async () => {
+            let idx = 0;
+            const workers = Array.from({ length: 4 }, async () => {
+              while (idx < targets.length) {
+                const file = targets[idx++];
+                await new Promise((resolve, reject) => {
+                  const child = spawn(process.execPath, ['--check', file], { stdio: ['ignore', 'inherit', 'inherit'] });
+                  child.on('error', reject);
+                  child.on('close', (code) => code === 0 ? resolve() : reject(new Error('Syntax check failed: ' + file)));
+                });
+              }
+            });
+            await Promise.all(workers);
+            console.log('Syntax check passed for ' + targets.length + ' files.');
+          })().catch((err) => { console.error(err); process.exit(1); });
           "
 
       - name: Run full test suite
         run: npm test
-
-      - name: Run agent installer regression tests
-        run: node scripts/test-install-agent.mjs
 
       - name: Run JSON fallback DB engine regression
         env:
@@ -101,3 +118,6 @@ jobs:
 
       - name: Verify npm package manifest
         run: npm pack --dry-run
+
+      - name: Verify Actions retention policy
+        run: node scripts/test-actions-retention.mjs

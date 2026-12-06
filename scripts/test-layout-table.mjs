@@ -14,6 +14,7 @@ import {
 } from '../lib/layout-table.js'
 
 const stats = { pass: 0, fail: 0 }
+const RUNS = 10
 
 function messageOf(error) {
   return error && error.message ? error.message : String(error)
@@ -39,8 +40,8 @@ function assertRectangular(model) {
   }
 }
 
-async function run() {
-  console.log('== 结构化表格模型（纯函数）==')
+async function run(attempt) {
+  console.log('== 结构化表格模型（纯函数，第 ' + attempt + '/' + RUNS + ' 轮）==')
 
   await check('HTML：rowspan/colspan 展开成网格占位，每行列数一致', () => {
     const html = [
@@ -87,9 +88,92 @@ async function run() {
     assert.equal(model.rows[0].cells[1].text, '<x> "q" \'s\' \'t\' &')
   })
 
+  await check('HTML：十进制数字字符引用与 Unicode 文本等价', () => {
+    const model = buildTableModelFromHtml(
+      '<tr><td>&#945; &#8804; 0.05</td><td>Value</td></tr><tr><td>x</td><td>y</td></tr>',
+    )
+    assert.equal(model.rows[0].cells[0].text, 'α ≤ 0.05')
+  })
+
+  await check('HTML：十六进制数字字符引用与 Unicode 文本等价', () => {
+    const model = buildTableModelFromHtml(
+      '<tr><td>&#x03B1; &#x2264; 0.05</td><td>Value</td></tr><tr><td>x</td><td>y</td></tr>',
+    )
+    assert.equal(model.rows[0].cells[0].text, 'α ≤ 0.05')
+  })
+
+  await check('HTML：数字引用只解码一层且畸形或非法引用保持原文', () => {
+    const model = buildTableModelFromHtml(
+      '<tr><td>&amp;lt; &#38;lt;</td><td>&#xD800; &#1114112; &#xZZ; &#; &#x03B1Z; &#945Z; &#945</td></tr><tr><td>x</td><td>y</td></tr>',
+    )
+    assert.equal(model.rows[0].cells[0].text, '&lt; &lt;')
+    assert.equal(model.rows[0].cells[1].text, '&#xD800; &#1114112; &#xZZ; &#; &#x03B1Z; &#945Z; &#945')
+  })
+
   await check('HTML：<br> 转成换行', () => {
     const model = buildTableModelFromHtml('<tr><td>line1<br>line2</td><td>x</td></tr><tr><td>y</td><td>z</td></tr>')
     assert.equal(model.rows[0].cells[0].text, 'line1\nline2')
+  })
+
+  await check('HTML：只识别精确 rowspan/colspan 属性', () => {
+    const regular = buildTableModelFromHtml(
+      '<tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr>',
+    )
+    for (const attrs of [
+      ' data-rowspan="2"',
+      ' data-colspan="2"',
+      ' data-note="colspan=2"',
+      ' data-note="metadata contains colspan=2"',
+    ]) {
+      const metadata = buildTableModelFromHtml(
+        '<tr><td' + attrs + '>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr>',
+      )
+      assert.deepEqual(metadata, regular, 'metadata must not change table geometry: ' + attrs)
+    }
+
+    const realRowSpans = [
+      ' rowspan="2"',
+      " ROWSPAN = '2'",
+      ' rowspan=2',
+    ]
+    for (const attrs of realRowSpans) {
+      const model = buildTableModelFromHtml(
+        '<tr><td' + attrs + '>A</td><td>B</td></tr><tr><td>C</td></tr>',
+      )
+      assert.equal(model.cols, 2, 'real rowspan must preserve two columns: ' + attrs)
+      assert.equal(model.rows[0].cells[0].rowSpan, 2, 'real rowspan must be retained: ' + attrs)
+      assert.equal(model.rows[1].cells[0].placeholder, true, 'rowspan must create a placeholder: ' + attrs)
+    }
+
+    const realColSpans = [
+      ' colspan="2"',
+      " COLSPAN = '2'",
+      ' colspan=2',
+    ]
+    for (const attrs of realColSpans) {
+      const model = buildTableModelFromHtml(
+        '<tr><td data-note="colspan=2"' + attrs + '>A</td></tr><tr><td>C</td><td>D</td></tr>',
+      )
+      assert.equal(model.cols, 2, 'real colspan must preserve two columns: ' + attrs)
+      assert.equal(model.rows[0].cells[0].colSpan, 2, 'real colspan must be retained: ' + attrs)
+      assert.equal(model.rows[0].cells[1].placeholder, true, 'colspan must create a placeholder: ' + attrs)
+    }
+
+    const mixed = buildTableModelFromHtml(
+      '<tr><td data-rowspan="8" data-note="colspan=7" ROWSPAN = \'2\' colspan=2>A</td></tr>' +
+        '<tr><td>C</td></tr><tr><td>D</td></tr>',
+    )
+    assert.equal(mixed.rows[0].cells[0].rowSpan, 2)
+    assert.equal(mixed.rows[0].cells[0].colSpan, 2)
+    assert.equal(mixed.rows[1].cells[0].placeholder, true)
+    assert.equal(mixed.rows[1].cells[1].placeholder, true)
+
+    const invalid = buildTableModelFromHtml(
+      '<tr><td rowspan="-2" colspan="two">A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr>',
+    )
+    assert.equal(invalid.cols, 2)
+    assert.equal(invalid.rows[0].cells[0].rowSpan, 1)
+    assert.equal(invalid.rows[0].cells[0].colSpan, 1)
   })
 
   await check('HTML：没有 <tr> 返回 null', () => {
@@ -168,7 +252,7 @@ async function run() {
 }
 
 try {
-  await run()
+  for (let attempt = 1; attempt <= RUNS; attempt += 1) await run(attempt)
 } catch (error) {
   stats.fail += 1
   console.log('FAIL  测试脚本自身异常')
