@@ -1260,6 +1260,48 @@ async function testAdapterLifecycle() {
     } finally { release.resolve(); await backend.close() }
   }))
 
+  await check('排队请求保留调用时的目标配置，配置拒绝不会成为未处理 rejection', () => withFakePools(async ({ pools, hooks }) => {
+    let cfg = { driver: 'postgres' }
+    let configError
+    const backend = createDbBackend({ getConfig: () => {
+      if (configError) return Promise.reject(configError)
+      return { database: cfg }
+    } })
+    const entered = deferred()
+    const release = deferred()
+    const unhandled = []
+    const record = (error) => unhandled.push(error)
+    process.on('unhandledRejection', record)
+    try {
+      await backend.info()
+      hooks.close = async (s) => {
+        if (s.driver === 'postgres') { entered.resolve(); await release.promise }
+      }
+      const closing = backend.close()
+      await entered.promise
+      cfg = { driver: 'mysql', database: 'queued_first' }
+      const first = backend.info()
+      configError = new Error('queued config rejection')
+      const bad = backend.info().then(() => null, (error) => error)
+      configError = null
+      cfg = { driver: 'mysql', database: 'queued_second' }
+      const second = backend.info()
+      await new Promise((done) => setImmediate(done))
+      eq(unhandled, [])
+      release.resolve()
+      await closing
+      eq((await first).details.database, 'queued_first')
+      eq((await bad).message, 'queued config rejection')
+      eq((await second).details.database, 'queued_second')
+      await backend.close()
+      eq([...pools.values()].map((s) => s.closeCalls), [1, 1, 1])
+    } finally {
+      release.resolve()
+      await backend.close()
+      process.off('unhandledRejection', record)
+    }
+  }))
+
   await check('close 等待已入队的异步配置读取，关闭后仍可重新启用', () => withFakePools(async ({ pools }) => {
     const entered = deferred()
     const release = deferred()
