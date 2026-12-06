@@ -555,3 +555,14 @@
 - **固定基线与去重材料**：fetch 后锁定 `dev@21210b42bdfb70e0ff3d59925b6029bc41235ec9`，原生 CI [47577986279](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47577986279) 同 SHA 六矩阵 completed/success。已完整分页归档 60 张业务 Issue（52 OPEN / 8 CLOSED）、86 张 PR（4 OPEN），含 fixed-in-dev、needs-human、#78/#87 与重复/关闭项；读取 dev 与 agent/loop-memory 两分支的账本和 LESSONS。没有候选可进行指纹登记。
 - **运行参数与日汇总**：本会话实际 rollout turn_context 独立核对 codex / xingchiapi/gpt-6.1-sol / xhigh。最近每日账本 PR #123 于 2026-12-05T09:06:45Z 合入，24h 阈值为 2026-12-06T09:06:45.000Z（北京时间 2026-12-06 17:06:45）；本轮未到期，不另建每日 PR。两分支精确 Seen 记录最高分别为 2/2，没有 Seen≥3 晋升项。仅向固定滚动分支追加本条，保留此前内容。
 - **收口与边界**：证据根 `~/loop/dsh-paper-workbench/open-20261206T003119Z/`。未跑业务测试，未改业务代码、版本、CHANGELOG 或发布状态；不认领现有 Close 任务、不操作他人 claim/guard/merge-lock。结束仅释放本 Leader session；本轮没有 worker 槽需要释放。后续既有半点 Open 入口按实时容量重新决定是否巡检。
+
+
+<!-- loop-open:open-20261206T013344Z -->
+
+## 2026-12-06 09:30 +08 Open · DEFERRED_CAPACITY
+
+- **轮次与容量**：round `open-20261206T013344Z`，Leader chat `7829dce0-1a5f-482f-ba6d-6bce15011304`，Orca「09:30 Open 固定基线巡检与防重账本归档」。Leader 入场 guard 为 5/6，只有一个剩余槽，不能同时并行启动两路；完成资料核验后复查为 6/6、0 活跃裸 worker。本轮 open-a/open-b 均 NOT_STARTED，派发、新 Issue、新 fingerprint 均为 0，不调用 dedupe 登记占位指纹。容量延期不等同于 NO_NEW_FINDING，也不是策略 INCOMPLETE；没有两路业务巡检结论。
+- **固定基线与 CI 边界**：fetch 后锁定 `dev@2d9b74e7c9c53f0e148685061d2b62ac68f09630` / tree `33da6fc142db7d2033c277ac721d29b7695aec8a`；[精确 CI 47592749023](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47592749023) 两次读取均为 Ubuntu/macOS × Node 20/22 四项 completed/success、Windows × Node 20/22 两项 in_progress，不能声称六矩阵全绿。该事实仅为本轮状态快照，后续收口仍由原 Close 协调负责。
+- **去重输入**：完整分页归档 147 条 Issue/PR 条目，其中业务 Issue 60 张（52 OPEN / 8 CLOSED），另归档全部 87 张 PR，开放 PR 为 #140/#141/#146/#147。资料覆盖 fixed-in-dev、needs-human、#78 七项既有指纹、#87、重复关闭 #122 及最新 #144/#145；读取固定 dev 和开轮 `agent/loop-memory@3e025d693f6155fe675dd5fe51bf2c4a90e6d948` 两分支的 open-ledger.md 与 LESSONS.md。没有新候选，不续跑旧 INCOMPLETE 任务，不更新模块深巡日期。
+- **模型与每日汇总**：本会话 Orca 原生归属为 leader/codex，实际 rollout 的 session_meta 与 turn_context 确认为 `xingchiapi/gpt-6.1-sol / xhigh`。最近每日账本 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，本轮尚未满 24h；最早 `2026-12-06T09:06:45Z`（北京时间 17:06:45）且有未汇总新增内容时再评估，不另建汇总 PR。两分支明确 Seen 字段最高均为 2，无 Seen≥3 晋升项。
+- **账本与收口范围**：仅向固定 `agent/loop-memory` 的本文件追加本轮行政记录，按文件 blob SHA 比较后更新，保留此前全部字节。证据根 `~/loop/dsh-paper-workbench/open-20261206T013344Z/` 保存完整分页、双分支四份记忆、精确 CI、守卫与 Orca 状态、实际模型字段及远端逐字节核验。Leader 未跑业务测试；没有业务代码、版本、发布或现有修单调度变更。远端核验后仅释放本轮 Leader session；本轮没有执行 Bot 或 worker 守卫，其他轮次的 guard、claim、merge-lock 和工作区保持原有归属。后续既有半点 Open 按实时容量重新评估。
