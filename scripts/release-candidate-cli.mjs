@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { REPO, PROTOCOL, WORKFLOW, FRESH_SMOKE, canonical, digest, dispatchIdentity, envelopeDigest, packageIntegrity, parseVersion, signEnvelope, verifyEnvelope, createCandidate, appendEvidence, validateReleaseEnvelope, validateChecks, validatePromotion, validateTag, comparePayloads, publishPackage, publicCommandEnv } from './release-candidate.mjs'
+import { REPO, PROTOCOL, WORKFLOW, FRESH_SMOKE, MAIN_SYNC_BRANCH_RE, canonical, digest, dispatchIdentity, envelopeDigest, packageIntegrity, parseVersion, signEnvelope, verifyEnvelope, createCandidate, appendEvidence, validateReleaseEnvelope, validateChecks, validateMainTreeDiff, validatePromotion, validateTag, comparePayloads, publishPackage, publicCommandEnv } from './release-candidate.mjs'
 
 const need = (value, message) => { if (!value) throw new Error(message) }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -59,6 +59,12 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     throw new Error('GitHub pagination limit; refusing incomplete inventory')
   }
   const commit = sha => { need(/^[a-f0-9]{40}$/.test(sha || ''), 'native commit requires a full SHA'); return gh(`repos/${REPO}/git/commits/${sha}`) }
+  const treeEntries = treeSha => {
+    need(/^[a-f0-9]{40}$/.test(treeSha || ''), 'native tree requires a full SHA')
+    const tree = gh(`repos/${REPO}/git/trees/${treeSha}?recursive=1`)
+    need(tree?.sha === treeSha && tree.truncated === false && Array.isArray(tree.tree), 'complete non-truncated Git tree required')
+    return tree.tree
+  }
   function currentChecks(prodSha, tree) {
     const runs = pages(`repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${prodSha}`, 'workflow_runs').filter(r => r.head_sha === prodSha && r.head_branch === 'prod' && r.event === 'push')
     runs.sort((a, b) => b.id - a.id)
@@ -370,12 +376,37 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
   function verifyMainSync(p, identity) {
     const main = gh(`repos/${REPO}/git/ref/heads/main`), mainSha = main.object.sha
     const mergeCommit = commit(mainSha)
-    need(mergeCommit.tree.sha === identity.testedTree, 'prod/main trees not synchronized')
     const prs = pages(`repos/${REPO}/commits/${mainSha}/pulls`).filter(pr => pr.base?.ref === 'main' && pr.merge_commit_sha === mainSha && pr.merged_at)
     need(prs.length === 1, 'main sync PR missing')
     const pr = gh(`repos/${REPO}/pulls/${prs[0].number}`)
     need(pr?.number === prs[0].number, 'main sync PR detail identity mismatch')
-    validatePromotion(pr, { base: 'main', head: 'prod', mergeSha: mainSha, headSha: p.prodSha, mergeCommit, headCommit: commit(p.prodSha), testedTree: identity.testedTree })
+    const headRef = pr.head?.ref || ''
+    need(headRef === 'prod' || MAIN_SYNC_BRANCH_RE.test(headRef), 'invalid PR promotion direction')
+    const headCommit = commit(pr.head?.sha)
+    const prodCommit = headRef === 'prod' ? headCommit : commit(p.prodSha)
+    let mainTreeDiff, controllerHotfixPaths = []
+    if (mergeCommit.tree?.sha !== identity.testedTree || headRef !== 'prod') {
+      const baseCommit = commit(pr.base?.sha)
+      mainTreeDiff = {
+        mainEntries: treeEntries(mergeCommit.tree?.sha),
+        prodEntries: treeEntries(identity.testedTree),
+        baseEntries: treeEntries(baseCommit.tree?.sha),
+      }
+      controllerHotfixPaths = validateMainTreeDiff(mainTreeDiff)
+    }
+    validatePromotion(pr, {
+      base: 'main',
+      head: headRef,
+      mergeSha: mainSha,
+      headSha: pr.head?.sha,
+      mergeCommit,
+      headCommit,
+      testedTree: identity.testedTree,
+      prodSha: p.prodSha,
+      prodCommit,
+      mainTreeDiff,
+    })
+    return { mainSha, mainTree: mergeCommit.tree.sha, controllerHotfixPaths }
   }
   function workflow({ phase, ref, candidate, qaRun, snapshot, canaryNumber, out }) {
     need(['qa', 'canary', 'probe', 'stable', 'verify-close', 'rollback'].includes(phase), 'explicit valid phase required')
@@ -546,8 +577,15 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     if (phase === 'verify-close') {
       need(p.stable, 'stable evidence missing; close forbidden')
       verifyRegistryAndRelease(p)
-      verifyMainSync(p, identity)
-      if (!p.closeReady) state = persistEvent(release, state, 'close', { registryIntegrity: p.packageIntegrity.stable, tagSha: ref, githubRelease: true, prodSha: ref, mainTree: identity.testedTree, mainPrMerged: true }, identity, signer)
+      const sync = verifyMainSync(p, identity)
+      if (!p.closeReady) {
+        const closePayload = { registryIntegrity: p.packageIntegrity.stable, tagSha: ref, githubRelease: true, prodSha: ref, mainTree: sync.mainTree, mainPrMerged: true }
+        if (sync.controllerHotfixPaths.length) {
+          closePayload.testedTree = identity.testedTree
+          closePayload.controllerHotfixPaths = sync.controllerHotfixPaths
+        }
+        state = persistEvent(release, state, 'close', closePayload, identity, signer)
+      }
       return { state, projection: validateReleaseEnvelope(state, context(identity, 'close')) }
     }
     if (phase === 'rollback') {
