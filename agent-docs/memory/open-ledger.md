@@ -738,3 +738,14 @@
 | 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
 | --- | --- | --- | --- | --- |
 | `settings-ocr-cancelled-draft-survives-reopen-and-unrelated-save` | OPEN | [#161](https://github.com/qianxi-00/dsh-paper-workbench/issues/161) | 设置OCR清除/替换后Cancel或X未结束页面级草稿；同页重开空框后无关保存会意外清除/替换。完整app合成DOM/VM+真实设置API/隔离磁盘/冷读60PASS/8FAIL，原reader110绿；真浏览器/DSH未验。区别#131失败重试、#8并发和#12 OCR任务取消 | 2026-12-06 |
+
+
+<!-- loop-open:open-20261206T153013Z -->
+
+## 2026-12-06 23:30 +08 Open · DEFERRED_CAPACITY
+
+- **轮次与容量**：round `open-20261206T153013Z`，Leader chat `777c238e-54fc-44cc-960d-8abdaa414ca7`，Orca「23:30 Open 双路巡检、去重与账本归档」。入场和基线资料准备后的多次复核均为 **5/6**，只剩一个槽位，无法并行启动两路专属 Bot。open-a/open-b 均 **NOT_STARTED**；派发 0、新 Issue 0、新 fingerprint 0，不登记占位指纹、不刷新模块深巡日期。本轮未开展业务巡检，容量延期没有业务发现结论；历史 INCOMPLETE 未重试。
+- **固定基线与 CI**：通过带重试的 openssl fetch 固定 `dev@6d7c4dda7eb64ed4cf9ec41ea8489d3d9c902be4`；该精确 SHA 的 [原生 CI 47638586390](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47638586390) 六项 macOS/Windows/Ubuntu × Node 20/22 均 completed/success，check appId 15368、全部 head SHA 一致。开轮滚动分支 `97a3e10b9dfd02c80ab2f1dcefc50d846dc6956b`。两路没有新执行 chat 或业务测试记录，Leader 未代跑业务或完整测试。
+- **全量去重资料与边界**：完整分页归档 **64 张业务 Issue（55 OPEN / 9 CLOSED）**，fixed-in-dev 共 23 张、其中 OPEN 22 张，needs-human 0；**97 张全状态 PR（9 OPEN：#159/#157/#155/#150/#149/#148/#147/#146/#141）**；全部 Issue/PR 评论 48 条，其中业务 Issue 评论 40 条。纳入 #78 七项、#87、重复关闭 #122 以及最新 #160/#161。读取固定 dev 与开轮 agent/loop-memory 两分支 open-ledger.md 和 LESSONS.md 四份原件；账本分别 183715 / 205974 B，LESSONS 均 34165 B 且 SHA-256 相同。没有候选，未调用 dedupe 注册占位，未建单或改动既有 Issue 状态；资料归档不代表动态复现完成。
+- **每日汇总与教训**：最近每日账本 [PR #158](https://github.com/qianxi-00/dsh-paper-workbench/pull/158) 于 `2026-12-06T10:28:00Z`（北京时间 12 月 6 日 18:28）合入 dev；本轮仅约 5 小时，未满 24 小时，不另提每日 PR。最早 `2026-12-07T10:28:00Z`（北京时间 12 月 7 日 18:28）且仍有未汇总内容时再评估。两份 LESSONS 的 31 个明确 Seen 字段最高均为 2，无 Seen >= 3 晋升项。
+- **账本与守卫收口**：本轮仅向固定滚动分支 `agent/loop-memory` 的本文件追加本段，以远端文件 blob SHA 比较后更新，独立核对全部旧字节前缀、新内容逐字节以及提交只触及本路径。证据根 `~/loop/dsh-paper-workbench/open-20261206T153013Z/`，含容量快照、全分页 GitHub 原件、双分支记忆、精确 CI 核验与同步回执。远端核验后仅释放本轮 Leader session；本轮无执行 Bot/worker 守卫，其他轮的 guards、claims、checkpoints、merge-lock 和工作区保持原有归属。最终提交、验证与槽位释放以机器回执和 Orca 事项为准；后续既有半点 Open 按实时容量重新评估。
