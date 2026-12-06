@@ -749,3 +749,14 @@
 - **全量去重资料与边界**：完整分页归档 **64 张业务 Issue（55 OPEN / 9 CLOSED）**，fixed-in-dev 共 23 张、其中 OPEN 22 张，needs-human 0；**97 张全状态 PR（9 OPEN：#159/#157/#155/#150/#149/#148/#147/#146/#141）**；全部 Issue/PR 评论 48 条，其中业务 Issue 评论 40 条。纳入 #78 七项、#87、重复关闭 #122 以及最新 #160/#161。读取固定 dev 与开轮 agent/loop-memory 两分支 open-ledger.md 和 LESSONS.md 四份原件；账本分别 183715 / 205974 B，LESSONS 均 34165 B 且 SHA-256 相同。没有候选，未调用 dedupe 注册占位，未建单或改动既有 Issue 状态；资料归档不代表动态复现完成。
 - **每日汇总与教训**：最近每日账本 [PR #158](https://github.com/qianxi-00/dsh-paper-workbench/pull/158) 于 `2026-12-06T10:28:00Z`（北京时间 12 月 6 日 18:28）合入 dev；本轮仅约 5 小时，未满 24 小时，不另提每日 PR。最早 `2026-12-07T10:28:00Z`（北京时间 12 月 7 日 18:28）且仍有未汇总内容时再评估。两份 LESSONS 的 31 个明确 Seen 字段最高均为 2，无 Seen >= 3 晋升项。
 - **账本与守卫收口**：本轮仅向固定滚动分支 `agent/loop-memory` 的本文件追加本段，以远端文件 blob SHA 比较后更新，独立核对全部旧字节前缀、新内容逐字节以及提交只触及本路径。证据根 `~/loop/dsh-paper-workbench/open-20261206T153013Z/`，含容量快照、全分页 GitHub 原件、双分支记忆、精确 CI 核验与同步回执。远端核验后仅释放本轮 Leader session；本轮无执行 Bot/worker 守卫，其他轮的 guards、claims、checkpoints、merge-lock 和工作区保持原有归属。最终提交、验证与槽位释放以机器回执和 Orca 事项为准；后续既有半点 Open 按实时容量重新评估。
+
+
+<!-- loop-open:open-20261206T163045Z -->
+
+## 2026-12-07 00:30 +08 Open · DEFERRED_CAPACITY
+
+- **轮次与容量**：round `open-20261206T163045Z`，Leader chat `8a6f41a6-ff06-4d28-92e7-626d2e1cfac6`。入场与基线资料准备后复核均为 **5/6**，仅余一个槽位，无法同时启动两路专属 Bot。open-a/open-b 均 **NOT_STARTED**；派发 0、新 Issue 0、新 fingerprint 0。未开展业务巡检，无业务发现结论，不登记占位指纹，不刷新模块深巡日期，不重试历史 INCOMPLETE。
+- **固定基线与 CI**：通过带重试的 openssl fetch 固定 `dev@6d7c4dda7eb64ed4cf9ec41ea8489d3d9c902be4`；精确 SHA 的 [CI 47638586390](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47638586390) 六项 macOS/Windows/Ubuntu × Node 20/22 均 completed/success，check appId 15368、全部 head SHA 一致。Leader 未代跑业务或完整测试。
+- **全量去重资料**：完整分页归档 **64 张业务 Issue（55 OPEN / 9 CLOSED）**，fixed-in-dev 23 张（OPEN 22），needs-human 0；**97 张全状态 PR（9 OPEN：#159/#157/#155/#150/#149/#148/#147/#146/#141）**，全部 Issue/PR 评论 48 条（业务 Issue 评论 40 条）。涵盖 #78 七项、#87、重复关闭 #122、最新 #160/#161。读取固定 dev 与开轮 agent/loop-memory 的 open-ledger.md 和 LESSONS.md 四份原件。两份 LESSONS 均 34165 B、SHA-256 一致，31 个明确 Seen 字段最高 2，无 Seen >= 3 晋升项。没有候选，未调用 dedupe 注册占位、未创建或改动业务 Issue；资料归档不代表动态复现完成。
+- **每日汇总门槛**：[PR #158](https://github.com/qianxi-00/dsh-paper-workbench/pull/158) 于 `2026-12-06T10:28:00Z`（北京时间12月6日18:28）合入 dev；本轮约6小时，未满24小时，不另提每日账本 PR。最早 `2026-12-07T10:28:00Z`（北京时间12月7日18:28）且有未汇总内容时再评估。
+- **账本与守卫收口**：本轮仅向固定滚动分支 `agent/loop-memory` 的本文件追加此段，使用独立临时 Git index，按最新远端父提交创建仅含本路径变更的提交；普通快进 push，遇并发更新则从最新内容重建追加，禁止强推。逐字节核对完整旧前缀和新增段、远端提交 blob 与变更路径，主 checkout index 与工作区保持原样。证据根 `~/loop/dsh-paper-workbench/open-20261206T163045Z/`。核验远端后仅释放本轮 Leader session；未启动执行 Bot，无本轮 worker 守卫。其他轮 guards/claims/checkpoints/merge-lock 和工作区不作清理。最终提交、验证与释放以机器回执及 Orca 父事项为准；既有每小时半点 Open 按实时容量重评。
