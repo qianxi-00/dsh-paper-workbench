@@ -711,3 +711,30 @@
 - **全量去重材料与边界**：完整分页归档 63 张业务 Issue（54 OPEN / 9 CLOSED，22 张 OPEN/fixed-in-dev、0 张 needs-human）、97 张全状态 PR（开放 #159/#157/#155/#150/#149/#148/#147/#146/#141）及 40 条业务 Issue 评论；纳入 #78 的七项、#87、重复关闭 #122 和最新 #160。固定 dev 与开轮滚动分支的 open-ledger.md 分别为 183715 / 197655 B，两份 LESSONS.md 均 34165 B 且 SHA-256 相同。读取并核对四份原件；31 个明确 Seen 字段最高 2，无 Seen >= 3 晋升项。没有新候选，不运行占位 dedupe，不建新单或改动既有 Issue 状态。
 - **每日汇总门槛**：[PR #158](https://github.com/qianxi-00/dsh-paper-workbench/pull/158) 已于 `2026-12-06T10:28:00Z`（北京时间 12 月 6 日 18:28）合入 dev；本轮距其约 3 小时，未满 24 小时，不另提每日 PR。下次最早在 `2026-12-07T10:28:00Z`（北京时间 12 月 7 日 18:28）且存在未汇总内容时再评估。
 - **账本与守卫收口**：仅向固定滚动分支 agent/loop-memory 的本文件追加本段，采用远端文件 blob SHA 比较后更新，核对原有全部字节前缀、新内容逐字节一致及提交仅触及此路径。证据根 `~/loop/dsh-paper-workbench/open-20261206T133011Z/`；最终提交、验证及守卫释放以该目录机器回执和本轮 Orca 事项为准。无本轮 worker 槽位；账本核验后仅释放本轮 Leader session。他轮 guard、claim、checkpoint、merge-lock 与工作区不作释放或清理。后续既有半点 Open 按实时容量与远端事实重新评估。
+
+
+## 2026-12-06 22:30 +08 Open · 1 NEW_FINDING / A INCOMPLETE
+
+<!-- loop-open-ledger round=open-20261206T143012Z issue=161 -->
+
+- **轮次与并发**：round `open-20261206T143012Z`；Leader chat `b17e5828-517b-4031-b20f-47c69b364487`，Orca「22:30 Open 固定基线巡检与账本归档」。Leader入场5/6，基线与去重资料准备后复查降至4/6，遂为open-a/open-b分别预留到5/6、6/6并行启动专属新chat，峰值6/6。不是DEFERRED_CAPACITY。两路均显式codex + xingchiapi/gpt-6.1-sol + xhigh，Leader读取实际rollout turn_context核对，严禁嵌套subagent，未拉裸worker。
+
+- **固定基线与精确CI**：`dev@6d7c4dda7eb64ed4cf9ec41ea8489d3d9c902be4`（tree `b2f9b8e038d4d06565de8e59822c8a3d8ce9b21d`）；[CI 47638586390](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47638586390) 的macOS/Windows/Ubuntu × Node20/22六项completed/success。建单前再次fetch，origin/dev仍为该SHA；主checkout干净，仅从Git对象读取，不切换/重置主checkout。开轮滚动分支为`ec98fd3425fe04f787d0718cb2db2757a389fee2`。
+
+- **A路终态INCOMPLETE**：专属新chat `afd2f238-6382-4369-a547-92822b162277`；上游原文“Codex stopped this response after a safety check. Review your request and send again.”，无完整业务结论，不按NO_NEW_FINDING登记，不原样重试。仅保留固定归档PAX基线身份、四份记忆读取哈希、模型运行取证和中断前只读线索；没有完整复现/正常对照，不建立A路fingerprint，不刷新其后台模块深巡日期。贡献事项「22:30 Open A 配置持久化与恢复一致性核验」仍未交付完整报告；Leader未替另一Bot关闭其事项。
+
+- **B路唯一新发现**：[Issue #161](https://github.com/qianxi-00/dsh-paper-workbench/issues/161)（P2），fingerprint `settings-ocr-cancelled-draft-survives-reopen-and-unrelated-save`。设置OCR清除/替换草稿后取消或关闭，同页重开空框仍承诺“留空不修改”，之后只改无关存储选项却提交残留clear/replace意图。四场景同一前端草稿生命周期根因，不拆成多项；与#131的AI失败重试、#8并发读改写、#12的在途OCR任务取消均不同。Issue已创建并全文读回，内嵌四份完整可移植复现文件与验收条件；未修复，不加fixed-in-dev。共享v4 dedupe原子登记duplicate=false，映射#161。
+
+- **执行证据与独立核证**：open-b专属chat `b9f2f2aa-aadd-49b7-8f82-f7527227c929`；完整原app齿轮/表单事件→真实settings/AI API→隔离原子配置文件→独立Node进程冷读，候选专项60PASS/8FAIL/0SKIP，8个失败仅为四场景各两条磁盘/冷读不变量；原阅读桥专项110PASS/0FAIL，exit0。明确清除/替换保存、空白无编辑、取消后新页面、普通校验拒绝对照通过；网络尝试0。Leader只读审计293份证据SHA256全部一致，独立计算固定tree全部229个Git blob/SHA256匹配，fixture只改原平台片段的app路径和export，未代跑业务测试。
+
+- **最终在线去重与边界**：建单前`2026-12-06T14:54:15.156Z`完整分页归档63张全状态业务Issue（54OPEN/9CLOSED，fixed-in-dev共23、其中OPEN 22，needs-human 0）、97张全状态PR（9OPEN）、40条业务Issue评论（全部Issue/PR评论48条另存）；两分支最新ledger/LESSONS均读取，包含#78七项、#87、重复关闭#122和最新#160。精确指纹零命中后逐项比较近邻根因。本轮仅1个新Issue/1个新指纹。证据边界是合成DOM/VM加真实相关API/磁盘/冷读；真浏览器/DSH、HTTP认证、真实OCR/外部DB及整套npm生命周期未验，不推断已发布版本受影响率。设置表单取消/重开路径的深巡日期记2026-12-06，限定为上述路径。
+
+- **每日汇总门槛**：[PR #158](https://github.com/qianxi-00/dsh-paper-workbench/pull/158) 于`2026-12-06T10:28:00Z`（北京时间12月6日18:28）合入dev；本轮仅约4.5小时，未满24小时，不另提每日账本PR。最早`2026-12-07T10:28:00Z`（北京时间12月7日18:28）且有未汇总内容时再评估。两份LESSONS原件相同，31个明确Seen字段最高2，无Seen>=3晋升项。
+
+- **账本与守卫收口**：仅向固定滚动分支`agent/loop-memory`的本文件追加本段，按最新远端文件blob SHA乐观比较更新；核对全部旧字节前缀、新段逐字节、提交只触及本路径。A reservation `open-a-2230-b17e5828`已在确认chat失败结束后由Leader释放，B reservation `open-b-2230-b17e5828`已由本Bot仅释放自身并回读不存在；Leader在账本远端核验后释放自己。本轮最终提交、验证和三槽释放以证据根`~/loop/dsh-paper-workbench/open-20261206T143012Z/`的机器回执及Orca父事项为准，他轮guards/claims/checkpoints/merge-lock和工作区不作清理。
+
+### 本轮新增活跃指纹
+
+| 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
+| --- | --- | --- | --- | --- |
+| `settings-ocr-cancelled-draft-survives-reopen-and-unrelated-save` | OPEN | [#161](https://github.com/qianxi-00/dsh-paper-workbench/issues/161) | 设置OCR清除/替换后Cancel或X未结束页面级草稿；同页重开空框后无关保存会意外清除/替换。完整app合成DOM/VM+真实设置API/隔离磁盘/冷读60PASS/8FAIL，原reader110绿；真浏览器/DSH未验。区别#131失败重试、#8并发和#12 OCR任务取消 | 2026-12-06 |
