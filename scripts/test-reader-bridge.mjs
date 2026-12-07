@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import fsp from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
 import vm from 'node:vm'
 
 const source = await readFile(new URL('../assets/app/app.js', import.meta.url), 'utf8')
@@ -77,10 +79,19 @@ class Element {
   getBoundingClientRect() { return { left: 30, top: 80 } }
 }
 
-async function fixture(search = '?embed=1&native=1') {
+async function fixture(search = '?embed=1&native=1', transport = async () => undefined) {
+  const downloads = [], blobs = new Map()
+  class DownloadURL extends URL {
+    static createObjectURL(blob) { const url = 'blob:fixture-' + blobs.size; blobs.set(url, blob); return url }
+    static revokeObjectURL() {}
+  }
   const body = new Element('body'); const html = new Element('html'); html.append(body)
   const app = new Element(); app.id = 'app'; const toast = new Element(); toast.id = 'toast'; body.append(app, toast)
-  const document = Object.assign(new Element('document'), { body, documentElement: html, createElement: tag => new Element(tag), createTextNode: text => new Element('#text', text), getElementById: id => html.querySelector('#' + id) })
+  const document = Object.assign(new Element('document'), { body, documentElement: html, createElement: tag => {
+    const node = new Element(tag)
+    if (tag === 'a') node.click = () => downloads.push({ filename: node.download, blob: blobs.get(node.href) })
+    return node
+  }, createTextNode: text => new Element('#text', text), getElementById: id => html.querySelector('#' + id) })
   document.append(html)
   const messages = [], requests = [], errors = [], observers = []
   const parent = { postMessage(data, targetOrigin) { messages.push({ data: structuredClone(data), origin: targetOrigin }) } }
@@ -90,6 +101,8 @@ async function fixture(search = '?embed=1&native=1') {
   const values = new Map()
   const fetch = async (url, init = {}) => {
     const args = init.body ? JSON.parse(init.body) : {}; requests.push({ url, args })
+    const intercepted = await transport(url, init)
+    if (intercepted !== undefined) return intercepted
     if (url === '/paper-workbench/ai/translate') return { ok: true, headers: { get: () => 'text/event-stream' }, body: { getReader: () => ({ read: async () => ({ done: true }) }) } }
     const method = url.split('/api/')[1]
     const data = {
@@ -105,7 +118,7 @@ async function fixture(search = '?embed=1&native=1') {
     if (!Object.hasOwn(data, method)) throw new Error('Unexpected request: ' + url)
     return { ok: true, json: async () => ({ ok: true, value: data[method] }) }
   }
-  const context = vm.createContext({ window, document, location, Node: Element, Element, URL, URLSearchParams, AbortController, TextDecoder,
+  const context = vm.createContext({ window, document, location, Node: Element, Element, URL: DownloadURL, Blob, URLSearchParams, AbortController, TextDecoder,
     crypto: window.crypto, navigator: { clipboard: { writeText: async () => {} } }, fetch,
     localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
     setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
@@ -115,7 +128,7 @@ async function fixture(search = '?embed=1&native=1') {
   vm.runInContext(source, context, { filename: 'assets/app/app.js' })
   const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); assert.deepEqual(errors, [], 'application boot should succeed') }
   await settle()
-  return { window, document, app, toast, messages, requests, observers, api: window.__pb, settle,
+  return { window, document, app, toast, messages, requests, observers, downloads, api: window.__pb, settle,
     async receive(data, extra = {}) { await window.emit('message', { data: { __pb: true, v: 2, ...data }, source: parent, origin, ...extra }); await settle() },
     async open(id = paper.id) { await window.__pb.openPaper(id); await settle() },
     button(text) { const node = document.querySelectorAll('button').find(node => node.textContent === text); assert.ok(node, 'button: ' + text); return node },
@@ -125,7 +138,171 @@ async function fixture(search = '?embed=1&native=1') {
 }
 
 let passed = 0
-async function check(name, run) { await run(); console.log('PASS  ' + name); passed++ }
+let failed = 0
+async function check(name, run) {
+  try { await run(); console.log('PASS  ' + name); passed++ }
+  catch (error) { console.error('FAIL  ' + name, error); failed++ }
+}
+
+// Exercise both real standalone composers, with only their request transport doubled.
+const chatReply = value => ({ ok: true, json: async () => ({ ok: true, value }) })
+const chatStream = () => ({ ok: true, headers: { get: () => 'text/event-stream' },
+  body: { getReader: () => ({ read: async () => ({ done: true }) }) } })
+const chatKeys = [
+  { name: 'composing Enter', key: 'Enter', isComposing: true, keyCode: 13, composing: true },
+  { name: 'composing Enter 229', key: 'Enter', isComposing: true, keyCode: 229, composing: true },
+  { name: 'unflagged Enter 229', key: 'Enter', keyCode: 229, composing: true },
+  { name: 'compositionend before Enter 229', key: 'Enter', isComposing: false, keyCode: 229, ended: true, composing: true },
+  { name: 'composing letter', key: 'n', isComposing: true, keyCode: 78, composing: true },
+  { name: 'letter 229', key: 'n', isComposing: false, keyCode: 229, composing: true },
+  { name: 'Shift+Enter', key: 'Enter', shiftKey: true, isComposing: false, keyCode: 13 },
+  { name: 'ordinary English Enter', key: 'Enter', isComposing: false, keyCode: 13, sends: true },
+  { name: 'legacy ordinary Enter', key: 'Enter', sends: true },
+  { name: 'Enter after compositionend', key: 'Enter', isComposing: false, keyCode: 13, ended: true, sends: true },
+  { name: 'button after compositionend', click: true, ended: true, sends: true },
+]
+for (const mode of ['local', 'session']) {
+  for (const scenario of chatKeys) {
+    await check('standalone ' + mode + ' composer: ' + scenario.name, async () => {
+      const sent = []
+      const f = await fixture('?embed=1', async (url, init = {}) => {
+        if (url === '/paper-workbench/ai/chat' || url.endsWith('/api/session.ask')) {
+          sent.push({ url, body: JSON.parse(init.body) })
+          return url.endsWith('/ai/chat') ? chatStream() : chatReply({})
+        }
+        if (url.startsWith('/paper-workbench/session/follow')) return chatStream()
+        if (url.endsWith('/api/health')) return chatReply({ phase: 'p3', session: { available: mode === 'session' }, ai: { adhoc: true } })
+        if (url.endsWith('/api/conv.list')) return chatReply({ items: [{ id: 'conv-synthetic', title: 'Synthetic chat', sessionId: 'session-synthetic', paperIds: ['paper-a'], attachments: [] }], activeId: 'conv-synthetic' })
+        if (url.endsWith('/api/session.snapshot')) return chatReply({ frames: [] })
+        if (url.endsWith('/api/history.record')) return chatReply({})
+      })
+      await f.open()
+      assert.equal(f.api.state.chatMode, mode)
+      const input = f.document.getElementById('chat-input')
+      const draft = scenario.ended || scenario.composing ? '请解释这一段的实验结果' : 'Explain this experiment'
+      input.value = draft
+      if (scenario.ended || scenario.composing) await input.emit('compositionstart')
+      await input.emit('input', { isComposing: !!scenario.composing })
+      if (scenario.ended) await input.emit('compositionend')
+      let prevented = 0
+      if (scenario.click) await f.button('发送').emit('click')
+      else await input.emit('keydown', { ...scenario, preventDefault() { prevented++ } })
+      await f.settle()
+      assert.equal(sent.length, scenario.sends ? 1 : 0, 'submission count')
+      assert.equal(prevented, scenario.sends && !scenario.click ? 1 : 0, 'keyboard default')
+      if (!scenario.sends) {
+        assert.equal(f.api.state.chat.draft, draft, 'draft survives')
+        assert.equal(f.document.getElementById('chat-input'), input, 'composer stays mounted')
+        assert.equal(input.value, draft, 'editable input survives')
+        if (!scenario.ended) await input.emit('compositionend')
+        // Continue editing the same node, then deliberately send without a timer/key-up.
+        input.value = draft + '，以及局限'
+        await input.emit('input')
+        await input.emit('keydown', { key: 'Enter', isComposing: false, keyCode: 13, preventDefault() { prevented++ } })
+        await f.settle()
+        assert.equal(prevented, 1, 'the next ordinary Enter is not swallowed')
+      }
+      assert.equal(sent.length, 1, 'exactly one deliberate submission')
+      const expected = scenario.sends ? draft : draft + '，以及局限'
+      assert.equal(sent[0].url, mode === 'local' ? '/paper-workbench/ai/chat' : '/paper-workbench/api/session.ask')
+      assert.equal(mode === 'local' ? sent[0].body.messages.at(-1).content : sent[0].body.text, expected, 'complete submitted text')
+      assert.equal(f.api.state.chat.draft, '', 'successful send clears draft')
+      await f.document.getElementById('chat-input').emit('keydown', { key: 'Enter', keyCode: 13 })
+      await f.settle()
+      assert.equal(sent.length, 1, 'empty follow-up Enter cannot duplicate submission')
+    })
+  }
+}
+
+const bookmarkReply = value => ({ ok: true, json: async () => ({ ok: true, value }) })
+const missingDocBookmarks = async url => {
+  if (url.endsWith('/library.get')) return bookmarkReply({ meta: { ...paper }, outline: [{ title: 'Methods', page: 3 }], notes: { highlights: [] } })
+  if (url.endsWith('/doc.get')) return { ok: true, json: async () => ({ ok: false, error: 'SYNTHETIC_DOC_UNAVAILABLE' }) }
+}
+for (const activation of ['click', 'Enter', ' ']) {
+  await check('missing doc bookmark mounts original page via ' + JSON.stringify(activation), async () => {
+    const f = await fixture(undefined, missingDocBookmarks)
+    await f.open()
+    const jump = f.document.querySelector('.outline-jump')
+    await jump.emit(activation === 'click' ? 'click' : 'keydown', { key: activation })
+    await f.settle()
+    assert.equal(f.api.state.tab, 'page')
+    assert.ok(f.document.querySelector('.page-wrap[data-page="3"]'))
+    assert.deepEqual(f.requests.filter(item => item.url.endsWith('/pdf.text')).at(-1).args.pages, [3])
+    assert.equal(f.messages.findLast(item => item.data.type === 'reader-state').data.paper.page, 3)
+  })
+}
+await check('a missing chapter target cannot publish a completed reader location', async () => {
+  const f = await fixture(undefined, missingDocBookmarks)
+  await f.open()
+  // Simulate a removed target/current paper after the control was rendered.
+  const jump = f.document.querySelector('.outline-jump')
+  const count = f.messages.length
+  f.api.state.current = null
+  await jump.emit('click'); await f.settle()
+  assert.equal(f.messages.length, count)
+  assert.equal(f.api.state.page, 1)
+})
+await check('bookmark fallback waits for the original page before publishing its location', async () => {
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  const f = await fixture(undefined, async (url, init) => {
+    if (url.endsWith('/pdf.text') && JSON.parse(init.body).pages[0] === 3) {
+      await pending
+      return bookmarkReply({ pages: [{ w: 600, h: 800, blocks: [] }] })
+    }
+    return missingDocBookmarks(url)
+  })
+  await f.open()
+  const count = f.messages.length
+  await f.document.querySelector('.outline-jump').emit('click'); await f.settle()
+  assert.equal(f.document.querySelector('.page-wrap[data-page="3"]'), null)
+  assert.equal(f.messages.length, count, 'no completed location while the target has not mounted')
+  release(); await f.settle()
+  assert.ok(f.document.querySelector('.page-wrap[data-page="3"]'))
+  assert.equal(f.messages.at(-1).data.paper.page, 3)
+})
+await check('original-page navigation aligns the page inside an offset scroll container', async () => {
+  // Model a scroll container below a 200px toolbar; offsetTop is relative to
+  // its outer offset parent, whereas the visible page position is container-local.
+  const rect = Element.prototype.getBoundingClientRect
+  Object.defineProperty(Element.prototype, 'offsetTop', { configurable: true, get() {
+    return this.classList.contains('page-wrap') ? 200 + (Number(this.getAttribute('data-page')) - 1) * 100 : 200
+  } })
+  Element.prototype.getBoundingClientRect = function () {
+    if (this.classList.contains('page-scroll')) return { top: 200, left: 0 }
+    if (this.classList.contains('page-wrap')) return { top: this.offsetTop - this.parentElement.scrollTop, left: 0 }
+    return rect.call(this)
+  }
+  try {
+    const f = await fixture(undefined, missingDocBookmarks); await f.open()
+    await f.document.querySelector('.outline-jump').emit('click'); await f.settle()
+    const scroll = f.document.querySelector('.page-scroll')
+    const page = f.document.querySelector('.page-wrap[data-page="3"]')
+    assert.equal(page.getBoundingClientRect().top, scroll.getBoundingClientRect().top)
+    assert.equal(scroll.scrollTop, 200)
+  } finally {
+    Element.prototype.getBoundingClientRect = rect
+    delete Element.prototype.offsetTop
+  }
+})
+await check('normal chapter and original-page bookmarks retain their navigation', async () => {
+  const f = await fixture(); await f.open()
+  const methods = f.document.querySelectorAll('.outline-item').find(node => node.getAttribute('title') === 'Methods')
+  await methods.querySelector('.outline-jump').emit('click'); await f.settle()
+  assert.equal(f.api.state.tab, 'compare')
+  assert.equal(f.document.getElementById('sec-s2').scrolled, true)
+  const p = await fixture(undefined, missingDocBookmarks); await p.open()
+  await p.button('先看原文页').emit('click'); await p.settle()
+  await p.document.querySelector('.outline-jump').emit('click'); await p.settle()
+  assert.ok(p.document.querySelector('.page-wrap[data-page="3"]'))
+  const requests = p.requests.length
+  for (const page of [0, -1, 2.5]) await p.receive({ type: 'reader-navigate', paperId: paper.id, page })
+  assert.equal(p.requests.length, requests)
+  await p.receive({ type: 'reader-navigate', paperId: paper.id, page: 7 })
+  assert.equal(p.api.state.page, 6)
+  assert.ok(p.document.querySelector('.page-wrap[data-page="6"]'))
+})
 
 await check('native boot emits reader state without mounting or loading legacy conversations', async () => {
   const f = await fixture()
@@ -478,4 +655,815 @@ await check('compare typography renders algorithm box, equationNumber, footnote 
   assert.equal(updated.dark, 2)
 })
 
-console.log(`\nPASS ${passed} / FAIL 0`)
+await check('opening another paper removes the previous actionable annotation popover', async () => {
+  const f = await fixture()
+  await f.open(paper.id)
+  f.api.openAnnotationPopover({ id: 'old-a', paragraphKey: 'hash-one', quote: 'First', note: 'A draft', kind: 'comment' })
+  assert.ok(f.document.querySelector('.ann-popover'))
+  await f.open(other.id)
+  assert.equal(f.document.querySelector('.ann-popover'), null, 'old A popover must not remain actionable under B')
+})
+
+// Exercise real annotation persistence; only the response timing/platform is doubled.
+const { mkdtemp, rm } = await import('node:fs/promises')
+const os = await import('node:os')
+const path = await import('node:path')
+const dataRoot = await mkdtemp(path.join(os.tmpdir(), 'pb-reader-annotations-'))
+process.env.DSH_PAPER_WORKBENCH_DATA = dataRoot
+process.env.PYTHONUTF8 = '1'
+process.env.PB_FORCE_SYNTH_SAMPLE = '1'
+process.env.PADDLE_OCR_TOKEN = ''
+const store = await import('../lib/store.js')
+const { createApi } = await import('../lib/index.js')
+const { closeDb } = await import('../lib/db.js')
+const { childEnvironment } = await import('./loop/env.mjs')
+const annotationApi = createApi()
+const response = value => ({ ok: true, json: async () => ({ ok: true, value }) })
+const annotation = (id, paragraphKey, quote, note) => ({ id, paragraphKey, quote, note, kind: 'comment', target: 'orig', startOffset: 0, endOffset: quote.length, page: 1 })
+const annA = annotation('ann-a', 'hash-one', 'First', 'A private note')
+const annB = annotation('ann-b', 'hash-b-unrelated', 'Unrelated', 'B original note')
+const ids = items => Array.from(items, item => item.id).sort()
+
+try {
+  for (const meta of [paper, other]) await store.addPaper({ ...meta, srcPath: '' })
+  // fingerprint: settings-ai-save-failure-overwritten-by-success
+  for (const scenario of ['ai-failure-retry', 'ordinary-failure', 'nested', 'flat', 'legacy', 'min', 'max', 'clear-credentials']) {
+    await check(`settings save preserves committed AI and retry draft: ${scenario}`, async () => {
+      const beforeAi = { translateModel: null, chatModel: null, concurrency: 10, temperature: 0.2 }
+      const testCredential = `fixture-${process.pid}-${scenario}`
+      await store.setConfig({ ai: beforeAi, storage: 'link', ocr: { token: testCredential }, database: { password: testCredential } })
+      const calls = []
+      let fault = scenario === 'ai-failure-retry' ? 'ai' : scenario === 'ordinary-failure' ? 'ordinary' : ''
+      const f = await fixture(undefined, async (url, init = {}) => {
+        const method = String(url).split('/api/')[1], args = init.body ? JSON.parse(init.body) : {}
+        if (method === 'settings.set' || method === 'ai.settings.set') {
+          calls.push({ method, args })
+          if (method === 'ai.settings.set' && (scenario === 'legacy' || (scenario === 'flat' && args.patch.ai))) {
+            return { ok: false, status: 400, json: async () => ({ error: 'unsupported shape' }) }
+          }
+        }
+        try { return response(await annotationApi[method](args)) }
+        catch (error) { return { ok: false, status: 500, json: async () => ({ error: error.message }) } }
+      })
+      f.api.state.settings = await annotationApi['settings.get']()
+      f.api.state.aiConfig = JSON.parse(JSON.stringify(f.api.state.settings.config.ai))
+      const committed = JSON.parse(JSON.stringify(f.api.state.aiConfig))
+      const draft = { translateModel: { provider: 'fixture', model: 'translate-next' }, chatModel: { provider: 'fixture', model: 'chat-next' }, temperature: 0.7, concurrency: scenario === 'min' ? 1 : scenario === 'max' ? 100 : 23 }
+      f.api.state.aiDraft = draft
+      f.api.state.showSettings = true
+      f.api.render()
+      f.api.state.settingsDraft.storage = 'copy'
+      if (scenario === 'clear-credentials') {
+        f.api.state.ocrClear = true
+        f.api.state.settingsDraft.database.clearPassword = true
+      }
+      const originalRename = fsp.rename
+      let failures = 0
+      fsp.rename = async (from, to) => {
+        if (to === path.join(dataRoot, 'config.json') && fault) {
+          const next = JSON.parse(await readFile(from, 'utf8'))
+          const aiWrite = next.ai.concurrency === draft.concurrency
+          if (fault === 'ordinary' || aiWrite) { failures++; throw Object.assign(new Error('synthetic ENOSPC'), { code: 'ENOSPC' }) }
+        }
+        return originalRename(from, to)
+      }
+      const persisted = async expected => {
+        assert.deepEqual((await annotationApi['ai.settings.get']()).config.ai, expected)
+        assert.deepEqual(JSON.parse(await readFile(path.join(dataRoot, 'config.json'), 'utf8')).ai, expected)
+        const cold = spawnSync(process.execPath, ['--input-type=module', '-e', `import {getConfig} from ${JSON.stringify(new URL('../lib/store.js', import.meta.url).href)};const c=await getConfig();console.log(JSON.stringify({ai:c.ai,storage:c.storage}))`], { env: { ...childEnvironment({}), DSH_PAPER_WORKBENCH_DATA: dataRoot, PYTHONUTF8: '1' }, encoding: 'utf8', windowsHide: true, timeout: 15000 })
+        assert.equal(cold.status, 0, cold.stderr)
+        const config = JSON.parse(cold.stdout)
+        assert.deepEqual(config.ai, expected)
+        assert.equal(config.storage, scenario === 'ordinary-failure' && fault ? 'link' : 'copy')
+      }
+      try {
+        await f.document.querySelector('#settings-save').emit('click')
+        if (fault) {
+          assert.equal(failures, fault === 'ai' ? 3 : 1)
+          await persisted(committed)
+          assert.deepEqual(JSON.parse(JSON.stringify(f.api.state.aiConfig)), committed, 'failed patch must not become effective locally')
+          assert.equal(f.api.state.showSettings, true, 'failed draft remains open')
+          assert.equal(f.api.state.aiDraft, draft, 'retry uses the same draft')
+          assert.deepEqual(JSON.parse(JSON.stringify(draft)), { translateModel: { provider: 'fixture', model: 'translate-next' }, chatModel: { provider: 'fixture', model: 'chat-next' }, temperature: 0.7, concurrency: 23 })
+          assert.match(f.toast.textContent, fault === 'ai' ? /普通设置已保存.*AI 设置保存失败.*ENOSPC/ : /设置保存失败.*ENOSPC/)
+          assert.notEqual(f.toast.textContent, '设置已保存')
+          if (fault === 'ordinary') { assert.equal(calls.length, 1); return }
+          assert.deepEqual(calls.map(call => call.method), ['settings.set', 'ai.settings.set', 'ai.settings.set', 'settings.set'])
+          assert.deepEqual(calls[1].args.patch, { ai: draft })
+          assert.deepEqual(calls[2].args.patch, draft)
+          assert.deepEqual(calls[3].args.patch, { ai: draft })
+          fault = ''
+          await f.document.querySelector('#settings-save').emit('click')
+        }
+        assert.equal(f.api.state.showSettings, false)
+        assert.equal(f.toast.textContent, '设置已保存')
+        await persisted({ ...committed, ...draft })
+        assert.deepEqual(JSON.parse(JSON.stringify(f.api.state.aiConfig)), { ...committed, ...draft })
+        assert.equal(calls.length, scenario === 'legacy' ? 4 : scenario === 'flat' ? 3 : scenario === 'ai-failure-retry' ? 6 : 2)
+        const raw = JSON.parse(await readFile(path.join(dataRoot, 'config.json'), 'utf8'))
+        assert.equal(raw.ocr.token, scenario === 'clear-credentials' ? '' : testCredential)
+        assert.equal(raw.database.password, scenario === 'clear-credentials' ? '' : testCredential)
+        assert.equal(f.api.state.ocrToken, '')
+        assert.equal(f.api.state.ocrClear, false)
+      } finally { fsp.rename = originalRename }
+    })
+  }
+  // fingerprint: reader-pdf-cross-page-highlight-normalized-to-start-page
+  for (const scenario of ['forward', 'backward', 'collapsed-forward', 'collapsed-backward', 'changed-selection', 'single', 'bottom', 'tiny-edge', 'outside']) {
+    await check(`original-page highlight geometry and real persistence: ${scenario}`, async () => {
+      const existing = { page: 2, text: 'Existing highlight', note: 'Keep this note', color: 'yellow', rects: [{ x: .2, y: .2, w: .3, h: .02 }] }
+      await annotationApi['notes.save']({ id: paper.id, highlights: [existing] })
+      const before = JSON.stringify(await annotationApi['notes.get']({ id: paper.id }))
+      const cross = !['single', 'bottom', 'tiny-edge', 'outside'].includes(scenario)
+      let writes = 0, prompts = 0
+      const pendingSaves = []
+      const f = await fixture(undefined, async (url, init = {}) => {
+        const method = String(url).split('/api/')[1], args = init.body ? JSON.parse(init.body) : {}
+        if (method === 'library.get') return response({ meta: { ...paper, hasText: true }, notes: await annotationApi['notes.get']({ id: args.id }) })
+        if (method === 'notes.save') { writes++; const pending = annotationApi[method](args); pendingSaves.push(pending); return response(await pending) }
+      })
+      f.window.prompt = () => { prompts++; return 'New selection note' }
+      await f.open()
+      assert.deepEqual(f.api.state.current.notes.highlights, [existing], 'open must load the existing real notes')
+      await f.document.querySelector('[data-tab="page"]').emit('click'); await f.settle()
+      const wraps = [1, 2].map(page => f.document.querySelector(`.page-wrap[data-page="${page}"]`))
+      const spans = wraps.map((wrap, index) => {
+        wrap.getBoundingClientRect = () => ({ left: 30, top: 100 + index * 820, width: 600, height: 800, right: 630, bottom: 900 + index * 820 })
+        const span = new Element('span', `Synthetic page ${index + 1} text`)
+        wrap.querySelector('.pdf-text-layer').append(span); return span
+      })
+      const text = cross ? 'first page ending second page beginning' : 'Complete single page selection'
+      const top = scenario === 'outside' ? 901 : scenario === 'tiny-edge' ? 899.5 : scenario === 'bottom' || cross ? 870 : 180
+      const first = { left: 90, top, width: 120, height: 16 }
+      const range = { startContainer: spans[0], endContainer: cross ? spans[1] : spans[0], startOffset: 0, endOffset: 12,
+        getClientRects: () => cross ? [first, { left: 90, top: 940, width: 150, height: 16 }] : [first],
+        getBoundingClientRect: () => ({ left: 90, top, width: 150, height: 16 }), intersectsNode: () => false }
+      const selection = { rangeCount: 1, anchorNode: scenario.includes('backward') ? spans[1] : spans[0], focusNode: scenario.includes('backward') ? spans[0] : spans[cross ? 1 : 0], toString: () => text, getRangeAt: () => range }
+      f.window.getSelection = () => ({ ...selection, toString: () => 'x' })
+      await f.document.emit('mouseup', { target: spans[0] })
+      assert.equal(f.document.querySelector('.floating-menu'), null, 'short selection offers no save')
+      assert.equal(writes, 0)
+      f.window.getSelection = () => selection
+      await f.document.emit('selectionchange')
+      await f.document.emit('mouseup', { target: spans[cross ? 1 : 0] })
+      const button = f.button('高亮')
+      if (scenario.startsWith('collapsed') || !cross) f.window.getSelection = () => null
+      if (scenario === 'changed-selection') f.window.getSelection = () => ({ ...selection, getRangeAt: () => ({ ...range, endContainer: spans[0], getClientRects: () => [first] }) })
+      await f.document.emit('selectionchange')
+      await button.emit('click'); await Promise.all(pendingSaves); await f.settle()
+      f.window.getSelection = () => null
+      await f.document.emit('selectionchange'); await f.settle()
+      const saved = await annotationApi['notes.get']({ id: paper.id })
+      if (cross || scenario === 'outside') {
+        assert.equal(writes, 0, 'rejected geometry must never call notes.save')
+        assert.equal(prompts, 0, 'refuse before asking for a note')
+        assert.match(f.toast.textContent, /跨页|页面.*重新划选/)
+        assert.doesNotMatch(f.toast.textContent, /已保存/)
+        assert.equal(JSON.stringify(saved), before, 'rejection leaves existing notes byte-equivalent')
+      } else {
+        assert.equal(writes, 1); assert.equal(prompts, 1)
+        assert.equal(f.requests.findLast(r => r.url.endsWith('/notes.save')).args.highlights.length, 2, 'UI submits old and new highlights')
+        assert.equal(saved.highlights.length, 2)
+        assert.equal(saved.highlights[1].text, text)
+        assert.equal(saved.highlights[1].note, 'New selection note')
+        assert.equal(saved.highlights[1].page, 1)
+        assert.equal(saved.highlights[1].rects[0].y, (top - 100) / 800)
+        assert.match(f.toast.textContent, /已保存高亮/)
+        assert.equal(f.document.querySelector('.page-wrap[data-page="1"]').querySelectorAll('.hl').length, 1)
+      }
+      assert.deepEqual(saved.highlights[0], existing)
+      assert.ok(saved.highlights.every(h => h.rects.every(r => Number.isFinite(r.x + r.y + r.w + r.h) && r.x >= 0 && r.y >= 0 && r.x < 1 && r.y < 1 && r.w > 0 && r.h > 0 && r.x + r.w <= 1 && r.y + r.h <= 1)))
+      // A fresh process must see the same notes through the public RPC, without the UI cache.
+      const { spawnSync } = await import('node:child_process')
+      const { childEnvironment } = await import('./loop/env.mjs')
+      const env = childEnvironment({})
+      Object.assign(env, { DSH_PAPER_WORKBENCH_DATA: dataRoot, PYTHONUTF8: '1', PB_FORCE_SYNTH_SAMPLE: '1', PADDLE_OCR_TOKEN: '' })
+      const restart = spawnSync(process.execPath, ['--input-type=module', '-e', `import {createApi} from ${JSON.stringify(new URL('../lib/index.js', import.meta.url).href)}; console.log(JSON.stringify(await createApi()['notes.get']({id:'paper-a'})))`], { env, encoding: 'utf8', shell: false, windowsHide: true, timeout: 15000 })
+      assert.equal(restart.status, 0, restart.stderr)
+      assert.deepEqual(JSON.parse(restart.stdout), saved)
+      await f.open(); await f.document.querySelector('[data-tab="page"]').emit('click'); await f.settle()
+      assert.equal(f.document.querySelector('.page-wrap[data-page="2"]').querySelectorAll('.hl').length, 1, 'existing highlighter survives reopen')
+      assert.equal(f.document.querySelector('.page-wrap[data-page="1"]').querySelectorAll('.hl').length, cross || scenario === 'outside' ? 0 : 1)
+    })
+  }
+  // fingerprint: reader-annotation-content-hash-conflates-distinct-occurrences
+  const model = await import('../lib/doc.js')
+  const shared = 'The measured accuracy is 91 percent.'
+  const makeDoc = (revision, duplicate) => ({ ...structuredClone(doc), revision, paragraphs: [
+    { ...doc.paragraphs[0], text: duplicate ? shared : 'A different baseline.', hash: model.paragraphHash('body', duplicate ? shared : 'A different baseline.') },
+    { ...doc.paragraphs[1], text: shared, hash: model.paragraphHash('body', shared) },
+  ] })
+  const marked = f => [...new Set(f.document.querySelectorAll('[data-ann-id]').map(node => node.closest('.para')?.id).filter(Boolean))].sort()
+  for (const mode of ['unique', 'new-duplicate', 'rebuilt-duplicate']) {
+    await check(`annotations preserve occurrence identity: ${mode}`, async () => {
+      await store.clearAnnotations(paper.id)
+      const previous = makeDoc('revision-before', mode === 'new-duplicate')
+      await model.writeRebuiltDoc(paper.id, null, previous)
+      const key = previous.paragraphs[1].hash
+      await store.writeTrans(paper.id, { entries: { [key]: { zh: '实测准确率为百分之九十一。' } } })
+      const translations = JSON.stringify(await store.readTrans(paper.id))
+      const f = await fixture('?embed=1&native=1', async (url, init) => {
+        const method = String(url).split('/api/')[1]
+        const args = init.body ? JSON.parse(init.body) : {}
+        if (method === 'doc.get') return response({ doc: await store.readDoc(paper.id), trans: await store.readTrans(paper.id), annotations: await store.readAnnotations(paper.id), studyNotes: [] })
+        if (method?.startsWith('annotations.')) return response(await annotationApi[method](args))
+      })
+      await f.open()
+      f.select(shared, ['para-p2'])
+      await f.api.createRichAnnotation('comment', 'yellow', 'Evaluation on page 3')
+      f.clearSelection()
+      const saved = await store.readAnnotations(paper.id)
+      assert.equal(saved.length, 1)
+      assert.equal(saved[0].page, 3)
+      assert.equal(saved[0].blockId, 'b-two')
+      assert.equal(saved[0].sectionId, 's2')
+      assert.deepEqual(marked(f), ['para-p2'], 'new annotation paints only the selected occurrence')
+      if (mode === 'rebuilt-duplicate') {
+        let before = previous
+        for (const revision of ['revision-after', 'revision-latest']) {
+          const rebuilt = makeDoc(revision, true)
+          await model.writeRebuiltDoc(paper.id, before, rebuilt)
+          assert.deepEqual(rebuilt.annotationReview, [{ id: saved[0].id, revision: 'revision-before', reason: 'ambiguous' }])
+          before = rebuilt
+        }
+        await f.open()
+        assert.deepEqual(JSON.parse(JSON.stringify(f.api.state.doc.annotationReview)), before.annotationReview, 'reader receives persisted review')
+        assert.equal(f.api.state.annotations[0].id, saved[0].id)
+        assert.deepEqual(marked(f), [], 'review blocks painting every candidate')
+      }
+      f.api.state.tab = 'notes'; f.api.render(true)
+      const card = f.document.querySelector('.ann-note-card')
+      assert.match(card.textContent, /Evaluation on page 3/)
+      assert.match(card.textContent, /The measured accuracy is 91 percent/)
+      await f.button('跳回原文').emit('click')
+      await f.settle()
+      if (mode === 'rebuilt-duplicate') {
+        assert.equal(f.api.state.tab, 'page')
+        assert.equal(f.api.state.page, 3)
+        assert.match(f.toast.textContent, /复核/)
+        assert.deepEqual(marked(f), [])
+      } else {
+        assert.equal(f.api.state.tab, 'compare')
+        assert.ok(f.document.getElementById('para-p2').scrolled)
+        assert.ok(!f.document.getElementById('para-p1').scrolled)
+        assert.deepEqual(marked(f), ['para-p2'])
+      }
+      assert.equal(JSON.stringify(await store.readAnnotations(paper.id)), JSON.stringify(saved))
+      assert.equal(JSON.stringify(await store.readTrans(paper.id)), translations, 'content translation keys remain unchanged')
+    })
+  }
+  await check('duplicate occurrence painting, translation repaint and clear stay scoped to their location', async () => {
+    await store.clearAnnotations(paper.id)
+    const current = makeDoc('revision-scoped', true)
+    // Same page, different block and section: page alone cannot distinguish them.
+    current.paragraphs[1].page = 1
+    const key = current.paragraphs[1].hash
+    await store.writeDoc(paper.id, current)
+    const zh = '实测准确率为百分之九十一。'
+    await store.writeTrans(paper.id, { entries: { [key]: { zh } } })
+    const originals = [0, 1].flatMap(index => ['orig', 'zh'].map(target => ({
+      ...annotation(`scoped-${index}-${target}`, key, target === 'zh' ? zh : shared, `Note ${index} ${target}`),
+      target, page: 1, blockId: current.paragraphs[index].blockId, sectionId: current.paragraphs[index].section,
+    })))
+    await store.saveAnnotations(paper.id, originals)
+    const f = await fixture('?embed=1&native=1', async (url, init) => {
+      const method = String(url).split('/api/')[1], args = init.body ? JSON.parse(init.body) : {}
+      if (method === 'doc.get') return response({ doc: await store.readDoc(paper.id), trans: await store.readTrans(paper.id), annotations: await store.readAnnotations(paper.id), studyNotes: [] })
+      if (method?.startsWith('annotations.')) return response(await annotationApi[method](args))
+    })
+    await f.open()
+    for (let pass = 0; pass < 2; pass++) {
+      f.api.render(true) // includes the real paintAllTranslations path
+      for (const index of [0, 1]) {
+        const para = f.document.getElementById('para-p' + (index + 1))
+        assert.deepEqual([...new Set(para.querySelectorAll('[data-ann-id]').map(node => node.getAttribute('data-ann-id')))].sort(), [`scoped-${index}-orig`, `scoped-${index}-zh`])
+      }
+    }
+    const left = f.document.getElementById('para-p1')
+    await left.querySelectorAll('button').find(button => button.textContent === '清除标注').emit('click')
+    assert.deepEqual(ids(await store.readAnnotations(paper.id)), ['scoped-1-orig', 'scoped-1-zh'])
+    await f.api.clearParagraphAnnotations(key, { paragraphKey: key, blockId: 'b-two', sectionId: 's2', page: 1, target: 'orig', startOffset: 1000, endOffset: 1001 })
+    assert.deepEqual(ids(await store.readAnnotations(paper.id)), ['scoped-1-orig', 'scoped-1-zh'], 'nonoverlapping selection must not clear the whole paragraph')
+    for (const [identity, expected] of [
+      [{ blockId: 'b-gone', page: 1, sectionId: 's2' }, []],
+      [{ page: 1 }, []],
+      [{ page: 1, sectionId: 's2' }, ['para-p2']],
+    ]) {
+      f.api.state.annotations = [{ ...originals[1], id: 'legacy-location', blockId: null, sectionId: null, ...identity }]
+      f.api.render(true)
+      assert.deepEqual(marked(f), expected, 'missing or ambiguous identity must not guess an instance')
+    }
+  })
+  for (const navigation of ['switch', 'aba', 'reopen']) {
+    for (const fail of [false, true]) {
+      await check(`review ${navigation}/${fail ? 'failure' : 'success'} releases only its generation busy`, async () => {
+        const pending = []
+        const f = await fixture('?embed=1&native=1', async (url, init) => {
+          const args = init.body ? JSON.parse(init.body) : {}
+          if (String(url).endsWith('/doc.get')) return response({
+            doc: await store.readDoc(args.id), trans: await store.readTrans(args.id), annotations: [], studyNotes: [],
+          })
+          if (!String(url).endsWith('/review.run')) return undefined
+          // Execute the production static reviewer and persist against the captured paper.
+          const value = await annotationApi['review.run'](args)
+          return new Promise((resolve, reject) => pending.push({ id: args.id, value, resolve, reject }))
+        })
+        await store.writeDoc(paper.id, doc)
+        await store.writeDoc(other.id, { ...doc, revision: 'revision-b' })
+        for (const id of [paper.id, other.id]) await store.writeTrans(id, { entries: { 'hash-one': `论文 ${id} 的译文`, 'hash-two': '第二段。' } })
+        const storedTranslations = JSON.stringify(await Promise.all([store.readTrans(paper.id), store.readTrans(other.id)]))
+        const otherReport = JSON.stringify(await store.readReview(other.id))
+        await f.open(paper.id)
+        const start = async () => {
+          const count = pending.length
+          const button = f.button('译文自检')
+          assert.ok(!button.disabled, 'new generation must be able to start review')
+          const request = button.emit('click')
+          for (let i = 0; pending.length === count && i < 200; i++) await new Promise(resolve => setTimeout(resolve, 1))
+          assert.equal(pending.length, count + 1)
+          assert.equal(f.api.state.reviewBusy, true)
+          return { request, held: pending.at(-1) }
+        }
+        const old = await start()
+        assert.equal(old.held.id, paper.id)
+        assert.equal(JSON.stringify(await store.readReview(other.id)), otherReport, 'A review must not persist on B')
+        if (navigation !== 'reopen') await f.open(other.id)
+        if (navigation !== 'switch') await f.open(paper.id)
+        assert.equal(f.api.state.reviewBusy, false, 'navigation must release the old busy state')
+        const translationBefore = JSON.stringify(f.api.state.trans)
+        const current = await start()
+        const before = { toast: f.toast.textContent, review: f.api.state.review }
+        if (fail) old.held.reject(new Error('synthetic old review failure'))
+        else old.held.resolve(response(old.held.value))
+        await old.request
+        assert.equal(f.api.state.reviewBusy, true, 'old finally must not release current review')
+        assert.equal(f.toast.textContent, before.toast)
+        assert.equal(f.api.state.review, before.review)
+        assert.equal(JSON.stringify(f.api.state.trans), translationBefore)
+        current.held.resolve(response(current.held.value))
+        await current.request
+        assert.equal(f.api.state.reviewBusy, false)
+        assert.ok(f.api.state.review)
+        assert.match(f.toast.textContent, /自检通过|自检发现/)
+        assert.ok(!f.button('译文自检').disabled)
+        assert.ok(await store.readReview(paper.id), 'original report remains persisted on A')
+        assert.equal(JSON.stringify(await Promise.all([store.readTrans(paper.id), store.readTrans(other.id)])), storedTranslations)
+      })
+    }
+  }
+  async function mutationCase(operation, timing, fail = false) {
+    await store.clearAnnotations(paper.id)
+    await store.clearAnnotations(other.id)
+    await store.saveAnnotations(paper.id, annA)
+    await store.saveAnnotations(other.id, annB)
+    let release, reached
+    const gate = new Promise(resolve => { release = resolve })
+    const started = new Promise(resolve => { reached = resolve })
+    let held = false
+    const f = await fixture('?embed=1&native=1', async (url, init) => {
+      const method = String(url).split('/api/')[1]
+      const args = init.body ? JSON.parse(init.body) : {}
+      if (method === 'doc.get') return response({
+        doc: args.id === other.id ? { ...doc, revision: 'revision-b', paragraphs: [{ ...doc.paragraphs[0], hash: 'hash-b-unrelated', text: 'Unrelated paper B content.' }] } : structuredClone(doc),
+        trans: { entries: {} }, annotations: await store.readAnnotations(args.id), studyNotes: [],
+      })
+      if (!method?.startsWith('annotations.')) return undefined
+      const hold = !held && args.id === paper.id
+      if (hold) held = true
+      // Include an in-flight request that executes only after navigation.
+      if (hold && timing === 'execute-after-switch') { reached(); await gate }
+      const failed = fail && args.id === paper.id
+      const value = failed ? null : await annotationApi[method](args)
+      if (hold && timing !== 'execute-after-switch') { reached(); await gate }
+      if (failed) throw new Error('synthetic annotation failure')
+      return response(value)
+    })
+    await f.open(paper.id)
+    let pending
+    if (operation === 'save') {
+      f.api.openAnnotationPopover({ ...annA, note: 'A saved note' })
+      pending = f.button('保存').emit('click')
+    } else if (operation === 'delete') pending = f.api.deleteAnnotationById(annA.id)
+    else if (operation === 'paragraph') pending = f.api.clearParagraphAnnotations(annA.paragraphKey)
+    else pending = f.api.clearAllAnnotations()
+    await started
+    if (timing !== 'same-paper') await f.open(other.id)
+    if (timing === 'reopen') {
+      await store.saveAnnotations(paper.id, annotation('ann-a-new', 'hash-two', 'Second', 'A newer generation note'))
+      await f.open(paper.id)
+    }
+    f.api.state.tab = 'notes'
+    f.api.render(true)
+    const before = ids(f.api.state.annotations)
+    const bodyBefore = f.app.textContent
+    const toastBefore = f.toast.textContent
+    f.api.openAnnotationPopover(timing === 'same-paper' || timing === 'reopen' ? annA : annB)
+    const popover = f.document.querySelector('.ann-popover')
+    release()
+    await pending
+    await f.settle()
+    const savedA = await store.readAnnotations(paper.id)
+    const savedB = await store.readAnnotations(other.id)
+    assert.deepEqual(ids(savedB), ['ann-b'], 'B persistence must never contain A annotations')
+    assert.equal(savedB[0].note, 'B original note')
+    if (timing !== 'same-paper') {
+      assert.deepEqual(ids(f.api.state.annotations), before, `${operation}: old completion must not replace current annotations (${timing})`)
+      assert.equal(f.app.textContent, bodyBefore, 'old response must not repaint current source or notes')
+      assert.equal(f.document.querySelector('.ann-popover'), popover, 'current popover must survive old response')
+      assert.equal(f.toast.textContent, toastBefore, 'old operation must not overwrite current feedback')
+      if (timing !== 'reopen') {
+        const cards = f.document.querySelectorAll('.ann-note-card')
+        assert.equal(cards.length, 1)
+        assert.match(cards[0].textContent, /Unrelated.*B original note/)
+        assert.doesNotMatch(cards[0].textContent, /First|A private|A saved/)
+        // Edit the actual visible B card, then verify its real write cannot copy A to B.
+        f.api.closeAnnotationPopover()
+        await f.button('编辑').emit('click')
+        await f.document.querySelector('.ann-popover textarea').emit('input', { target: { value: 'B edited note' } })
+        // Failure cases keep the fault only for A, so B's own operation stays available.
+        await f.button('保存').emit('click')
+        const editedB = await store.readAnnotations(other.id)
+        assert.deepEqual(ids(editedB), ['ann-b'])
+        assert.equal(editedB[0].note, 'B edited note')
+        assert.equal(editedB[0].paragraphKey, 'hash-b-unrelated')
+      }
+    } else {
+      assert.deepEqual(ids(f.api.state.annotations), fail || operation === 'save' ? ['ann-a'] : [])
+      assert.match(f.toast.textContent, fail ? /失败/ : /已/)
+      if (operation === 'save' && !fail) assert.equal(f.api.state.annotations[0].note, 'A saved note')
+    }
+    assert.deepEqual(ids(savedA), [...(fail || operation === 'save' ? ['ann-a'] : []), ...(timing === 'reopen' ? ['ann-a-new'] : [])].sort())
+    if (!fail && operation === 'save') assert.equal(savedA.find(item => item.id === 'ann-a').note, 'A saved note')
+    if (timing !== 'same-paper') {
+      await f.open(paper.id)
+      assert.deepEqual(ids(f.api.state.annotations), ids(savedA), 'returning to A loads its completed operation')
+    }
+  }
+  // Removing the paper/generation guard should break the corresponding visible-state assertion.
+  for (const operation of ['save', 'delete', 'paragraph', 'all']) {
+    for (const timing of ['same-paper', 'switch', 'reopen']) {
+      for (const fail of [false, true]) await check(`annotation ${operation}: ${timing}, ${fail ? 'failure' : 'success'} preserves paper ownership`, () => mutationCase(operation, timing, fail))
+    }
+  }
+  await check('annotation submitted save executes against original paper after switching', () => mutationCase('save', 'execute-after-switch'))
+  await check('Markdown archive rejects study-note EIO and the real export button reports failure without a download', async () => {
+    const id = paper.id
+    await annotationApi['studyNotes.save']({ id, note: { id: 'export-note', title: '实验总结', markdown: '初稿', page: 2 } })
+    const edited = await annotationApi['studyNotes.save']({ id, note: { id: 'export-note', title: '实验总结', markdown: '修订结论 42', page: 2 } })
+    assert.equal(edited.studyNotes.length, 1, 'same ID edits the saved note')
+    await store.clearAnnotations(id)
+    await annotationApi['annotations.save']({ id, annotation: annotation('export-ann', 'hash-one', 'First', '归档批注') })
+    await assert.rejects(annotationApi['paper.exportMarkdown']({}), /缺少 id/)
+    const normal = await annotationApi['paper.exportMarkdown']({ id, includeTrans: false })
+    assert.match(normal.markdown, /修订结论 42/)
+    assert.match(normal.markdown, /归档批注/)
+    const backend = await store.getDbBackend()
+    const original = backend.studyNoteList
+    let injected = 0
+    const failOnce = () => {
+      backend.studyNoteList = async () => {
+        backend.studyNoteList = original
+        injected++
+        throw Object.assign(new Error('合成的单次研读笔记读取失败'), { code: 'EIO' })
+      }
+    }
+    try {
+      const f = await fixture('?embed=1&native=1', async (url, init) => {
+        const method = url.split('/api/')[1]
+        const args = init.body ? JSON.parse(init.body) : {}
+        if (method === 'doc.get') return response({ doc: await store.readDoc(id), trans: await store.readTrans(id), annotations: await store.readAnnotations(id), studyNotes: await store.readStudyNotes(id) })
+        if (method === 'paper.exportMarkdown') {
+          try { return response(await annotationApi[method](args)) }
+          catch (error) { return { ok: true, json: async () => ({ ok: false, error: error.message }) } }
+        }
+      })
+      await f.open()
+      f.api.state.tab = 'notes'; f.api.render(true)
+      assert.match(f.document.querySelector('.study-note-body').textContent, /修订结论 42/)
+      await f.button('导出 Markdown').emit('click'); await f.settle()
+      assert.equal(f.downloads.length, 1)
+      assert.match(await f.downloads[0].blob.text(), /修订结论 42/)
+      assert.match(f.toast.textContent, /已导出研读归档/)
+      failOnce()
+      let exportError
+      try { await annotationApi['paper.exportMarkdown']({ id, includeTrans: false }) } catch (error) { exportError = error }
+      failOnce()
+      await f.button('导出 Markdown').emit('click'); await f.settle()
+      const failedUi = { downloads: f.downloads.length, toast: f.toast.textContent }
+      assert.equal((await store.readStudyNotes(id))[0].markdown, '修订结论 42', 'failed export must preserve source notes')
+      assert.match(f.document.querySelector('.study-note-body').textContent, /修订结论 42/)
+      await f.button('导出 Markdown').emit('click'); await f.settle()
+      assert.match(await f.downloads.at(-1).blob.text(), /修订结论 42/)
+      assert.match(f.toast.textContent, /已导出研读归档/)
+      const retry = await annotationApi['paper.exportMarkdown']({ id, includeTrans: false })
+      assert.equal(retry.markdown, normal.markdown)
+      await annotationApi['studyNotes.clear']({ id })
+      const empty = await annotationApi['paper.exportMarkdown']({ id, includeTrans: false })
+      assert.doesNotMatch(empty.markdown, /AI 讲解与研读笔记/)
+      assert.match(empty.markdown, /归档批注/)
+      assert.equal(injected, 2)
+      console.log('EXPORT_EIO ' + JSON.stringify({ directError: exportError?.message || null, ...failedUi, retryDownloads: f.downloads.length }))
+      assert.equal(exportError?.code, 'EIO', 'failed note read must reject a complete archive')
+      assert.equal(failedUi.downloads, 1, 'failed export must not create a second download')
+      assert.match(failedUi.toast, /导出失败：.*单次研读笔记读取失败/)
+    } finally { backend.studyNoteList = original }
+  })
+  for (const boundary of ['annList', 'transAll', 'notes.json', 'doc.json']) {
+    await check(`complete Markdown archive rejects ${boundary} EIO at the real download handler`, async () => {
+      const id = paper.id
+      const fsp = (await import('node:fs/promises')).default
+      const originalText = 'Synthetic archive original must survive every failed export.'
+      await store.writeTextCache(id, { pages: [{ page: 1, w: 600, h: 800, blocks: [{ type: 'text', text: originalText, bbox: [30, 30, 560, 60] }] }] })
+      await store.clearAnnotations(id)
+      await store.clearDocCache(id)
+      const built = await model.getDoc(id)
+      const paragraph = built.doc.paragraphs.find(p => p.text.includes(originalText))
+      assert.ok(paragraph, 'normal fixture must contain the intended source paragraph')
+      await store.mergeTrans(id, { entries: { [paragraph.hash]: { zh: '归档正文译文 114' } } })
+      await store.writeNotes(id, { highlights: [{ text: '归档高亮 114', note: '高亮笔记', page: 1 }] })
+      await store.saveAnnotations(id, annotation('archive-boundary', paragraph.hash, originalText, '归档独立批注 114'))
+      await store.saveStudyNote(id, { id: 'archive-study', title: '研读', markdown: '归档研读笔记 114' })
+      const normal = await annotationApi['paper.exportMarkdown']({ id })
+      const contents = [originalText, '归档正文译文 114', '归档高亮 114', '归档独立批注 114', '归档研读笔记 114']
+      for (const text of contents) assert.ok(normal.markdown.includes(text), text)
+      const snapshot = async () => JSON.stringify(await Promise.all([store.readNotes(id), store.readDoc(id), store.readTrans(id), store.readAnnotations(id), store.readStudyNotes(id), store.readAnnotations(other.id), store.readTrans(other.id), store.readStudyNotes(other.id)]))
+      const before = await snapshot()
+      const backend = await store.getDbBackend()
+      const original = boundary.endsWith('.json') ? fsp.readFile : backend[boundary]
+      const message = '合成单次归档读取失败 ' + boundary
+      let injected = 0
+      const restore = () => { if (boundary.endsWith('.json')) fsp.readFile = original; else backend[boundary] = original }
+      const failOnce = () => {
+        const fail = () => { restore(); injected++; throw Object.assign(new Error(message), { code: 'EIO' }) }
+        if (boundary.endsWith('.json')) fsp.readFile = async (file, ...args) => path.resolve(String(file)) === path.resolve(store.paperFile(id, boundary)) ? fail() : original(file, ...args)
+        else backend[boundary] = async (...args) => args[0] === id ? fail() : original.apply(backend, args)
+      }
+      try {
+        const f = await fixture('?embed=1&native=1', async (url, init) => {
+          const method = url.split('/api/')[1]
+          const args = init.body ? JSON.parse(init.body) : {}
+          if (method === 'doc.get') return response({ doc: await store.readDoc(id), trans: await store.readTrans(id), annotations: await store.readAnnotations(id), studyNotes: await store.readStudyNotes(id) })
+          if (method === 'paper.exportMarkdown') {
+            try { return response(await annotationApi[method](args)) }
+            catch (error) { return { ok: true, json: async () => ({ ok: false, error: error.message }) } }
+          }
+        })
+        await f.open()
+        f.api.state.tab = 'notes'; f.api.render(true)
+        await f.button('导出 Markdown').emit('click'); await f.settle()
+        assert.equal(f.downloads.length, 1)
+        for (const text of contents) assert.ok((await f.downloads[0].blob.text()).includes(text), text)
+        failOnce()
+        let apiError
+        try { await annotationApi['paper.exportMarkdown']({ id }) } catch (error) { apiError = error }
+        failOnce()
+        await f.button('导出 Markdown').emit('click'); await f.settle()
+        const failedUi = { downloads: f.downloads.length, toast: f.toast.textContent }
+        restore()
+        await f.button('导出 Markdown').emit('click'); await f.settle()
+        const retry = await annotationApi['paper.exportMarkdown']({ id })
+        assert.equal(retry.markdown, normal.markdown, 'retry must recover the actual complete contents')
+        assert.equal(await snapshot(), before, 'source records and the other paper must remain intact')
+        assert.equal(injected, 2, 'direct API and UI must each reach the intended real boundary')
+        console.log('ARCHIVE_EIO ' + JSON.stringify({ boundary, error: apiError?.message || null, ...failedUi, retryDownloads: f.downloads.length }))
+        assert.equal(apiError?.code, 'EIO')
+        assert.equal(failedUi.downloads, 1, 'failed export must not download incomplete content')
+        assert.equal(failedUi.toast, '导出失败：' + message)
+        assert.equal(f.downloads.length, 2)
+        assert.equal(await f.downloads[1].blob.text(), normal.markdown)
+      } finally { restore() }
+    })
+  }
+  for (const boundary of ['text.json', 'ocr.md', 'layout.json', 'layout-data/current.json', 'layout-data/revisions/source.json']) {
+    await check(`complete archive propagates ${boundary} source EIO when rebuilding a missing document`, async () => {
+      const id = paper.id
+      const fsp = (await import('node:fs/promises')).default
+      const originalRead = fsp.readFile
+      const originalText = 'Supported rebuild source retains this complete archive body.'
+      await store.clearDocCache(id)
+      await store.clearTrans(id)
+      await fsp.unlink(store.paperFile(id, 'text.json')).catch(error => { if (error.code !== 'ENOENT') throw error })
+      if (boundary === 'ocr.md') await store.writeOcr(id, originalText)
+      else {
+        await store.writeOcr(id, '')
+        await store.writeTextCache(id, { pages: [{ page: 1, w: 600, h: 800, blocks: [{ type: 'text', text: originalText, bbox: [30, 30, 560, 60] }] }] })
+      }
+      const target = store.paperFile(id, boundary)
+      if (boundary.startsWith('layout')) {
+        await fsp.mkdir(path.dirname(target), { recursive: true })
+        if (boundary.includes('/revisions/')) await fsp.writeFile(store.paperFile(id, 'layout-data/current.json'), JSON.stringify({ revision: 'source' }))
+        await fsp.writeFile(target, JSON.stringify(boundary.endsWith('current.json') ? { cleared: true } : { version: 1, blocks: [] }))
+      }
+      const built = await model.getDoc(id)
+      const paragraph = built.doc.paragraphs.find(p => p.text.includes(originalText))
+      assert.ok(paragraph, 'normal source must supply the actual exported body')
+      await store.mergeTrans(id, { entries: { [paragraph.hash]: { zh: '重建来源完整译文 114' } } })
+      const normal = await annotationApi['paper.exportMarkdown']({ id })
+      assert.ok(normal.markdown.includes(originalText) && normal.markdown.includes('重建来源完整译文 114'))
+      const sourceBytes = await originalRead(target)
+      const records = async () => JSON.stringify(await Promise.all([store.readNotes(id), store.readTrans(id), store.readAnnotations(id), store.readStudyNotes(id), store.readTrans(other.id), store.readStudyNotes(other.id)]))
+      const before = await records()
+      const f = await fixture('?embed=1&native=1', async (url, init) => {
+        const method = url.split('/api/')[1], args = init.body ? JSON.parse(init.body) : {}
+        if (method === 'doc.get') return response(await annotationApi[method](args))
+        if (method === 'paper.exportMarkdown') {
+          try { return response(await annotationApi[method](args)) }
+          catch (error) { return { ok: true, json: async () => ({ ok: false, error: error.message }) } }
+        }
+      })
+      await f.open(); f.api.state.tab = 'notes'; f.api.render(true)
+      const click = async () => { await f.button('导出 Markdown').emit('click'); await f.settle() }
+      await click()
+      assert.equal(f.downloads.length, 1)
+      assert.equal(await f.downloads[0].blob.text(), normal.markdown)
+      await store.clearDocCache(id)
+      const message = '正文重建源读取失败 ' + boundary
+      let reads = 0
+      fsp.readFile = async (file, ...args) => {
+        if (path.resolve(String(file)) === path.resolve(target)) { reads++; throw Object.assign(new Error(message), { code: 'EIO' }) }
+        return originalRead(file, ...args)
+      }
+      try {
+        let error
+        try { await annotationApi['paper.exportMarkdown']({ id }) } catch (caught) { error = caught }
+        await click()
+        const failedUi = { downloads: f.downloads.length, toast: f.toast.textContent }
+        fsp.readFile = originalRead
+        assert.deepEqual(await originalRead(target), sourceBytes)
+        assert.equal(await records(), before)
+        const retry = await annotationApi['paper.exportMarkdown']({ id })
+        await click()
+        assert.equal(retry.markdown, normal.markdown)
+        assert.equal(await f.downloads.at(-1).blob.text(), normal.markdown)
+        console.log('REBUILD_ARCHIVE ' + JSON.stringify({ boundary, error: error?.message, reads, ...failedUi, retryDownloads: f.downloads.length }))
+        assert.equal(error?.code, 'EIO')
+        assert.equal(reads, 2)
+        assert.equal(failedUi.downloads, 1)
+        assert.equal(failedUi.toast, '导出失败：' + message)
+        assert.equal(f.downloads.length, 2)
+      } finally {
+        fsp.readFile = originalRead
+        if (boundary.startsWith('layout')) await fsp.unlink(target)
+        if (boundary.includes('/revisions/')) await fsp.unlink(store.paperFile(id, 'layout-data/current.json'))
+      }
+    })
+  }
+  for (const failure of ['EIO', 'JSON']) {
+    await check(`legacy translation ${failure} rejects the real archive download and preserves the migration source`, async () => {
+      const id = paper.id
+      const fsp = (await import('node:fs/promises')).default
+      const backend = await store.getDbBackend()
+      const originalRead = fsp.readFile
+      const file = store.paperFile(id, 'trans.json')
+      const migrated = store.paperFile(id, 'trans.json.migrated')
+      const originalText = 'Legacy source original must survive an incomplete archive.'
+      await store.writeTextCache(id, { pages: [{ page: 1, w: 600, h: 800, blocks: [{ type: 'text', text: originalText, bbox: [30, 30, 560, 60] }] }] })
+      await store.clearDocCache(id)
+      await store.clearAnnotations(id)
+      const built = await model.getDoc(id)
+      const paragraph = built.doc.paragraphs.find(p => p.text.includes(originalText))
+      assert.ok(paragraph)
+      await store.writeNotes(id, { highlights: [{ text: '旧格式高亮 114' }] })
+      await store.saveAnnotations(id, annotation('legacy-ann', paragraph.hash, originalText, '旧格式批注 114'))
+      await store.saveStudyNote(id, { id: 'legacy-study', markdown: '旧格式研读笔记 114' })
+      const legacy = JSON.stringify({ version: 1, target: 'zh', entries: { [paragraph.hash]: { zh: '旧格式正文译文 114' } } })
+      await backend.transClear(id)
+      await fsp.writeFile(file, legacy)
+      const normal = await annotationApi['paper.exportMarkdown']({ id })
+      for (const text of [originalText, '旧格式正文译文 114', '旧格式高亮 114', '旧格式批注 114', '旧格式研读笔记 114']) assert.ok(normal.markdown.includes(text), text)
+      const snapshot = async () => JSON.stringify(await Promise.all([store.readNotes(id), store.readDoc(id), store.readAnnotations(id), store.readStudyNotes(id), store.readAnnotations(other.id), store.readTrans(other.id), store.readStudyNotes(other.id)]))
+      const before = await snapshot()
+      const f = await fixture('?embed=1&native=1', async (url, init) => {
+        const method = url.split('/api/')[1]
+        const args = init.body ? JSON.parse(init.body) : {}
+        if (method === 'doc.get') return response(await annotationApi[method](args))
+        if (method === 'paper.exportMarkdown') {
+          try { return response(await annotationApi[method](args)) }
+          catch (error) { return { ok: true, json: async () => ({ ok: false, error: error.message }) } }
+        }
+      })
+      await f.open()
+      f.api.state.tab = 'notes'; f.api.render(true)
+      const click = async () => { await f.button('导出 Markdown').emit('click'); await f.settle() }
+      await click()
+      assert.equal(f.downloads.length, 1)
+      assert.equal(await f.downloads[0].blob.text(), normal.markdown)
+      await backend.transClear(id)
+      await fsp.unlink(migrated)
+      const sourceBytes = failure === 'JSON' ? '{invalid legacy JSON' : legacy
+      await fsp.writeFile(file, sourceBytes)
+      let reads = 0
+      fsp.readFile = async (target, ...args) => {
+        if (path.resolve(String(target)) === path.resolve(file)) {
+          reads++
+          if (failure === 'EIO') throw Object.assign(new Error('旧格式译文源读取失败'), { code: 'EIO' })
+        }
+        return originalRead(target, ...args)
+      }
+      try {
+        // Ordinary readers keep their compatibility fallback; complete archives must not inherit it.
+        assert.deepEqual((await store.readTrans(id)).entries, {})
+        const skippedReads = reads
+        const withoutTrans = await annotationApi['paper.exportMarkdown']({ id, includeTrans: false })
+        assert.ok(withoutTrans.markdown.includes('旧格式研读笔记 114'))
+        assert.equal(reads, skippedReads, 'includeTrans=false must not read the translation source')
+        let apiError
+        try { await annotationApi['paper.exportMarkdown']({ id }) } catch (error) { apiError = error }
+        await click()
+        const failedUi = { downloads: f.downloads.length, toast: f.toast.textContent }
+        assert.equal(await originalRead(file, 'utf8'), sourceBytes, 'failed reads must never clear the source')
+        await assert.rejects(fsp.access(migrated), { code: 'ENOENT' }, 'failed reads must not mark migration complete')
+        assert.deepEqual((await backend.transAll(id)).entries, {}, 'no partial migration may be committed')
+        assert.equal(await snapshot(), before, 'source records and other paper must remain unchanged')
+        assert.equal(reads, 3, 'ordinary reader, direct API and UI must reach the actual file boundary')
+        fsp.readFile = originalRead
+        await fsp.writeFile(file, legacy)
+        const retry = await annotationApi['paper.exportMarkdown']({ id })
+        await click()
+        assert.equal(retry.markdown, normal.markdown)
+        assert.equal(await f.downloads.at(-1).blob.text(), normal.markdown)
+        assert.equal(await fsp.readFile(migrated, 'utf8'), legacy)
+        assert.equal((await store.readTrans(id)).entries[paragraph.hash].zh, '旧格式正文译文 114')
+        assert.equal(await snapshot(), before)
+        console.log('LEGACY_ARCHIVE ' + JSON.stringify({ failure, error: apiError?.message, code: apiError?.code, ...failedUi, retryDownloads: f.downloads.length }))
+        assert.ok(failure === 'JSON' ? apiError instanceof SyntaxError : apiError?.code === 'EIO', 'complete archive must preserve the source error')
+        assert.equal(failedUi.downloads, 1, 'failed complete archive must not create a success download')
+        assert.equal(failedUi.toast, '导出失败：' + apiError.message)
+        assert.equal(f.downloads.length, 2)
+      } finally { fsp.readFile = originalRead }
+    })
+  }
+  await check('legacy translation absence and empty entries succeed; populated DB ignores unrelated legacy I/O', async () => {
+    const id = paper.id
+    const fsp = (await import('node:fs/promises')).default
+    const backend = await store.getDbBackend()
+    const file = store.paperFile(id, 'trans.json')
+    await backend.transClear(id)
+    for (const source of [null, { version: 1, entries: {} }]) {
+      if (source) await fsp.writeFile(file, JSON.stringify(source))
+      else await fsp.unlink(file).catch(error => { if (error.code !== 'ENOENT') throw error })
+      const empty = await annotationApi['paper.exportMarkdown']({ id })
+      assert.ok(empty.markdown.includes('旧格式研读笔记 114'))
+      assert.doesNotMatch(empty.markdown, /双语对照存档/)
+      assert.deepEqual((await backend.transAll(id)).entries, {})
+    }
+    const paragraph = (await store.readDoc(id)).paragraphs.find(p => p.text.includes('Legacy source original'))
+    await store.mergeTrans(id, { entries: { [paragraph.hash]: { zh: '数据库正文译文 114' } } })
+    await fsp.writeFile(file, '{irrelevant invalid legacy source')
+    const originalRead = fsp.readFile
+    let reads = 0
+    fsp.readFile = async (target, ...args) => {
+      if (path.resolve(String(target)) === path.resolve(file)) { reads++; throw Object.assign(new Error('无关旧文件 EIO'), { code: 'EIO' }) }
+      return originalRead(target, ...args)
+    }
+    try {
+      const populated = await annotationApi['paper.exportMarkdown']({ id })
+      assert.ok(populated.markdown.includes('数据库正文译文 114'))
+      assert.equal(reads, 0, 'authoritative DB translations must not depend on an unused legacy file')
+      assert.equal(await originalRead(file, 'utf8'), '{irrelevant invalid legacy source')
+    } finally { fsp.readFile = originalRead }
+  })
+  await check('strict archive cannot join an in-flight lenient document read', async () => {
+    const id = paper.id
+    const fsp = (await import('node:fs/promises')).default
+    const original = fsp.readFile
+    let release, markRead, reads = 0
+    const held = new Promise(resolve => { release = resolve })
+    const started = new Promise(resolve => { markRead = resolve })
+    fsp.readFile = async (file, ...args) => {
+      if (path.resolve(String(file)) === path.resolve(store.paperFile(id, 'doc.json'))) {
+        reads++
+        if (reads === 1) { markRead(); await held }
+        else throw Object.assign(new Error('严格归档读取失败'), { code: 'EIO' })
+      }
+      return original(file, ...args)
+    }
+    try {
+      const lenient = annotationApi['doc.get']({ id })
+      await started
+      const exported = annotationApi['paper.exportMarkdown']({ id }).then(value => ({ value }), error => ({ error }))
+      // Always release the ordinary reader: a broken shared key must fail, not hang.
+      await new Promise(resolve => setTimeout(resolve, 50))
+      release()
+      const result = await exported
+      assert.ok((await lenient).doc.paragraphs.length)
+      assert.equal(result.error?.code, 'EIO', 'a lenient in-flight result cannot hide the strict read failure')
+      assert.equal(reads, 2)
+    } finally { release(); fsp.readFile = original }
+  })
+  await check('complete Markdown archive accepts legitimately absent notes, translations and document cache', async () => {
+    await store.addPaper({ id: 'archive-empty', title: '合法空归档' })
+    const empty = await annotationApi['paper.exportMarkdown']({ id: 'archive-empty' })
+    assert.match(empty.markdown, /合法空归档/)
+    assert.doesNotMatch(empty.markdown, /AI 讲解与研读笔记|原文标注与高亮|双语对照存档/)
+    assert.equal(empty.filename, 'archive-empty-notes.md')
+  })
+} finally {
+  closeDb()
+  const relative = path.relative(os.tmpdir(), dataRoot)
+  assert.ok(relative && !relative.startsWith('..') && !path.isAbsolute(relative))
+  await rm(dataRoot, { recursive: true, force: true })
+}
+
+console.log(`\nPASS ${passed} / FAIL ${failed}`)
+process.exitCode = failed ? 1 : 0

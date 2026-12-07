@@ -18,6 +18,8 @@ import {
   normalizeTopicsConfig,
   resolveSubscribedTopics,
   parseArxivAtom,
+  searchArxiv,
+  fetchArxivMeta,
   parseOpenAlexWorks,
   normalizeTitle,
   getItemTimestamp,
@@ -181,6 +183,60 @@ await check('parseArxivAtom 与 parseOpenAlexWorks：保留精确日期、分类
   assert.equal(oaItems[0].venue, 'ICLR 2027')
   assert.equal(oaItems[1].arxivId, null)
   assert.equal(oaItems[1].abstract, 'KV cache compression.')
+})
+
+// 同一文本覆盖三条字段路径；预期值按 XML 文本/CDATA 规则手写，不复用解码器。
+const atomTextFixture = (text) => `<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+  <id>http://arxiv.org/abs/2611.10003v1</id><published>2026-11-18T00:00:00Z</published>
+  <title>${text}</title><summary>${text}</summary><author><name>${text}</name></author>
+</entry></feed>`
+const literalAtomText = '&lt;T&gt; &amp; &#65; &#x41; &quot; &apos; &amp;lt;'
+for (const [name, raw, expected] of [
+  ['CDATA 实体字面量', `<![CDATA[${literalAtomText}]]>`, literalAtomText],
+  ['普通 XML 实体只解码一次', literalAtomText, '<T> & A A " \' &lt;'],
+  ['混合普通文本与 CDATA', '&#65;<![CDATA[&lt;T&gt; &amp; &#65; &#x41;]]>&amp;lt;', 'A&lt;T&gt; &amp; &#65; &#x41;&lt;'],
+  ['相邻 CDATA 不贪婪合并', '<![CDATA[&amp;]]><![CDATA[lt; &#65;]]>', '&amp;lt; &#65;'],
+  ['解码产生的 CDATA 标记只是文本', '&lt;![CDATA[&amp;]]&gt;', '<![CDATA[&]]>'],
+  ['非 ASCII 与空白压缩', ' 前缀 &amp; <![CDATA[中文 α 😀 &#x4e2d;]]>\n 終 ', '前缀 & 中文 α 😀 &#x4e2d; 終'],
+  ['空 CDATA', '<![CDATA[]]>', ''],
+  ['只有空白的混合文本', '\n <![CDATA[ \t ]]> \n', ''],
+]) {
+  await check('parseArxivAtom：title/summary/author/name ' + name, () => {
+    const [item] = parseArxivAtom(atomTextFixture(raw))
+    assert.deepEqual(
+      { title: item.title, abstract: item.abstract, authors: item.authors },
+      { title: expected, abstract: expected || null, authors: expected ? [expected] : [] },
+    )
+  })
+}
+
+await check('parseArxivAtom：缺失字段保持空标题、null 摘要和空作者列表', () => {
+  const [item] = parseArxivAtom('<feed><entry><id>http://arxiv.org/abs/2611.10003</id></entry></feed>')
+  assert.equal(item.title, '')
+  assert.equal(item.abstract, null)
+  assert.deepEqual(item.authors, [])
+})
+
+await check('arXiv 检索/订阅/按编号入口与持久元数据保留 CDATA 字面量', async () => {
+  const xml = atomTextFixture(`<![CDATA[${literalAtomText}]]>`)
+  const fetchImpl = async () => new Response(xml, { headers: { 'Content-Type': 'application/atom+xml' } })
+  const results = [
+    (await searchArxiv({ query: 'fixture', fetchImpl })).items[0],
+    (await searchArxivLatest({ categories: ['cs.AI'], fetchImpl })).items[0],
+    await fetchArxivMeta('2611.10003', { fetchImpl }),
+  ]
+  for (const item of results) {
+    assert.equal(item.title, literalAtomText)
+    assert.equal(item.abstract, literalAtomText)
+    assert.deepEqual(item.authors, [literalAtomText])
+  }
+  // search.import 将这些解析字段交给入库层；真实写入/重读元数据，避免仅验证私有 helper。
+  const store = await import('../lib/store.js')
+  const { meta } = await store.addPaper(results[2])
+  const saved = await store.getMeta(meta.id)
+  assert.equal(saved.title, literalAtomText)
+  assert.equal(saved.abstract, literalAtomText)
+  assert.deepEqual(saved.authors, [literalAtomText])
 })
 
 await check('buildArxivLatestQuery / buildArxivLatestUrl：分类组合与中英文/特殊字符转义', () => {
