@@ -21,6 +21,24 @@ export const TRUSTED_MAIN_CONTROLLER_PATHS = Object.freeze([
   'scripts/release-candidate-cli.mjs',
   'scripts/test-release-safety.mjs',
 ])
+// Proposal: this single historical fixture transition is NOT a controller path.
+// The CLI must additionally fetch the pinned native PR/commits/trees before use.
+export const RELEASE131_FIXTURE = Object.freeze({
+  repoId: 1453594476, pr: 175,
+  headSha: 'abb3ddde6c122032ffb22dee24fdf619d3e560c9',
+  mergeSha: '7ce8fdd2c443d769e3b86a684ce82ef0b06ee6a3',
+  sourceTree: '472ce3703e094319b4cddbca9546030f653973cc',
+  path: 'scripts/test-loop-release.mjs', mode: '100644',
+  oldBlob: '94d4e5214f40a0882e64a87ff40e80ee8f286aae',
+  newBlob: '7f443fc05a5221a16aa6b61406646556ff28f304',
+  candidateId: 'c8ba9ef26c3a283533d9e7edb9689f0a3ec6a0a6e31d06c9f804b264df929189',
+  prodSha: '10cf48e87c07afce23843d2f5dbae5bfde36175e',
+  testedTree: '5b66f8d7d0af44edcf0b1e5d9c4e61bb3b9b0a97',
+})
+const fixtureCandidate = p => p?.id === RELEASE131_FIXTURE.candidateId && p.prodSha === RELEASE131_FIXTURE.prodSha && p.testedTree === RELEASE131_FIXTURE.testedTree
+const fixtureTransition = (file, before, after, p) => fixtureCandidate(p) && file === RELEASE131_FIXTURE.path
+  && before === `blob:${RELEASE131_FIXTURE.mode}:${RELEASE131_FIXTURE.oldBlob}`
+  && after === `blob:${RELEASE131_FIXTURE.mode}:${RELEASE131_FIXTURE.newBlob}`
 // Existing lower-case suffixes stay valid. Historical basic ISO timestamps may
 // use one capital T, only between the date and UTC clock at the suffix's end.
 export const MAIN_SYNC_BRANCH_RE = /^agent\/release-main-sync-(?:[a-z0-9._-]+|[a-z0-9._-]*\d{8}T\d{4}(?:\d{2})?z)$/
@@ -139,7 +157,7 @@ function indexTreeEntries(entries, label) {
 
 // Reconciled prod -> main merges may keep trusted-main controller fixes only if
 // every differing path is a controller file matching the PR's base tree.
-export function validateMainTreeDiff({ mainEntries, prodEntries, baseEntries } = {}) {
+export function validateMainTreeDiff({ mainEntries, prodEntries, baseEntries, candidate } = {}) {
   const mainMap = indexTreeEntries(mainEntries, 'main')
   const prodMap = indexTreeEntries(prodEntries, 'prod')
   const baseMap = indexTreeEntries(baseEntries, 'main base')
@@ -147,7 +165,7 @@ export function validateMainTreeDiff({ mainEntries, prodEntries, baseEntries } =
   for (const filePath of new Set([...mainMap.keys(), ...prodMap.keys()])) {
     const mainVal = mainMap.get(filePath), prodVal = prodMap.get(filePath)
     if (mainVal === prodVal) continue
-    need(TRUSTED_MAIN_CONTROLLER_PATHS.includes(filePath), `prod/main non-controller path drift: ${filePath}`)
+    need(TRUSTED_MAIN_CONTROLLER_PATHS.includes(filePath) || fixtureTransition(filePath, prodVal, mainVal, candidate), `prod/main non-controller path drift: ${filePath}`)
     const baseVal = baseMap.get(filePath)
     need(baseVal !== undefined && mainVal === baseVal, `prod/main controller path must match prior trusted main: ${filePath}`)
     preserved.push(filePath)
@@ -157,13 +175,13 @@ export function validateMainTreeDiff({ mainEntries, prodEntries, baseEntries } =
 
 // A controller repair is allowed only on already present ordinary blobs. Check
 // each historical commit edge, so a business edit followed by a revert fails.
-export function validateControllerTreeDiff(beforeEntries, afterEntries) {
+export function validateControllerTreeDiff(beforeEntries, afterEntries, candidate) {
   const before = indexTreeEntries(beforeEntries, 'controller base')
   const after = indexTreeEntries(afterEntries, 'controller result')
   const changed = []
   for (const file of new Set([...before.keys(), ...after.keys()])) {
     if (before.get(file) === after.get(file)) continue
-    need(TRUSTED_MAIN_CONTROLLER_PATHS.includes(file), `controller non-controller path drift: ${file}`)
+    need(TRUSTED_MAIN_CONTROLLER_PATHS.includes(file) || fixtureTransition(file, before.get(file), after.get(file), candidate), `controller non-controller path drift: ${file}`)
     need(before.get(file)?.startsWith('blob:100644:') && after.get(file)?.startsWith('blob:100644:'), `controller blob/mode/type mismatch: ${file}`)
     changed.push(file)
   }
@@ -232,6 +250,20 @@ export function createCandidate(identity, signing) {
   return state
 }
 
+// A signed descriptor records what the issuer checked; it is not input authority
+// for native source verification. Existing events without the exception survive.
+export function validCloseMainTree(event, p) {
+  const fixture = event.controllerHotfixPaths?.includes(RELEASE131_FIXTURE.path)
+  if (fixture || event.fixtureSource !== undefined) {
+    if (!fixture || !fixtureCandidate(p) || canonical(event.fixtureSource ?? null) !== canonical(RELEASE131_FIXTURE)) return false
+  }
+  if (event.mainTree === p.testedTree) return !fixture && event.fixtureSource === undefined
+  return sha.test(event.mainTree || '') && event.testedTree === p.testedTree
+    && Array.isArray(event.controllerHotfixPaths) && event.controllerHotfixPaths.length > 0
+    && new Set(event.controllerHotfixPaths).size === event.controllerHotfixPaths.length
+    && event.controllerHotfixPaths.every(fp => TRUSTED_MAIN_CONTROLLER_PATHS.includes(fp) || (fixture && fp === RELEASE131_FIXTURE.path))
+}
+
 export function validateReleaseEnvelope(state, context = {}) {
   need(Number.isSafeInteger(context.now) && context.now > 0, 'trusted current time required')
   need(['canary', 'probe', 'stable', 'close'].includes(context.phase), 'explicit release phase required')
@@ -277,14 +309,7 @@ export function validateReleaseEnvelope(state, context = {}) {
       rolledBack = event; health = 'unhealthy'
     } else {
       need(!rollbackIntent, 'close forbidden during rollback')
-      const mainTreeValid = event.mainTree === p.testedTree || (
-        sha.test(event.mainTree || '')
-        && event.testedTree === p.testedTree
-        && Array.isArray(event.controllerHotfixPaths)
-        && event.controllerHotfixPaths.length > 0
-        && new Set(event.controllerHotfixPaths).size === event.controllerHotfixPaths.length
-        && event.controllerHotfixPaths.every(fp => TRUSTED_MAIN_CONTROLLER_PATHS.includes(fp))
-      )
+      const mainTreeValid = validCloseMainTree(event, p)
       need(stable && !closed && event.registryIntegrity === p.packageIntegrity.stable && event.tagSha === p.prodSha && event.githubRelease === true && event.prodSha === p.prodSha && mainTreeValid && event.mainPrMerged === true, 'close forbidden until registry + release/tag + prod/main PR sync verified')
       closed = event
     }

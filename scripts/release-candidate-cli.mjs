@@ -8,6 +8,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { REPO, PROTOCOL, WORKFLOW, FRESH_SMOKE, REQUIRED_CHECKS, isMainSyncBranch, canonical, digest, dispatchIdentity, envelopeDigest, packageIntegrity, parseVersion, signEnvelope, verifyEnvelope, createCandidate, appendEvidence, validateReleaseEnvelope, validateChecks, validateMainTreeDiff, validateControllerTreeDiff, validatePromotion, validateTag, comparePayloads, publishPackage, publicCommandEnv } from './release-candidate.mjs'
+import { RELEASE131_FIXTURE } from './release-candidate.mjs'
 
 const need = (value, message) => { if (!value) throw new Error(message) }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -464,6 +465,27 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     need(release?.draft === false, 'stable GitHub release missing/mismatched')
     return verifyAssets(p, release)
   }
+  function verifyFixtureSource() {
+    const pin = RELEASE131_FIXTURE, pr = gh(`repos/${REPO}/pulls/${pin.pr}`)
+    need(pr?.number === pin.pr && pr.merged === true && pr.base?.ref === 'dev'
+      && pr.head?.sha === pin.headSha && pr.merge_commit_sha === pin.mergeSha
+      && [pr.base?.repo, pr.head?.repo].every(repo => repo?.id === pin.repoId && repo.full_name === REPO), 'fixture native source PR/repository mismatch')
+    const head = commit(pin.headSha), merge = commit(pin.mergeSha)
+    need(head.tree.sha === pin.sourceTree && merge.tree.sha === pin.sourceTree
+      && merge.parents.length === 2 && merge.parents[0]?.sha === pr.base.sha && merge.parents[1]?.sha === head.sha, 'fixture native source lineage mismatch')
+    const entries = treeEntries(pin.sourceTree), fixtures = entries.filter(e => e.path === pin.path)
+    need(fixtures.length === 1 && fixtures[0].type === 'blob' && fixtures[0].mode === pin.mode && fixtures[0].sha === pin.newBlob, 'fixture native source blob/mode mismatch')
+    // Also reject duplicate or malformed entries in the native source inventory.
+    validateControllerTreeDiff(entries, entries)
+    return pin
+  }
+  function verifyCloseFixture(state, sync) {
+    const event = state.events.find(e => e.kind === 'close')?.payload
+    if (event && (event.fixtureSource !== undefined || sync.fixtureSource)) {
+      need(event.mainTree === sync.mainTree && canonical(event.controllerHotfixPaths) === canonical(sync.controllerHotfixPaths)
+        && canonical(event.fixtureSource ?? null) === canonical(sync.fixtureSource ?? null), 'close fixture signed/native tree/path mismatch')
+    }
+  }
   function verifyMainSync(p, identity) {
     const main = gh(`repos/${REPO}/git/ref/heads/main`), mainSha = main.object.sha
     const tipCommit = commit(mainSha), repairs = [], visited = new Set()
@@ -482,10 +504,10 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
       while (current.sha !== base.sha) {
         need(++count <= 128 && current.parents.length === 1, 'controller branch must linearly descend from exact main base')
         const parent = commit(current.parents[0]?.sha)
-        validateControllerTreeDiff(treeEntries(parent.tree.sha), treeEntries(current.tree.sha))
+        validateControllerTreeDiff(treeEntries(parent.tree.sha), treeEntries(current.tree.sha), p)
         current = parent
       }
-      need(validateControllerTreeDiff(treeEntries(base.tree.sha), treeEntries(head.tree.sha)).length > 0, 'empty controller repair')
+      need(validateControllerTreeDiff(treeEntries(base.tree.sha), treeEntries(head.tree.sha), p).length > 0, 'empty controller repair')
       repairs.push(proof)
       mergeCommit = base
     }
@@ -499,6 +521,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
         mainEntries: treeEntries(mergeCommit.tree?.sha),
         prodEntries: treeEntries(identity.testedTree),
         baseEntries: treeEntries(baseCommit.tree?.sha),
+        candidate: p,
       }
       controllerHotfixPaths = validateMainTreeDiff(mainTreeDiff)
     }
@@ -517,10 +540,15 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     if (repairs.length) {
       // Prove the final business snapshot too; every intermediate edge was
       // checked above, including edits that disappear in the final tree.
-      controllerHotfixPaths = validateMainTreeDiff({ mainEntries: treeEntries(tipCommit.tree.sha), prodEntries: treeEntries(identity.testedTree), baseEntries: treeEntries(tipCommit.tree.sha) })
+      controllerHotfixPaths = validateMainTreeDiff({ mainEntries: treeEntries(tipCommit.tree.sha), prodEntries: treeEntries(identity.testedTree), baseEntries: treeEntries(tipCommit.tree.sha), candidate: p })
+    }
+    let fixtureSource
+    if (controllerHotfixPaths.includes(RELEASE131_FIXTURE.path)) {
+      need(identity.testedTree === RELEASE131_FIXTURE.testedTree, 'fixture native tested tree mismatch')
+      fixtureSource = verifyFixtureSource()
     }
     need(gh(`repos/${REPO}/git/ref/heads/main`).object?.sha === mainSha, 'main changed during sync verification')
-    return { mainSha, mainTree: tipCommit.tree.sha, anchor: { pr: pr.number, mergeSha: mergeCommit.sha, headSha: headCommit.sha, baseSha: pr.base.sha }, repairs: repairs.reverse(), controllerHotfixPaths }
+    return { mainSha, mainTree: tipCommit.tree.sha, anchor: { pr: pr.number, mergeSha: mergeCommit.sha, headSha: headCommit.sha, baseSha: pr.base.sha }, repairs: repairs.reverse(), controllerHotfixPaths, ...(fixtureSource ? { fixtureSource } : {}) }
   }
   function workflow({ phase, ref, candidate, qaRun, snapshot, canaryNumber, out }) {
     need(['qa', 'canary', 'probe', 'stable', 'verify-close', 'rollback'].includes(phase), 'explicit valid phase required')
@@ -692,11 +720,13 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
       need(p.stable, 'stable evidence missing; close forbidden')
       verifyRegistryAndRelease(p)
       const sync = verifyMainSync(p, identity)
+      verifyCloseFixture(state, sync)
       if (!p.closeReady) {
         const closePayload = { registryIntegrity: p.packageIntegrity.stable, tagSha: ref, githubRelease: true, prodSha: ref, mainTree: sync.mainTree, mainPrMerged: true }
         if (sync.controllerHotfixPaths.length) {
           closePayload.testedTree = identity.testedTree
           closePayload.controllerHotfixPaths = sync.controllerHotfixPaths
+          if (sync.fixtureSource) closePayload.fixtureSource = sync.fixtureSource
         }
         state = persistEvent(release, state, 'close', closePayload, identity, signer)
       }
@@ -733,7 +763,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     need(canonical(actual) === canonical(state), 'caller state is not current trusted durable candidate')
     const projection = validateReleaseEnvelope(actual, context(identity, phase))
     if (phase === 'stable' && projection.stable) verifyRegistryAndRelease(projection)
-    if (phase === 'close') { verifyRegistryAndRelease(p); verifyMainSync(p, identity) }
+    if (phase === 'close') { verifyRegistryAndRelease(p); verifyCloseFixture(actual, verifyMainSync(p, identity)) }
     return projection
   }
   return { workflow, verifyState, production, currentChecks, readCandidate, packSnapshot, smoke, recoverDispatch, prepareCloseRecovery, verifyMainSync }

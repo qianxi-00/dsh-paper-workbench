@@ -1187,6 +1187,98 @@ try {
       runCdnLagFixture({ viewMisses: 2, packMisses: 1 })
       runCdnLagFixture({ viewMisses: 30 })
     })
+    check('proposal: 精确 fixture 来源、历史边与 close 路径共用冻结契约', () => {
+      const rc = awaitableReleaseModule
+      const pin = { repoId: 1453594476, pr: 175, headSha: 'abb3ddde6c122032ffb22dee24fdf619d3e560c9', mergeSha: '7ce8fdd2c443d769e3b86a684ce82ef0b06ee6a3', sourceTree: '472ce3703e094319b4cddbca9546030f653973cc', path: 'scripts/test-loop-release.mjs', mode: '100644', oldBlob: '94d4e5214f40a0882e64a87ff40e80ee8f286aae', newBlob: '7f443fc05a5221a16aa6b61406646556ff28f304', candidateId: 'c8ba9ef26c3a283533d9e7edb9689f0a3ec6a0a6e31d06c9f804b264df929189', prodSha: '10cf48e87c07afce23843d2f5dbae5bfde36175e', testedTree: '5b66f8d7d0af44edcf0b1e5d9c4e61bb3b9b0a97' }
+      const p = { id: pin.candidateId, prodSha: pin.prodSha, testedTree: pin.testedTree }
+      const entry = sha => ({ path: pin.path, type: 'blob', mode: pin.mode, sha })
+      const old = [entry(pin.oldBlob)], next = [entry(pin.newBlob)]
+      // Positive regression fails on the old controller's fifth-path rejection.
+      assert.deepEqual(rc.validateControllerTreeDiff(old, next, p), [pin.path])
+      assert.ok(!rc.TRUSTED_MAIN_CONTROLLER_PATHS.includes(pin.path))
+      assert.deepEqual(rc.validateMainTreeDiff({ mainEntries: next, prodEntries: old, baseEntries: next, candidate: p }), [pin.path])
+      for (const candidate of [undefined, {}, { ...p, id: '0'.repeat(64) }, { ...p, prodSha: '0'.repeat(40) }, { ...p, testedTree: '0'.repeat(40) }]) {
+        assert.throws(() => rc.validateControllerTreeDiff(old, next, candidate), /non-controller/)
+        assert.throws(() => rc.validateMainTreeDiff({ mainEntries: next, prodEntries: old, baseEntries: next, candidate }), /non-controller/)
+      }
+      for (const patch of [{ sha: '0'.repeat(40) }, { mode: '100755' }, { mode: '120000' }, { type: 'commit', mode: '160000' }, { path: 'scripts/another-fixture.mjs' }]) {
+        const bad = [{ ...next[0], ...patch }]
+        assert.throws(() => rc.validateControllerTreeDiff(old, bad, p))
+      }
+      assert.throws(() => rc.validateControllerTreeDiff([], next, p))
+      assert.throws(() => rc.validateControllerTreeDiff(next, old, p))
+      assert.throws(() => rc.validateControllerTreeDiff(old, [...next, next[0]], p), /duplicate/)
+      assert.throws(() => rc.validateMainTreeDiff({ mainEntries: next, prodEntries: old, baseEntries: old, candidate: p }), /prior trusted main/)
+      assert.throws(() => rc.validateMainTreeDiff({ mainEntries: next, prodEntries: [entry('0'.repeat(40))], baseEntries: next, candidate: p }))
+      const event = { mainTree: '1'.repeat(40), testedTree: pin.testedTree, controllerHotfixPaths: [pin.path], fixtureSource: pin }
+      assert.equal(rc.validCloseMainTree(event, p), true)
+      for (const change of [e => { delete e.fixtureSource }, e => { e.fixtureSource.repoId++ }, e => { e.fixtureSource.headSha = '0'.repeat(40) }, e => { e.fixtureSource.newBlob = pin.oldBlob }, e => { e.controllerHotfixPaths.push(pin.path) }, e => { e.controllerHotfixPaths.push('lib/index.js') }, e => { e.testedTree = '0'.repeat(40) }]) {
+        const bad = structuredClone(event); change(bad); assert.equal(rc.validCloseMainTree(bad, p), false)
+      }
+      assert.equal(rc.validCloseMainTree(event, { ...p, id: '0'.repeat(64) }), false)
+      assert.equal(rc.validCloseMainTree({ ...event, mainTree: pin.testedTree }, p), false)
+      // Descriptor bytes are signed too, but a caller-signed/local descriptor
+      // never substitutes for the client's independent native source GETs.
+      const pair = generateKeyPairSync('ed25519')
+      const issuer = { repo: rc.REPO, workflow: rc.WORKFLOW, sha: pin.mergeSha, runId: 1, runAttempt: 1 }
+      const signed = rc.signEnvelope('close', event, { keyId: 'fixture', issuer, privateKey: pair.privateKey })
+      const keys = { fixture: { role: 'release', publicKey: pair.publicKey } }
+      assert.equal(rc.validCloseMainTree(rc.verifyEnvelope(signed, keys, 'close'), p), true)
+      const tampered = structuredClone(signed); tampered.payload.fixtureSource.newBlob = pin.oldBlob
+      assert.throws(() => rc.verifyEnvelope(tampered, keys, 'close'), /signature/)
+      const oid = n => n.toString(16).padStart(40, '0'), base = oid(2001), sync = oid(2002), anchor = oid(2003), fix = oid(2004), tip = oid(2005)
+      const nativeRepo = { id: pin.repoId, full_name: rc.REPO, name: 'dsh-paper-workbench', url: `https://api.github.com/repos/${rc.REPO}` }
+      const commit = (sha, tree, parents) => ({ sha, tree: { sha: tree }, parents: parents.map(sha => ({ sha })) })
+      const commits = { [pin.prodSha]: commit(pin.prodSha, pin.testedTree, []), [base]: commit(base, oid(2010), []), [sync]: commit(sync, oid(2012), [base, pin.prodSha]), [anchor]: commit(anchor, oid(2012), [base, sync]), [fix]: commit(fix, oid(2011), [anchor]), [tip]: commit(tip, oid(2011), [anchor, fix]), [pin.headSha]: commit(pin.headSha, pin.sourceTree, [oid(2020)]), [pin.mergeSha]: commit(pin.mergeSha, pin.sourceTree, [oid(2021), pin.headSha]) }
+      const control = n => ({ path: 'scripts/release-candidate-cli.mjs', type: 'blob', mode: '100644', sha: oid(n) })
+      const trees = { [pin.testedTree]: [...old, control(2040)], [oid(2010)]: [...old, control(2041)], [oid(2012)]: [...old, control(2041)], [oid(2011)]: [...next, control(2042)], [pin.sourceTree]: next }
+      const pr = (number, ref, head, baseSha, merge, target = 'main') => ({ number, merged: true, merged_at: '2026-01-01T00:00:00Z', base: { ref: target, sha: baseSha, repo: nativeRepo }, head: { ref, sha: head, repo: nativeRepo }, merge_commit_sha: merge })
+      const prs = { 200: pr(200, 'agent/release-main-sync-fixture', sync, base, anchor), 201: pr(201, 'agent/fixture-repair', fix, anchor, tip), 175: pr(175, 'agent/issue-173-controller', pin.headSha, oid(2021), pin.mergeSha, 'dev') }
+      const ci = { id: 2100, run_attempt: 1, check_suite_id: 2200, repository: nativeRepo, path: '.github/workflows/ci.yml', event: 'pull_request', head_sha: fix, head_branch: prs[201].head.ref, status: 'completed', conclusion: 'success', pull_requests: [] }
+      const jobs = rc.REQUIRED_CHECKS.map((name, i) => ({ id: 2300 + i, name, head_sha: fix, status: 'completed', conclusion: 'success' }))
+      const checks = jobs.map(j => ({ ...j, app: { id: 15368, slug: 'github-actions' }, check_suite: { id: 2200 }, details_url: `https://github.com/${rc.REPO}/actions/runs/2100/job/${j.id}` }))
+      let writes = 0, sourceReads = 0
+      const observe = (mutate = () => {}) => createReleaseClient({ env: { GH_TOKEN: 'fixture' }, run: (bin, args) => {
+        assert.equal(bin, 'gh'); assert.equal(args[0], 'api')
+        if (args[args.indexOf('--method') + 1] !== 'GET') { writes++; throw new Error('write denied') }
+        const url = new URL(`https://api.github.com/${args[1]}`), route = url.pathname.slice(`/repos/${rc.REPO}/`.length)
+        let value
+        if (route === 'git/ref/heads/main') value = { object: { sha: tip } }
+        else if (route.startsWith('git/commits/')) value = commits[route.split('/').at(-1)]
+        else if (route.startsWith('git/trees/')) { const sha = route.split('/').at(-1); value = { sha, truncated: false, tree: trees[sha] } }
+        else if (route === `commits/${tip}/pulls`) value = [prs[201]]
+        else if (route === `commits/${anchor}/pulls`) value = [prs[200]]
+        else if (route.startsWith('pulls/')) { value = prs[route.split('/').at(-1)]; if (route === 'pulls/175') sourceReads++ }
+        else if (route === 'branches/main/protection') value = { enforce_admins: { enabled: true }, allow_force_pushes: { enabled: false }, allow_deletions: { enabled: false }, required_pull_request_reviews: {}, required_status_checks: { checks: rc.REQUIRED_CHECKS.map(context => ({ context, app_id: 15368 })) } }
+        else if (route === 'actions/workflows/ci.yml/runs') value = { total_count: 1, workflow_runs: [ci] }
+        else if (route === 'actions/runs/2100') value = ci
+        else if (route === 'actions/runs/2100/attempts/1/jobs') value = { total_count: jobs.length, jobs }
+        else if (route === `commits/${fix}/check-runs`) value = { total_count: checks.length, check_runs: checks }
+        else throw new Error(`unexpected fixture endpoint: ${route}`)
+        assert.ok(value, route)
+        value = structuredClone(value); value = mutate(route, value) ?? value
+        return { status: 0, stdout: JSON.stringify(value) }
+      } }).verifyMainSync(p, { testedTree: p.testedTree })
+      assert.deepEqual(observe().controllerHotfixPaths, ['scripts/release-candidate-cli.mjs', pin.path]); assert.ok(sourceReads > 0)
+      assert.deepEqual(observe().fixtureSource, pin)
+      const reject = (route, mutate) => assert.throws(() => observe((name, value) => { if (name === route) mutate(value) }))
+      for (const change of [v => { v.base.repo.id++ }, v => { v.head.repo.id++ }, v => { v.head.repo.full_name = 'foreign/repo' }, v => { v.head.sha = fix }, v => { v.base.ref = 'main' }, v => { v.merge_commit_sha = tip }, v => { v.merged = false }, v => { v.number++ }]) reject('pulls/175', change)
+      reject(`git/commits/${pin.mergeSha}`, v => v.parents.reverse())
+      reject(`git/commits/${pin.headSha}`, v => { v.tree.sha = oid(2011) })
+      for (const change of [v => { v.truncated = true }, v => { v.tree[0].sha = pin.oldBlob }, v => { v.tree[0].mode = '100755' }, v => { v.tree.push(v.tree[0]) }]) reject(`git/trees/${pin.sourceTree}`, change)
+      // Inventory/app gates still precede the exceptional source acceptance.
+      reject('actions/runs/2100/attempts/1/jobs', v => { v.total_count++ })
+      reject(`commits/${fix}/check-runs`, v => { v.check_runs[0].app.id++ })
+      reject(`git/trees/${oid(2011)}`, v => { v.tree.push({ ...next[0], path: 'EXTRA.txt' }) })
+      reject(`git/trees/${oid(2012)}`, v => { v.tree[0].sha = pin.newBlob })
+      reject(`git/trees/${pin.testedTree}`, v => { v.tree[0].sha = pin.newBlob })
+      const interim = oid(2030); commits[interim] = commit(interim, oid(2031), [anchor]); commits[fix].parents = [{ sha: interim }]; trees[oid(2031)] = [{ ...next[0], sha: '0'.repeat(40) }]
+      assert.throws(() => observe(), /non-controller/)
+      // A valid old->new edit followed by a revert is rejected on its reverse edge.
+      trees[oid(2031)] = [...next, control(2041)]; trees[oid(2011)] = [...old, control(2042)]
+      assert.throws(() => observe(), /non-controller/)
+      assert.equal(writes, 0)
+    })
     check('main history: 原生受保护 controller PR 必须沿第一父链回到精确业务同步锚', () => {
       const rc = awaitableReleaseModule, repo = rc.REPO, oid = n => n.toString(16).padStart(40, '0')
       const prod = oid(1), base = oid(2), sync = oid(3), anchor = oid(4), fix = oid(5), tip = oid(6)
