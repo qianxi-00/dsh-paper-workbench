@@ -33,6 +33,7 @@ const path = { join: (a, b) => a + '\\' + b }
 
 function baseInput(overrides = {}) {
   return {
+    store: {},
     fsp,
     path,
     dataRoot: 'C:\\tmp\\pb-doctor',
@@ -138,6 +139,85 @@ const byId = (report, id) => (report.checks || []).find((entry) => entry.id === 
   check('formatDoctor 含 FAIL 标签', text.includes('[FAIL]'))
   check('formatDoctor 含提示箭头', text.includes('→'))
   check('formatDoctor 结尾是失败结论', text.includes('有必须处理的问题'))
+}
+
+// 11. 默认 store 工厂的异步结果必须先解析；外部库失败不能由本地 SQLite 掩盖。
+for (const [driver, label, port] of [['postgres', 'PostgreSQL', 5432], ['mysql', 'MySQL', 3306]]) {
+  for (const healthy of [false, true]) {
+    for (const asyncFactory of [true, false]) {
+      let backendCalls = 0
+      let fallbackCalls = 0
+      const backend = {
+        info: async () => {
+          backendCalls += 1
+          return {
+            driver, engine: driver, healthy,
+            details: { host: 'synthetic.invalid', port, database: 'fixture', tablePrefix: 'pb_', serverVersion: null, error: 'SYNTHETIC_OFFLINE' },
+            counts: { translations: 0, job_events: 0, reviews: 0, annotations: 0, study_notes: 0 },
+          }
+        },
+      }
+      const report = await runDoctor(baseInput({
+        checks: ['db'],
+        store: { getDbBackend: asyncFactory ? async () => backend : () => backend },
+        dbInfo: () => { fallbackCalls += 1; return { engine: 'sqlite', path: 'FAKE_LOCAL' } },
+      }))
+      const entry = byId(report, 'db')
+      const name = driver + (asyncFactory ? ' async' : ' sync') + ' healthy=' + healthy
+      check(name + ' 报告健康状态正确', report.ok === healthy && entry.status === (healthy ? 'ok' : 'error'))
+      check(name + ' 保留引擎与诊断', entry.detail.includes(label) && (healthy
+        ? entry.detail.includes('synthetic.invalid:' + port + '/fixture') && entry.detail.includes('pb_')
+        : entry.detail.includes('SYNTHETIC_OFFLINE') && entry.hint.includes('测试连接')))
+      check(name + ' 不由本地成功替代', backendCalls === 1 && fallbackCalls === 0)
+      const text = formatDoctor(report)
+      check(name + ' 格式化结论正确', healthy ? text.includes('环境自检通过') : text.includes('[FAIL]') && text.includes('有必须处理的问题'))
+    }
+  }
+}
+
+// 12. 工厂和 info 的同步抛错 / Promise 拒绝都只影响 db，保留错误线索。
+for (const failure of ['factory-throw', 'factory-reject', 'info-throw', 'info-reject']) {
+  const message = 'SYNTHETIC_' + failure
+  const failNow = () => { throw new Error(message) }
+  const failAsync = () => {
+    const promise = Promise.reject(new Error(message))
+    // 旧实现不等待时仍输出报告断言，避免未处理拒绝提前终止整个回归。
+    promise.catch(() => {})
+    return promise
+  }
+  const backend = { info: failure === 'info-throw' ? failNow : failAsync }
+  let fallbackCalls = 0
+  const report = await runDoctor(baseInput({
+    checks: ['db', 'python', 'ai'],
+    store: { getDbBackend: failure === 'factory-throw' ? failNow : failure === 'factory-reject' ? failAsync : async () => backend },
+    dbInfo: () => { fallbackCalls += 1; return { engine: 'sqlite', path: 'FAKE_LOCAL' } },
+  }))
+  const entry = byId(report, 'db')
+  check(failure + ' 只报告 db/error 并保留线索', report.ok === false && entry.status === 'error' && entry.detail.includes(message))
+  check(failure + ' 后续检查继续', report.checks.length === 3 && byId(report, 'python').status === 'ok' && byId(report, 'ai').status === 'ok')
+  check(failure + ' 不查询本地替代库', fallbackCalls === 0)
+}
+
+// 13. 显式依赖优先；未选择 db 检查时不应启动可能失败的后端工厂。
+{
+  const store = { getDbBackend: () => { throw new Error('UNEXPECTED_STORE_FACTORY') } }
+  const report = await runDoctor(baseInput({
+    checks: ['db'], store,
+    dbBackend: { info: () => ({ driver: 'mysql', healthy: true, details: {} }) },
+    dbInfo: () => { throw new Error('UNEXPECTED_LOCAL_FALLBACK') },
+  }))
+  check('显式后端优先于 store 工厂', report.ok === true && byId(report, 'db').detail.includes('MySQL'))
+  const withoutDb = await runDoctor(baseInput({ checks: ['python'], store }))
+  check('未选择 db 时其它检查独立运行', withoutDb.ok === true && byId(withoutDb, 'python').status === 'ok')
+}
+
+// 14. 缺少后端、空后端与本地后端继续遵守 SQLite / JSON 降级契约。
+for (const store of [{}, { getDbBackend: async () => null }, { getDbBackend: async () => ({ info: async () => ({ driver: 'sqlite', healthy: true }) }) }]) {
+  for (const [engine, status, label] of [['sqlite', 'ok', 'SQLite'], ['json', 'warn', 'JSON']]) {
+    const report = await runDoctor(baseInput({ checks: ['db'], store, dbInfo: async () => ({ engine, path: 'LOCAL_FIXTURE' }) }))
+    const entry = byId(report, 'db')
+    check(engine + ' 本地兼容且保留路径', report.ok === true && entry.status === status && entry.detail.includes(label) && entry.detail.includes('LOCAL_FIXTURE'))
+  }
 }
 
 console.log('')

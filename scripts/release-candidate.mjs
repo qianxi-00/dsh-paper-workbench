@@ -15,6 +15,13 @@ export const PATCH_CANARY_WINDOW = 2 * 3600000
 export const PATCH_MAX_PROBE_GAP = 75 * 60000 // hourly Close probes plus at most 15 minutes runner/queue jitter
 export const MINOR_CANARY_WINDOW = 86400000
 export const FRESH_SMOKE = 5 * 60000
+export const TRUSTED_MAIN_CONTROLLER_PATHS = Object.freeze([
+  '.github/workflows/release.yml',
+  'scripts/release-candidate.mjs',
+  'scripts/release-candidate-cli.mjs',
+  'scripts/test-release-safety.mjs',
+])
+export const MAIN_SYNC_BRANCH_RE = /^agent\/release-main-sync-[a-z0-9._-]+$/
 const sha = /^[a-f0-9]{40}$/
 const sri = /^sha512-[A-Za-z0-9+/]{86}==$/
 const fail = message => { throw new Error(message) }
@@ -105,15 +112,64 @@ export function validateChecks(checks, prodSha, testedTree) {
   return checks
 }
 
-export function validatePromotion(pr, { base, head, mergeSha, headSha, mergeCommit, headCommit, testedTree }) {
-  need(['dev', 'test', 'prod', 'main'].includes(base) && (base === 'dev' ? /^(?:agent|feat|fix)\//.test(head) : head === ({ test: 'dev', prod: 'test', main: 'prod' })[base]), 'invalid PR promotion direction')
+function indexTreeEntries(entries, label) {
+  need(Array.isArray(entries), `${label} tree entries missing`)
+  const map = new Map()
+  for (const entry of entries) {
+    if (entry?.type === 'tree') continue
+    need(entry && typeof entry.path === 'string' && entry.path && !entry.path.startsWith('/') && ['blob', 'commit'].includes(entry.type) && typeof entry.mode === 'string' && entry.mode && sha.test(entry.sha || ''), `invalid ${label} tree entry`)
+    need(!map.has(entry.path), `duplicate ${label} tree entry: ${entry.path}`)
+    map.set(entry.path, `${entry.type}:${entry.mode}:${entry.sha}`)
+  }
+  return map
+}
+
+// Reconciled prod -> main merges may keep trusted-main controller fixes only if
+// every differing path is a controller file matching the PR's base tree.
+export function validateMainTreeDiff({ mainEntries, prodEntries, baseEntries } = {}) {
+  const mainMap = indexTreeEntries(mainEntries, 'main')
+  const prodMap = indexTreeEntries(prodEntries, 'prod')
+  const baseMap = indexTreeEntries(baseEntries, 'main base')
+  const preserved = []
+  for (const filePath of new Set([...mainMap.keys(), ...prodMap.keys()])) {
+    const mainVal = mainMap.get(filePath), prodVal = prodMap.get(filePath)
+    if (mainVal === prodVal) continue
+    need(TRUSTED_MAIN_CONTROLLER_PATHS.includes(filePath), `prod/main non-controller path drift: ${filePath}`)
+    const baseVal = baseMap.get(filePath)
+    need(baseVal !== undefined && mainVal === baseVal, `prod/main controller path must match prior trusted main: ${filePath}`)
+    preserved.push(filePath)
+  }
+  return preserved.sort()
+}
+
+export function validatePromotion(pr, { base, head, mergeSha, headSha, mergeCommit, headCommit, testedTree, prodSha, prodCommit, mainTreeDiff }) {
+  const allowedHead = base === 'dev'
+    ? /^(?:agent|feat|fix)\//.test(head)
+    : base === 'main'
+      ? head === 'prod' || MAIN_SYNC_BRANCH_RE.test(head)
+      : head === ({ test: 'dev', prod: 'test' })[base]
+  need(['dev', 'test', 'prod', 'main'].includes(base) && allowedHead, 'invalid PR promotion direction')
   need(pr?.merged === true && pr.base?.repo?.full_name === REPO && pr.head?.repo?.full_name === REPO && pr.base.ref === base && pr.head.ref === head && sha.test(pr.base.sha) && sha.test(headSha) && sha.test(mergeSha) && pr.head.sha === headSha && pr.merge_commit_sha === mergeSha, 'PR merge head/SHA mismatch')
   // Only immutable native Git objects prove the historical inputs. A dev/test
   // merge may retain target-branch content that was absent from its source.
   need(mergeCommit?.sha === mergeSha && headCommit?.sha === headSha && sha.test(mergeCommit.tree?.sha) && sha.test(headCommit.tree?.sha) && Array.isArray(mergeCommit.parents) && mergeCommit.parents.length === 2 && mergeCommit.parents[0]?.sha === pr.base.sha && mergeCommit.parents[1]?.sha === headSha, 'PR merge commit/parent/tree mismatch')
   // prod must carry the independently tested test candidate without a new
-  // merge resolution; main must carry that same released snapshot.
-  if (base === 'prod' || base === 'main') need(sha.test(testedTree) && mergeCommit.tree.sha === testedTree && headCommit.tree.sha === testedTree, 'PR tested promotion tree mismatch')
+  // merge resolution; main must carry testedTree, or differ solely by
+  // preserved trusted-main controller files inherited from pr.base.sha.
+  if (base === 'prod') {
+    need(sha.test(testedTree) && mergeCommit.tree.sha === testedTree && headCommit.tree.sha === testedTree, 'PR tested promotion tree mismatch')
+  } else if (base === 'main') {
+    need(sha.test(testedTree), 'PR tested promotion tree mismatch')
+    if (head === 'prod') {
+      need(headCommit.tree.sha === testedTree, 'PR tested promotion tree mismatch')
+      if (mergeCommit.tree.sha !== testedTree) need(validateMainTreeDiff(mainTreeDiff).length > 0, 'PR tested promotion tree mismatch')
+    } else {
+      need(sha.test(prodSha) && prodCommit?.sha === prodSha && prodCommit.tree?.sha === testedTree, 'PR tested promotion tree mismatch')
+      need(Array.isArray(headCommit.parents) && headCommit.parents.length === 2 && headCommit.parents[0]?.sha === pr.base.sha && headCommit.parents[1]?.sha === prodSha, 'PR merge commit/parent/tree mismatch')
+      need(mergeCommit.tree.sha === headCommit.tree.sha, 'PR tested promotion tree mismatch')
+      need(validateMainTreeDiff(mainTreeDiff).length > 0, 'PR tested promotion tree mismatch')
+    }
+  }
   return pr
 }
 export function validateTag(tag, expectedSha) {
@@ -193,7 +249,15 @@ export function validateReleaseEnvelope(state, context = {}) {
       rolledBack = event; health = 'unhealthy'
     } else {
       need(!rollbackIntent, 'close forbidden during rollback')
-      need(stable && !closed && event.registryIntegrity === p.packageIntegrity.stable && event.tagSha === p.prodSha && event.githubRelease === true && event.prodSha === p.prodSha && event.mainTree === p.testedTree && event.mainPrMerged === true, 'close forbidden until registry + release/tag + prod/main PR sync verified')
+      const mainTreeValid = event.mainTree === p.testedTree || (
+        sha.test(event.mainTree || '')
+        && event.testedTree === p.testedTree
+        && Array.isArray(event.controllerHotfixPaths)
+        && event.controllerHotfixPaths.length > 0
+        && new Set(event.controllerHotfixPaths).size === event.controllerHotfixPaths.length
+        && event.controllerHotfixPaths.every(fp => TRUSTED_MAIN_CONTROLLER_PATHS.includes(fp))
+      )
+      need(stable && !closed && event.registryIntegrity === p.packageIntegrity.stable && event.tagSha === p.prodSha && event.githubRelease === true && event.prodSha === p.prodSha && mainTreeValid && event.mainPrMerged === true, 'close forbidden until registry + release/tag + prod/main PR sync verified')
       closed = event
     }
     lastTime = event.observedAt

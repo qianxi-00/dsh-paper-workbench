@@ -72,6 +72,7 @@ export const SUITES = {
     { id: 'scripts/test-native-client.mjs', runtime: 'node', args: ['scripts/test-native-client.mjs'] },
   ],
   posttest: [
+    { id: 'scripts/test-zhpdf-lifecycle.mjs', runtime: 'node', args: ['scripts/test-zhpdf-lifecycle.mjs'] },
     { id: 'scripts/test-batch-layout.mjs', runtime: 'node', args: ['scripts/test-batch-layout.mjs'] },
     { id: 'scripts/test-zhpdf-jobs.mjs', runtime: 'node', args: ['scripts/test-zhpdf-jobs.mjs'] },
     { id: 'scripts/test-distribution.mjs', runtime: 'node', args: ['scripts/test-distribution.mjs'] },

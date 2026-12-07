@@ -1167,6 +1167,109 @@ try {
       runCdnLagFixture({ viewMisses: 2, packMisses: 1 })
       runCdnLagFixture({ viewMisses: 30 })
     })
+    check('prod->main 仅允许保留可信 main 既有控制器更新且禁止业务文件漂移', () => {
+      const rc = awaitableReleaseModule
+      const shaOf = c => c.repeat(40)
+      const sha = shaOf('a'), tree = shaOf('b'), baseSha = shaOf('8'), mainSha = shaOf('9'), mainTree = shaOf('d'), baseTree = shaOf('e'), syncHeadSha = shaOf('f')
+      const entry = (p, s = shaOf('1')) => ({ path: p, mode: '100644', type: 'blob', sha: s })
+      const prodEntries = [entry('package.json'), entry('lib/index.js'), entry('scripts/release-candidate-cli.mjs', shaOf('2')), entry('scripts/test-release-safety.mjs', shaOf('3'))]
+      const baseEntries = [entry('package.json', shaOf('4')), entry('lib/index.js', shaOf('5')), entry('scripts/release-candidate-cli.mjs', shaOf('6')), entry('scripts/test-release-safety.mjs', shaOf('7'))]
+      const mainEntries = [entry('package.json'), entry('lib/index.js'), entry('scripts/release-candidate-cli.mjs', shaOf('6')), entry('scripts/test-release-safety.mjs', shaOf('7'))]
+      assert.deepEqual(rc.validateMainTreeDiff({ mainEntries, prodEntries, baseEntries }), ['scripts/release-candidate-cli.mjs', 'scripts/test-release-safety.mjs'])
+      assert.throws(() => rc.validateMainTreeDiff({ mainEntries: [entry('package.json', shaOf('c')), ...mainEntries.slice(1)], prodEntries, baseEntries }), /non-controller path drift/)
+      assert.throws(() => rc.validateMainTreeDiff({ mainEntries: [...mainEntries, entry('EXTRA.txt', shaOf('c'))], prodEntries, baseEntries }), /non-controller path drift/)
+      assert.throws(() => rc.validateMainTreeDiff({ mainEntries: [entry('package.json'), entry('lib/index.js'), entry('scripts/release-candidate-cli.mjs', shaOf('c')), entry('scripts/test-release-safety.mjs', shaOf('7'))], prodEntries, baseEntries }), /prior trusted main/)
+      assert.throws(() => rc.validateMainTreeDiff({ mainEntries: [...mainEntries, mainEntries[0]], prodEntries, baseEntries }), /duplicate/)
+
+      const repo = rc.REPO
+      const syncPr = { number: 201, merged: true, base: { ref: 'main', sha: baseSha, repo: { full_name: repo } }, head: { ref: 'agent/release-main-sync-v1.3.0', sha: syncHeadSha, repo: { full_name: repo } }, merge_commit_sha: mainSha }
+      const syncArgs = { base: 'main', head: syncPr.head.ref, mergeSha: mainSha, headSha: syncHeadSha, mergeCommit: { sha: mainSha, tree: { sha: mainTree }, parents: [{ sha: baseSha }, { sha: syncHeadSha }] }, headCommit: { sha: syncHeadSha, tree: { sha: mainTree }, parents: [{ sha: baseSha }, { sha: sha }] }, testedTree: tree, prodSha: sha, prodCommit: { sha, tree: { sha: tree } }, mainTreeDiff: { mainEntries, prodEntries, baseEntries } }
+      assert.equal(rc.validatePromotion(syncPr, syncArgs).number, 201)
+      assert.throws(() => rc.validatePromotion({ ...syncPr, head: { ...syncPr.head, ref: 'agent/other-branch' } }, { ...syncArgs, head: 'agent/other-branch' }), /direction/)
+      assert.throws(() => rc.validatePromotion(syncPr, { ...syncArgs, headCommit: { ...syncArgs.headCommit, parents: [{ sha: baseSha }, { sha: shaOf('c') }] } }), /parent/)
+      assert.throws(() => rc.validatePromotion(syncPr, { ...syncArgs, prodCommit: { sha, tree: { sha: shaOf('c') } } }), /tree mismatch/)
+
+      // Canonical close envelope & CLI verify-close + verifyState reconcile trusted-main controller preservation.
+      const dir = mkdtempSync(path.join(temp, 'main-sync-close-')), snap = path.join(dir, 'snap'), build = path.join(dir, 'build')
+      mkdirSync(snap); mkdirSync(build)
+      const archive = path.join(dir, 'src.tar')
+      assert.equal(commandRun('git', ['archive', '--format=tar', '--output', archive, 'HEAD'], { cwd: root }).status, 0)
+      assert.equal(commandRun('tar', ['-xf', archive, '-C', snap]).status, 0)
+      for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(commandRun('git', args, { cwd: snap }).status, 0)
+      const realProdSha = commandRun('git', ['rev-parse', 'HEAD'], { cwd: snap }).stdout.trim(), realProdTree = commandRun('git', ['rev-parse', 'HEAD^{tree}'], { cwd: snap }).stdout.trim()
+      const formal = JSON.parse(readFileSync(path.join(snap, 'package.json'))).version, canary = `${formal}-canary.95`, start = Date.parse('2026-01-01T00:00:00Z'), stableAt = start + 86400000
+      const qaKey = generateKeyPairSync('ed25519'), relKey = generateKeyPairSync('ed25519'), issuer = { repo, workflow: rc.WORKFLOW, runId: 123, runAttempt: 1, sha: shaOf('c') }
+      const trustedKeys = { qa: { role: 'qa', publicKey: qaKey.publicKey.export({ type: 'spki', format: 'pem' }) }, release: { role: 'release', publicKey: relKey.publicKey.export({ type: 'spki', format: 'pem' }) } }
+      const checks = { repo, sha: realProdSha, tree: realProdTree, runId: 456, workflowPath: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', jobs: rc.REQUIRED_CHECKS.map(name => ({ name, status: 'completed', conclusion: 'success', headSha: realProdSha })) }
+      const pack = createReleaseClient().packSnapshot(snap, { prodSha: realProdSha, testedTree: realProdTree }, canary, build)
+      const qaEvidence = rc.signEnvelope('qa', { repo, prodSha: realProdSha, testedTree: realProdTree, verdict: 'PASS', checks, commands: [{ command: 'npm test', exitCode: 0 }], observedAt: start - 1 }, { keyId: 'qa', issuer: { ...issuer, runId: 124 }, privateKey: qaKey.privateKey })
+      let durable = rc.createCandidate({ repo, formalVersion: formal, canaryVersion: canary, prodSha: realProdSha, testedTree: realProdTree, qaEvidence, packageIntegrity: pack.packageIntegrity, businessDigest: pack.businessDigest, lastStable: { version: '0.0.1', sha: shaOf('0'), integrity: pack.packageIntegrity.stable } }, { keyId: 'release', issuer, privateKey: relKey.privateKey, trustedKeys, checks, now: start })
+      const addEv = (kind, payload, at) => { durable = rc.appendEvidence(durable, rc.signEnvelope(kind, { candidateId: durable.candidate.payload.id, sequence: durable.events.length + 1, previousEventDigest: rc.envelopeDigest(durable.events.at(-1) || durable.candidate), observedAt: at, ...payload }, { keyId: 'release', issuer, privateKey: relKey.privateKey }), { phase: 'probe', repo, prodSha: realProdSha, testedTree: realProdTree, checks, trustedKeys, now: at }) }
+      for (let h = 0; h <= 24; h += 2) addEv('probe', { status: 'healthy', platform: 'win32', registryIntegrity: pack.packageIntegrity.canary, install: true, windowsSmoke: true }, start + h * 3600000)
+      addEv('stable-intent', { operationId: rc.digest({ candidateId: durable.candidate.payload.id, phase: 'stable' }), registryBefore: { formalAbsent: true, latest: '0.0.1' }, packageIntegrity: pack.packageIntegrity.stable, prodSha: realProdSha, testedTree: realProdTree, checks }, stableAt)
+      addEv('stable', { intentDigest: rc.envelopeDigest(durable.events.at(-1)), registryIntegrity: pack.packageIntegrity.stable, businessDigest: pack.businessDigest, tagSha: realProdSha, githubRelease: true, install: true, windowsSmoke: true }, stableAt + 1000)
+
+      assert.throws(() => rc.appendEvidence(durable, rc.signEnvelope('close', { candidateId: durable.candidate.payload.id, sequence: durable.events.length + 1, previousEventDigest: rc.envelopeDigest(durable.events.at(-1)), observedAt: stableAt + 2000, registryIntegrity: pack.packageIntegrity.stable, tagSha: realProdSha, githubRelease: true, prodSha: realProdSha, mainTree: mainTree, testedTree: realProdTree, controllerHotfixPaths: ['lib/index.js'], mainPrMerged: true }, { keyId: 'release', issuer, privateKey: relKey.privateKey }), { phase: 'probe', repo, prodSha: realProdSha, testedTree: realProdTree, checks, trustedKeys, now: stableAt + 2000 }), /close/)
+
+      const dispatchReq = rc.dispatchIdentity({ operationId: rc.digest({ test: 'main-sync-close' }), phase: 'verify-close', ref: realProdSha, candidate: canary })
+      const env = { ...process.env, GH_TOKEN: 'synthetic', NPM_TOKEN: 'synthetic', RELEASE_TRUSTED_KEYS: JSON.stringify(trustedKeys), RELEASE_KEY_ID: 'release', RELEASE_PRIVATE_KEY: relKey.privateKey.export({ type: 'pkcs8', format: 'pem' }), GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: repo, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', GITHUB_WORKFLOW_REF: `${repo}/.github/workflows/release.yml@refs/heads/main`, GITHUB_SHA: issuer.sha, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1', RELEASE_OPERATION_ID: dispatchReq.operationId, RELEASE_OPERATION_KEY: dispatchReq.operationKey, RELEASE_PHASE: 'verify-close', RELEASE_REF: realProdSha, RELEASE_CANDIDATE: canary, RELEASE_QA_RUN: '', RELEASE_CANARY_NUMBER: '' }
+      const stored = new Map(), stableTgz = readFileSync(pack.files.stable), sumsBytes = Buffer.from(`${rc.digest(stableTgz)}  ${path.basename(pack.files.stable)}\n`)
+      const candRel = { id: 77, draft: true, prerelease: true, tag_name: `v${canary}`, name: `orca-rc:${durable.candidate.payload.id}`, body: JSON.stringify({ ...durable, events: [] }), assets: [] }
+      for (const ev of durable.events) { const aid = stored.size + 1; stored.set(aid, Buffer.from(JSON.stringify(ev))); candRel.assets.push({ id: aid, name: `e-${String(ev.payload.sequence).padStart(6, '0')}-${rc.envelopeDigest(ev)}.json`, size: stored.get(aid).length }) }
+      const stableRel = { id: 88, draft: false, prerelease: false, tag_name: `v${formal}`, target_commitish: 'main', body: `Stable from immutable candidate ${durable.candidate.payload.id}.\n\nInstall: see scripts/install.ps1, scripts/install.sh, scripts/install-agent.mjs and skills/install-dsh-paper-workbench/SKILL.md.\n\nOnly package.json.version differs from the canary payload.`, assets: [{ id: 501, name: path.basename(pack.files.stable), size: stableTgz.length }, { id: 502, name: 'SHA256SUMS.txt', size: sumsBytes.length }] }
+      stored.set(501, stableTgz); stored.set(502, sumsBytes)
+      const promoHeads = [realProdSha, shaOf('4'), shaOf('5'), shaOf('6')], promoBases = ['prod', 'test', 'dev'], promoSources = ['test', 'dev', 'agent/fx'], promoBaseShas = ['1', '2', '3'].map(shaOf)
+      let truncateMainTree = false, driftMainNonController = false
+      const client = createReleaseClient({ env, clock: () => stableAt + 2000, run: (bin, args, opts = {}) => {
+        const ok = v => ({ status: 0, stdout: Buffer.isBuffer(v) && opts.encoding === null ? v : typeof v === 'string' ? v : JSON.stringify(v), stderr: '' })
+        if (bin === 'npm') {
+          if (args.includes('dist-tags')) return ok({ latest: formal, canary })
+          return ok(args.includes('dist.integrity') ? JSON.stringify(pack.packageIntegrity.stable) : { name: 'dsh-paper-workbench', version: formal, dist: { integrity: pack.packageIntegrity.stable } })
+        }
+        if (bin === 'gh' && args[0] === 'run' && args[1] === 'download') { writeFileSync(path.join(args[args.indexOf('--dir') + 1], 'release-request.json'), JSON.stringify(dispatchReq)); return ok('') }
+        if (bin === 'gh' && args[0] === 'release' && args[1] === 'upload') { const b = readFileSync(args[3]), aid = stored.size + 1; stored.set(aid, b); candRel.assets.push({ id: aid, name: path.basename(args[3]), size: b.length }); return ok('') }
+        if (bin === 'gh' && args[0] === 'api') {
+          const url = args[1].split('?')[0]
+          let v
+          if (url.endsWith('/git/ref/heads/prod')) v = { object: { sha: realProdSha } }
+          else if (url.endsWith('/git/ref/heads/main')) v = { object: { sha: mainSha } }
+          else if (url.endsWith(`/git/commits/${mainSha}`)) v = { sha: mainSha, tree: { sha: mainTree }, parents: [{ sha: baseSha }, { sha: syncHeadSha }] }
+          else if (url.endsWith(`/git/commits/${syncHeadSha}`)) v = { sha: syncHeadSha, tree: { sha: mainTree }, parents: [{ sha: baseSha }, { sha: realProdSha }] }
+          else if (url.endsWith(`/git/commits/${baseSha}`)) v = { sha: baseSha, tree: { sha: baseTree }, parents: [{ sha: shaOf('7') }, { sha: shaOf('c') }] }
+          else if (url.includes('/git/commits/')) { const cs = url.split('/').at(-1), idx = promoHeads.indexOf(cs); v = { sha: cs, tree: { sha: realProdTree }, parents: (idx >= 0 && idx < 3 ? [promoBaseShas[idx], promoHeads[idx + 1]] : [shaOf('7')]).map(s => ({ sha: s })) } }
+          else if (url.endsWith(`/commits/${mainSha}/pulls`)) v = [{ number: 201, base: { ref: 'main' }, merge_commit_sha: mainSha, merged_at: '2026-01-02' }]
+          else if (url.includes('/commits/') && url.endsWith('/pulls')) { const idx = promoHeads.indexOf(url.split('/').at(-2)); v = [{ number: 7 + idx, base: { ref: promoBases[idx] }, merge_commit_sha: promoHeads[idx], merged_at: '2026-01-01' }] }
+          else if (url.endsWith('/pulls/201')) v = syncPr
+          else if (/\/pulls\/[789]$/.test(url)) { const idx = Number(url.split('/').at(-1)) - 7; v = { number: 7 + idx, merged: true, merge_commit_sha: promoHeads[idx], base: { ref: promoBases[idx], sha: promoBaseShas[idx], repo: { full_name: repo } }, head: { ref: promoSources[idx], sha: promoHeads[idx + 1], repo: { full_name: repo } } } }
+          else if (url.endsWith(`/git/trees/${mainTree}`)) v = { sha: mainTree, truncated: truncateMainTree, tree: driftMainNonController ? [entry('package.json', shaOf('c')), entry('scripts/release-candidate-cli.mjs', shaOf('6'))] : mainEntries }
+          else if (url.endsWith(`/git/trees/${realProdTree}`)) v = { sha: realProdTree, truncated: false, tree: prodEntries }
+          else if (url.endsWith(`/git/trees/${baseTree}`)) v = { sha: baseTree, truncated: false, tree: baseEntries }
+          else if (url.includes('/actions/workflows/ci.yml/runs')) v = { workflow_runs: [{ id: 456, head_sha: realProdSha, head_branch: 'prod', event: 'push', repository: { full_name: repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
+          else if (url.includes('/actions/workflows/release.yml/runs')) v = { workflow_runs: [{ id: 123, repository: { full_name: repo }, path: rc.WORKFLOW, event: 'workflow_dispatch', head_branch: 'main', head_sha: issuer.sha, run_attempt: 1, display_title: dispatchReq.marker, created_at: '2026-01-01T00:00:00Z', status: 'in_progress', conclusion: null }] }
+          else if (url.endsWith('/actions/runs/456/jobs')) v = { jobs: checks.jobs.map(j => ({ ...j, head_sha: realProdSha })) }
+          else if (url.endsWith('/actions/runs/123/jobs')) v = { jobs: [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }] }
+          else if (url.endsWith('/actions/runs/123')) v = { id: 123, repository: { full_name: repo }, path: rc.WORKFLOW, event: 'workflow_dispatch', head_branch: 'main', head_sha: issuer.sha, run_attempt: 1, display_title: dispatchReq.marker, created_at: '2026-01-01T00:00:00Z', status: 'in_progress', conclusion: null }
+          else if (url.endsWith(`/git/ref/tags/v${formal}`) || url.endsWith(`/git/ref/tags/v${canary}`)) v = { ref: `refs/tags/${url.split('/tags/')[1]}`, object: { type: 'commit', sha: realProdSha } }
+          else if (url.includes('/releases/assets/')) { const b = stored.get(Number(url.split('/').at(-1))); return ok(opts.encoding === null ? b : b.toString('utf8')) }
+          else if (url.endsWith(`/releases/${candRel.id}/assets`)) v = candRel.assets
+          else if (url.endsWith(`/releases/${stableRel.id}/assets`)) v = stableRel.assets
+          else if (url.endsWith(`/releases/tags/v${formal}`)) v = stableRel
+          else if (url.endsWith(`/releases/${stableRel.id}`)) v = stableRel
+          else if (url.endsWith('/releases')) v = [candRel, stableRel]
+          else throw new Error(`Unexpected sync mock endpoint ${url}`)
+          if (args.includes('--include')) return ok('HTTP/2.0 200 OK\n\n' + JSON.stringify(v))
+          return ok(v)
+        }
+        return commandRun(bin, args, opts)
+      } })
+      const closed = client.workflow({ phase: 'verify-close', ref: realProdSha, candidate: canary, snapshot: snap })
+      assert.equal(closed.projection.closeReady, true)
+      assert.equal(client.verifyState(closed.state, 'close').closeReady, true)
+      truncateMainTree = true
+      assert.throws(() => client.verifyState(closed.state, 'close'), /non-truncated/)
+      truncateMainTree = false; driftMainNonController = true
+      assert.throws(() => client.verifyState(closed.state, 'close'), /non-controller path drift/)
+    })
   }
 } finally {
   rmSync(temp, { recursive: true, force: true })
