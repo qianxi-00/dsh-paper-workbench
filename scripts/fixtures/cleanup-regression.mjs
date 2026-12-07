@@ -291,6 +291,37 @@ test('cleanup #134 residual: 30-minute record-free merged QA can be planned and 
   } finally { f.close() }
 })
 
+for (const branch of ['agent/qa107', 'agent/qa-107', 'agent/qa107-independent', 'agent/qa-107-independent', 'agent/qa0107-independent', 'agent/qa-0107-independent']) {
+  for (const mode of ['ACTIVE without checkpoint', 'DONE without checkpoint', 'complete terminal evidence', 'no task records']) {
+    test(`cleanup #134 rework2: ${branch} ${mode}`, () => {
+      const f = fixture()
+      try {
+        f.git(f.wt, 'branch', '-m', branch)
+        const devBranch = 'agent/issue-107'
+        f.git(f.repo, 'branch', devBranch, 'dev')
+        f.state.claims['107'] = { issue: 107, worktree: f.repo, branch: devBranch, status: mode.startsWith('ACTIVE') ? 'ACTIVE' : 'DONE' }
+        f.state.checkpoints.qa.branch = branch
+        if (mode !== 'complete terminal evidence') f.state.checkpoints = {}
+        if (mode === 'no task records') f.state.claims = {}
+        const r = f.run(true)
+        assert.deepEqual(r.executed.errors, [])
+        if (mode.endsWith('without checkpoint')) {
+          assert.deepEqual(r.plan.removeWorktrees, [], 'a known issue cannot inherit record-free cleanup authority')
+          assert.deepEqual(r.executed.removedWorktrees, [])
+          assert.ok(!r.executed.removedLocalBranches.includes(branch))
+          f.remains()
+        } else {
+          assert.deepEqual(r.plan.removeWorktrees.map(w => path.resolve(w.path)), [f.wt])
+          assert.deepEqual(r.executed.removedWorktrees.map(p => path.resolve(p)), [f.wt])
+          assert.equal(fs.existsSync(f.wt), false)
+          assert.equal(f.registered.has(f.wt), false)
+          if (mode === 'complete terminal evidence') assert.ok(r.executed.removedLocalBranches.includes(branch))
+        }
+      } finally { f.close() }
+    })
+  }
+}
+
 test('cleanup #134 residual: an open PR on a later page protects worktree and both refs', () => {
   const f = fixture()
   try {

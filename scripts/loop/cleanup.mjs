@@ -273,7 +273,8 @@ function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
       && /^[a-f0-9]{40}$/.test(cp.sha || '') && isLoopBranch(cp.branch)
       && claim?.status === 'DONE' && typeof claim.worktree === 'string' && path.isAbsolute(claim.worktree) && branchMerged(claim.branch)
   }
-  const qaBranch = branch => /^agent\/qa(?:-|\d|$)/.test(branch || '') || checkpoints.some(c => c.role === 'close-qa' && c.branch === branch)
+  const qaName = /^agent\/qa(?:-?(\d+)|-|$)/
+  const qaBranch = branch => qaName.test(branch || '') || checkpoints.some(c => c.role === 'close-qa' && c.branch === branch)
   const relatedCheckpoints = cp => checkpoints.filter(c => c.branch === cp.branch
     || (typeof c.worktree === 'string' && cp.worktree && norm(c.worktree) === norm(cp.worktree)))
   const completedBranches = new Set()
@@ -330,7 +331,8 @@ function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
         && matching.every(completedClaim)
     }
     // Branch issue hints can only withhold authority, never replace association proof.
-    const hintedClaim = qaBranch(wt.branch) && state.claims[/^agent\/qa-(\d+)(?:\D|$)/.exec(wt.branch)?.[1]]
+    const hintedIssue = qaName.exec(wt.branch || '')?.[1]
+    const hintedClaim = hintedIssue && state.claims[String(Number(hintedIssue))]
     if (wt.branch && !matching.length && !cps.length && !checkpoints.some(cp => cp.branch === wt.branch) && !hintedClaim
       && !fs.existsSync(path.join(wt.path, '.loop-checkpoint.json'))) wt.taskCompleted = true
     if (!wt.branch) {
