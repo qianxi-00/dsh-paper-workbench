@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-032：发布关闭要复用共享 ref 门禁，并沿真实 main 历史验证控制器修复
+- **Seen**：1（2026-12-07，v1.3.1 PR #174 关闭恢复控制面；父事项324）
+- **现象**：一次性预检接受了真实同步分支中的 ISO `T`，共享方向校验却只允许小写，原生 verify-close 在签发前失败。仅修正正则仍不够：控制器补丁进入 main 后，tip 的 PR 已经不是原候选业务同步 PR。GitHub 在 PR 合入后还会清空原生 CI run 的 `pull_requests`，不能依赖该易失关联定位历史来源。
+- **规避做法**：固定小写同步前缀，仅在末尾基本 ISO 日期与 UTC 时钟之间允许单个大写 `T`；预检复用 `isMainSyncBranch`/`validatePromotion`，不改写历史 ref。沿原生第一父链定位冻结 prod 的实际同步锚点，逐个受保护 controller PR 核对 ordered parents、精确 branch/head/run/attempt、六原生 jobs/check app 和每条提交边的 blob/mode/type；业务修改后回滚也必须拒绝。失败后的恢复只读核验旧 request 原始字节 SHA256、唯一原生失败 run/attempt、同候选及完整签名历史，再显式绑定新 controller 与新 request key；签发前重新采集，不能重发旧 marker 或把准备收据当成 close。回归覆盖无 close 仍拒绝 canonical close、失败零写入及真实 issuer 追加事件后原历史逐字不变。
+
 ### L-031：同步 try/catch 包不住异步存储，旁路读写也要在共享边界处理 rejection
 - **Seen**：1（2026-12-06 #30；`lib/jobs.js`、`scripts/test-jobs.mjs`）
 - **现象**：任务日志的 `list`/`clear` 只在同步调用边界使用 `try/catch`，统一数据库后端返回 Promise 时，后续 rejection 直接穿透，既没有约定的空结构/0 fallback，也没有 warning；同一模块的 `append` 已有单独的 Promise rejection 处理，导致兄弟入口契约不一致。
