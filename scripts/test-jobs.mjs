@@ -340,6 +340,67 @@ async function run() {
   check('clear 透传 paperId', dbMemory.calls.clear.at(-1) === 'c')
   check('clear 后 list 空', dbLogger.list('c').events.length === 0)
 
+  // 同步 API 不能被一律 async 化；两种存储成功时都保留值、参数和事件归属。
+  for (const asyncStorage of [false, true]) {
+    const mode = asyncStorage ? '异步' : '同步'
+    const stored = memoryStore()
+    const successLogger = createJobLogger({
+      append: stored.append,
+      list: (paperId, opts) => asyncStorage ? Promise.resolve(stored.list(paperId, opts)) : stored.list(paperId, opts),
+      clear: (paperId) => asyncStorage ? Promise.resolve(stored.clear(paperId)) : stored.clear(paperId),
+    })
+    const successWarnings = await captureWarningsAsync(async () => {
+      const id = successLogger.start('success', 'translate')
+      successLogger.log(id, 'info', '保留这条事件')
+      successLogger.start('other-success', 'doc')
+      const snapshot = successLogger.active()
+      snapshot[0].lastMessage = '修改外部快照'
+      check(mode + '存储 active 保持独立快照', successLogger.active()[0].lastMessage === '保留这条事件')
+      const opts = { after: 1, limit: 1 }
+      const pendingList = successLogger.list(' success ', opts)
+      check(mode + ' list 返回类型兼容', asyncStorage ? typeof pendingList.then === 'function' : !pendingList.then)
+      const page = await pendingList
+      check(mode + ' list 保留事件与 lastSeq', page.events.length === 1 && page.events[0].message === '保留这条事件' && page.lastSeq === 2)
+      check(mode + ' list 透传规范 paperId 与原 opts', stored.calls.list.at(-1).paperId === 'success' && stored.calls.list.at(-1).opts === opts)
+      const pendingClear = successLogger.clear(' success ')
+      check(mode + ' clear 返回类型兼容', asyncStorage ? typeof pendingClear.then === 'function' : pendingClear === 2)
+      check(mode + ' clear 保留删除条数', await pendingClear === 2)
+      check(mode + ' clear 仅清目标论文', (await successLogger.list('success')).events.length === 0 && (await successLogger.list('other-success')).events.length === 1)
+      check(mode + ' clear 不清活动任务且编号递增', successLogger.active().some(item => item.jobId === id) && successLogger.start('success', 'ocr') === 'success#2')
+      check(mode + ' clear 后 append 仍归属原论文', (await successLogger.list('success')).events[0].message === '开始OCR')
+    })
+    check(mode + '存储成功无 warning', successWarnings.length === 0)
+  }
+
+  // 捕获 settlement 让 list/clear 的失败都留在同一次 RED 中，不能首项失败就中止。
+  for (const method of ['list', 'clear']) {
+    for (const asyncStorage of [false, true]) {
+      const mode = asyncStorage ? '异步拒绝' : '同步抛错'
+      const sensitive = 'private storage detail fixture'
+      const failureLogger = createJobLogger({
+        append: () => 1,
+        list: () => ({ events: [], lastSeq: 0 }),
+        clear: () => 0,
+        [method]: (paperId, opts) => {
+          check(method + ' ' + mode + '收到原参数', paperId === 'failure' && (method === 'clear' || opts.after === 7))
+          const error = new Error(sensitive)
+          if (asyncStorage) return Promise.reject(error)
+          throw error
+        },
+      })
+      let settlement
+      const failureWarnings = await captureWarningsAsync(async () => {
+        const result = failureLogger[method](' failure ', { after: 7 })
+        if (!asyncStorage) check(method + ' 同步失败仍同步返回', !result?.then)
+        ;[settlement] = await Promise.allSettled([result])
+      })
+      const expected = method === 'list' ? { events: [], lastSeq: 0 } : 0
+      check(method + ' ' + mode + '回退且不泄漏 rejection', settlement.status === 'fulfilled' && JSON.stringify(settlement.value) === JSON.stringify(expected), 'settlement=' + settlement.status)
+      check(method + ' ' + mode + '恰好一条可定位 warning', failureWarnings.length === 1 && failureWarnings[0].includes('[jobs]') && failureWarnings[0].includes(method), 'warnings=' + failureWarnings.length)
+      check(method + ' ' + mode + 'warning 不泄漏存储错误内容', failureWarnings.every(line => !line.includes(sensitive)))
+    }
+  }
+
   // ---------------------------------------------------------------- 注入实现坏了
   const brokenCalls = []
   const broken = {

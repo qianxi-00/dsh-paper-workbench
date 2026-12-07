@@ -139,7 +139,7 @@ export function launchSpec(extra = {}) {
   return spec
 }
 
-export function acquireSession(dir, { sessionId, role, roundId, worktree = null, externalActive = 0, maxConcurrency = EXECUTION_DEFAULTS.maxConcurrency }) {
+export function acquireSession(dir, { sessionId, role, roundId, worktree = null, nativeSessionId = null, externalActive = 0, maxConcurrency = EXECUTION_DEFAULTS.maxConcurrency }) {
   need(ROLES.includes(role), `Unknown role: ${role}`)
   need(typeof sessionId === 'string' && sessionId.trim(), 'sessionId required')
   need(typeof roundId === 'string' && roundId.trim(), 'roundId required')
@@ -150,6 +150,7 @@ export function acquireSession(dir, { sessionId, role, roundId, worktree = null,
     worktree = fs.realpathSync.native(worktree)
   }
   const spec = launchSpec({ maxConcurrency })
+  need(nativeSessionId === null, 'Native caller process authentication unavailable; native binding refused')
   return withLock(dir, (state) => {
     const current = Object.keys(state.activeSessions).length + externalActive
     const existing = state.activeSessions[sessionId]
@@ -609,7 +610,7 @@ export async function main(argv) {
   if (cmd === 'guard') {
     if (flags.release) return releaseSession(dir, { sessionId: flags.session })
     const live = flags.offline ? 0 : countLiveOrcaWorkers()
-    return acquireSession(dir, { sessionId: flags.session, role: flags.role, roundId: flags.round, worktree: flags.worktree ?? null, externalActive: live })
+    return acquireSession(dir, { sessionId: flags.session, role: flags.role, roundId: flags.round, worktree: flags.worktree ?? null, nativeSessionId: flags['native-session'] ?? null, externalActive: live })
   }
   if (cmd === 'claim') return claimIssue(dir, { issue: flags.issue, roundId: flags.round, branch: flags.branch || null, worktree: flags.worktree || null, ownerSession: flags.session || null })
   if (cmd === 'unclaim') return releaseClaim(dir, { issue: flags.issue, status: flags.status || 'DONE', reason: flags.reason || '' })
