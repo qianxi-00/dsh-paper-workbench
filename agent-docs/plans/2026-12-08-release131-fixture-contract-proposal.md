@@ -2,6 +2,8 @@
 
 状态：proposed。2026-12-08。父事项 324，历史调查 411；关联 [PR175](https://github.com/qianxi-00/dsh-paper-workbench/pull/175) 与 [PR180](https://github.com/qianxi-00/dsh-paper-workbench/pull/180)。仅准备代码、测试与 Draft PR；需 Owner 明确批准安全门禁变更后才能合入或应用。独立 QA 尚须另行完成。
 
+本次同步：同一 Draft PR181 普通合并 `dev` 的 `cd05a45212f142196fdffc1dd2aa6b166605461d`（tree `e6ff651e173f29d1a5499ebbb1b4b09f8bd01c57`）。原提案 head `5d1f9c14c597bb672be2b395e5242172acb02cf5` 的三份安全源码与回归脚本保持原 blob；仅解决教训编号冲突并补充本说明。开发事项416与独立QA420的通过证据仅覆盖原冻结 tuple；同步后的新 head 须重新完成开发验证、六 CI 与独立 QA。合入的 OpenAlex 业务只属于当前开发基线，不进入任何真实旧发布候选；精确来源 pin、四路径白名单和应用授权边界不变。
+
 ## 已确认阻塞
 
 PR180 的四个 controller 精确承接 PR175，但 main 仍使用旧 `scripts/test-loop-release.mjs`，其原生清单夹具没有 `total_count` 与稳定 row ID。新清单校验正确拒绝它。必要夹具不是既有四 controller 路径，逐提交校验、prod/main 最终树校验和签名 close 路径验收都会拒绝。将第五路径无条件放入白名单会扩大未来所有候选的信任范围。
