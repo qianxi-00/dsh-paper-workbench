@@ -1,9 +1,10 @@
-# Close Release 运行手册（Loop v4.1 晋升、分级灰度、正式发布与市场 PR）
+# Close Release 运行手册（Loop v4.2 晋升、分级灰度、正式发布与市场 PR）
 
 - **模型与隔离**：固定 `codex` + `xingchiapi/gpt-6.1-sol` + `xhigh`，**严禁嵌套拉起 subagent**。
-- **发布列车规划与版本边界**：
-  - 仅在无在途 canary 且 `dev` 全绿时，由 `node scripts/loop/v4.mjs release-plan --current <X.Y.Z> ...` 决定本轮列车级别（`none` / `patch` / `minor`）；
-  - **`package.json` 版本号与 `CHANGELOG.md` 仅在发布列车调度时更新**，不在日常 Close PR 中修改。
+- **发布列车规划与 `dev` 队头优先权**：
+  - 仅在无在途 canary 且 `dev` 全绿时，由 `node scripts/loop/v4.mjs release-plan --current <X.Y.Z> ...` 决定本轮列车级别（`none` / `patch` / `minor`）；只要有未发布的非 `feat:` 修复即触发 **Patch** 列车；
+  - **`package.json` 版本号与 `CHANGELOG.md` 仅在发布列车调度时更新**，不在日常 Close PR 中修改；**发布准备 PR（`chore(release): prepare X.Y.Z` / `agent/release*`）享有 `dev` 队列最高插队优先权，走 `merge-lock` 直接在队头合入 `dev` 并推进后续晋升**；
+  - **最小 `needs_you`**：本角色完成当前阶段推进后直接把自身 item 标 `done` 回邮 Leader，不挂起 `needs_you`（除非缺失外部凭据/跨仓权限或需放宽安全门禁等真实阻塞）。
 - **串行晋升链**：`dev → test`（独立 QA 复验）`→ prod`（6 矩阵 CI 全绿）`→ release.yml` `→ prod → main`。任一步出现冲突、`dev` 变红或新代码进入，旧 QA 失效必须重测。
 - **分级受控灰度门禁（保留签名与证据链）**：
   1. 仅通过 trusted `main` 上的显式 `workflow_dispatch` 触发 [.github/workflows/release.yml](../../.github/workflows/release.yml)，依次推进 `qa` → `canary`（`X.Y.Z-canary.N`）→ 由每小时 `:00` `loop-close` 轮次执行 `probe` → `stable`（`X.Y.Z`）→ `prod → main` PR 合并 → `verify-close`：
@@ -17,4 +18,4 @@
     node scripts/loop/market.mjs --version X.Y.Z --apply
     ```
   - 自动跳过 Patch 版，对 Minor/Major 版同步 `qianxi-00/awesome-dsh-plugin` fork、更新 YAML 并提上游 PR（缺跨仓权限退化为输出 compare URL），同时跑四源 `distribution:check` 并探测 Bruce `≥ 5 stars` 门槛。
-- **两阶段关单与收尾**：仅在 `stable` + `prod → main` + `verify-close` 全绿后关闭对应带 `fixed-in-dev` 标签的 Issue，并交由 Leader 执行 `scripts/loop/cleanup.mjs --apply`。Windows 下访问远端遇代理抖动使用 `$env:GODEBUG='http2client=0'`、`git -c http.sslBackend=openssl` 并重试 3–5 次。
+- **发版补记与收尾**：仅在 `stable` + `prod → main` + `verify-close` 全绿后，向本版本覆盖的带 `fixed-in-dev` 标签 Issue 补记正式上线版本（合入 `dev` 时已按规则直接关单，若有遗漏开放单则顺手关闭），并交由 Leader 执行 `scripts/loop/cleanup.mjs --apply`。Windows 下访问远端遇代理抖动使用 `$env:GODEBUG='http2client=0'`、`git -c http.sslBackend=openssl` 并重试 3–5 次。
