@@ -686,6 +686,121 @@ const ids = items => Array.from(items, item => item.id).sort()
 
 try {
   for (const meta of [paper, other]) await store.addPaper({ ...meta, srcPath: '' })
+  // fingerprint: settings-ocr-cancelled-draft-survives-reopen-and-unrelated-save
+  for (const scenario of [
+    'clear-cancel', 'clear-close', 'replace-cancel', 'replace-close', 'repeated-dismiss',
+    'blank-save', 'clear-save', 'replace-save', 'replace-render-save', 'clear-render-save',
+    'replace-then-clear', 'clear-then-replace', 'replace-then-blank',
+    'clear-validation-retry', 'replace-validation-retry', 'replace-ai-retry',
+  ]) {
+    await check(`settings OCR draft follows visible current intent: ${scenario}`, async () => {
+      const initial = 'synthetic-ocr-initial-does-not-authenticate'
+      const replacement = 'synthetic-ocr-replacement-does-not-authenticate'
+      await store.setConfig({ storage: 'link', ocr: { token: initial }, database: { driver: 'sqlite', tablePrefix: 'pb_' }, ai: { translateModel: null, chatModel: null, temperature: 0.2, concurrency: 10 } })
+      const calls = []
+      let settingsLoads = 0, rejectAi = scenario === 'replace-ai-retry'
+      const real = new Set(['settings.get', 'settings.set', 'ai.settings.get', 'ai.settings.set', 'search.topics'])
+      const f = await fixture(undefined, async (url, init = {}) => {
+        const method = String(url).split('/api/')[1], args = init.body ? JSON.parse(init.body) : {}
+        if (method === 'doctor.run') return response({ ok: true, checks: [] })
+        if (!real.has(method)) return undefined
+        if (method === 'settings.set' || method === 'ai.settings.set') calls.push({ method, args: structuredClone(args) })
+        if (rejectAi && (method === 'ai.settings.set' || (method === 'settings.set' && args.patch.ai))) {
+          return { ok: false, status: 500, json: async () => ({ error: 'synthetic AI save failure' }) }
+        }
+        try {
+          const result = await annotationApi[method](args)
+          if (method === 'settings.get') settingsLoads++
+          return response(result)
+        } catch (error) { return { ok: false, status: 400, json: async () => ({ error: error.message }) } }
+      })
+      const input = () => f.document.querySelector('input[type="password"][autocomplete="off"]')
+      const edit = async action => {
+        if (action === 'clear') await f.button('清除 Key').emit('click')
+        else { input().value = action === 'blank' ? '' : replacement; await input().emit('input') }
+      }
+      const open = async (configured = true) => {
+        const before = settingsLoads
+        const opener = f.document.querySelectorAll('button').find(node => ['设置', '设置与环境自检'].includes(node.getAttribute('title')))
+        assert.ok(opener, 'public settings opener exists')
+        await opener.emit('click')
+        for (let i = 0; i < 100 && settingsLoads === before; i++) await new Promise(resolve => setTimeout(resolve, 2))
+        await f.settle()
+        assert.equal(settingsLoads, before + 1, 'reopen reloads real settings')
+        assert.ok(input(), 'OCR field is rendered')
+        assert.equal(input().value, '', 'a new form starts with a blank OCR field')
+        if (configured) assert.match(f.document.textContent, /留空表示不修改/)
+      }
+      const persisted = async (expected, storage) => {
+        assert.equal((await store.getConfig()).ocr.token === expected, true, 'warm config agrees with intent')
+        const raw = JSON.parse(await readFile(path.join(dataRoot, 'config.json'), 'utf8'))
+        assert.equal(raw.ocr.token === expected, true, 'disk agrees with intent')
+        assert.equal(raw.storage, storage)
+        assert.equal((await annotationApi['settings.get']()).config.ocr.configured, Boolean(expected))
+        const cold = spawnSync(process.execPath, ['--input-type=module', '-e', `import {getConfig} from ${JSON.stringify(new URL('../lib/store.js', import.meta.url).href)}; const c=await getConfig();console.log(JSON.stringify({matches:c.ocr.token===${JSON.stringify(expected)},storage:c.storage}))`], { env: { ...childEnvironment({}), DSH_PAPER_WORKBENCH_DATA: dataRoot, PYTHONUTF8: '1', PB_FORCE_SYNTH_SAMPLE: '1', PADDLE_OCR_TOKEN: '' }, encoding: 'utf8', shell: false, windowsHide: true, timeout: 15000 })
+        assert.equal(cold.status, 0, cold.stderr)
+        assert.deepEqual(JSON.parse(cold.stdout), { matches: true, storage })
+      }
+      await open()
+      const dismissed = /-(cancel|close)$/.test(scenario) || scenario === 'repeated-dismiss'
+      if (dismissed) {
+        const rounds = scenario === 'repeated-dismiss' ? ['clear-cancel', 'replace-close', 'clear-close', 'replace-cancel'] : [scenario]
+        for (const round of rounds) {
+          await edit(round.split('-')[0])
+          const before = await readFile(path.join(dataRoot, 'config.json'), 'utf8')
+          await (round.endsWith('close') ? f.document.querySelector('#settings-close') : f.button('取消')).emit('click')
+          assert.equal(f.document.querySelector('#settings-save'), null, 'dismiss removes the form')
+          assert.equal(calls.length, 0, 'dismiss never submits settings')
+          assert.equal(await readFile(path.join(dataRoot, 'config.json'), 'utf8'), before)
+          await open()
+        }
+      } else if (scenario.startsWith('clear')) await edit('clear')
+      else if (scenario.startsWith('replace')) await edit('replace')
+      if (scenario === 'replace-then-clear') { await edit('clear'); assert.equal(input().value, '', 'explicit clear also clears the visible replacement') }
+      if (scenario === 'clear-then-replace') await edit('replace')
+      if (scenario === 'replace-then-blank') await edit('blank')
+      const expected = dismissed || ['blank-save', 'replace-then-blank'].includes(scenario) ? initial
+        : scenario.startsWith('clear') && scenario !== 'clear-then-replace' || scenario === 'replace-then-clear' ? '' : replacement
+      if (scenario.includes('-render-')) {
+        const obsidian = f.document.querySelector('#obsidian-enabled')
+        obsidian.checked = true
+        await obsidian.emit('change')
+        assert.equal(input().value === (expected === replacement ? replacement : ''), true, 'ordinary render retains current visible OCR draft')
+      }
+      const storage = f.document.querySelectorAll('select').find(node => node.children.some(option => option.value === 'copy'))
+      storage.value = 'copy'; await storage.emit('change')
+      if (scenario.includes('validation-retry')) {
+        const prefix = f.document.querySelector('#db-prefix')
+        prefix.value = 'invalid prefix'; await prefix.emit('input')
+        const before = await readFile(path.join(dataRoot, 'config.json'), 'utf8')
+        await f.document.querySelector('#settings-save').emit('click')
+        assert.ok(f.document.querySelector('#settings-save'), 'ordinary rejection keeps retry form')
+        assert.match(f.toast.textContent, /设置保存失败/)
+        assert.equal(await readFile(path.join(dataRoot, 'config.json'), 'utf8'), before)
+        assert.equal(calls.some(call => call.method === 'ai.settings.set'), false)
+        prefix.value = 'pb_'; await prefix.emit('input')
+      }
+      await f.document.querySelector('#settings-save').emit('click')
+      if (rejectAi) {
+        assert.match(f.toast.textContent, /普通设置已保存.*AI 设置保存失败/)
+        assert.ok(f.document.querySelector('#settings-save'), 'AI rejection keeps retry form')
+        await persisted(expected, 'copy')
+        // A normal rerender must retain the draft that the open retry form promises.
+        const checkbox = f.document.querySelector('#obsidian-enabled')
+        checkbox.checked = true; await checkbox.emit('change')
+        assert.equal(input().value === replacement, true)
+        rejectAi = false
+        await f.document.querySelector('#settings-save').emit('click')
+      }
+      assert.equal(f.document.querySelector('#settings-save'), null)
+      assert.equal(f.toast.textContent, '设置已保存')
+      const patch = calls.findLast(call => call.method === 'settings.set' && call.args.patch.ocr).args.patch
+      assert.equal(patch.ocr.token === (expected === initial ? '' : expected === '' ? null : replacement), true, 'actual settings.set patch matches current visible intent')
+      await persisted(expected, 'copy')
+      await open(Boolean(expected))
+      await f.button('取消').emit('click')
+    })
+  }
   // fingerprint: settings-ai-save-failure-overwritten-by-success
   for (const scenario of ['ai-failure-retry', 'ordinary-failure', 'nested', 'flat', 'legacy', 'min', 'max', 'clear-credentials']) {
     await check(`settings save preserves committed AI and retry draft: ${scenario}`, async () => {
