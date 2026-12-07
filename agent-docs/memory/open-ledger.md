@@ -9,6 +9,8 @@
 
 | 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
 | --- | --- | --- | --- | --- |
+| `obsidian-managed-report-h2-blocks-serial-update` | OPEN | [#142 / A](https://github.com/qianxi-00/dsh-paper-workbench/issues/142) | 合法 Markdown 报告中的 H2 使受管区 END 搜索提前结束，既有卡片顺序修订返回 skipped 并保留旧报告；LF/CRLF 各17PASS/5FAIL，原专项25绿；区别#22首次并发创建，真DSH/Obsidian未验 | 2026-12-06 |
+| `reader-page-input-fractional-page-persists-without-visible-target` | OPEN | [#142 / B](https://github.com/qianxi-00/dsh-paper-workbench/issues/142) | 页码框接受2.5，状态/请求/reader-state/lastReadPage均成小数且无对应页节点；导航115PASS/7FAIL、真实存储3PASS/5FAIL，新进程及重开确认；整数与native拒绝对照通过，真浏览器时序未验 | 2026-12-06 |
 | `reader-pdf-cross-page-highlight-normalized-to-start-page` | OPEN | [#128](https://github.com/qianxi-00/dsh-paper-workbench/issues/128) | 原文跨页划选后全部rects按起始页归一化并真实持久化，第二页无标记仍提示成功；完整app+原DOM/VM+真实notes存储94PASS/4FAIL，新进程确认，同页/短选区对照通过；真浏览器/DSH未验 | 2026-12-05 |
 | `browse-history-ui-read-failure-overwrites-persisted-state` | OPEN | [#126 / A](https://github.com/qianxi-00/dsh-paper-workbench/issues/126) | ui.json非ENOENT读取/解析失败被当空前态，正常ui.set及history写返回成功却覆盖旧历史/会话选择，新进程仍丢失；原API+真实合成存储18PASS/24FAIL，原history8绿；不同于#109的chats strict边界，真宿主/磁盘故障未验 | 2026-12-05 |
 | `reader-session-newer-remote-preferences-shadowed-by-stale-local-keys` | OPEN | [#126 / B](https://github.com/qianxi-00/dsh-paper-workbench/issues/126) | pickSession已选较新服务端会话，旧独立AI偏好键仍遮蔽新readerAi并被启动saveSession覆盖回服务端；原app+DOM/VM及真实UI存储17PASS/3FAIL，原reader56绿，新进程确认；真浏览器/端口复用未验 | 2026-12-05 |
@@ -36,6 +38,7 @@
 | `annotation-notes-fallback-resurrects-concurrent-delete-clear` | MERGED | [#103](https://github.com/qianxi-00/dsh-paper-workbench/issues/103) / C / [PR104](https://github.com/qianxi-00/dsh-paper-workbench/pull/104) | 独立QA原API+SQLite检出同篇并发读使delete/clear的旧notes标注复活；顺序与跨篇对照正常，真实UI重叠窗口未验 | 2026-12-05 |
 
 | `settings-topics-custom-alias-shadowed-by-canonical-key` | OPEN | [#105](https://github.com/qianxi-00/dsh-paper-workbench/issues/105) | 设置页首次关键词保存正常，后续替换/清空被已有customKeywords屏蔽仍提示成功；原DOM/VM+真实API/配置/Feed查询，串行可复现，与#8不同；真宿主未验 | 2026-12-04 |
+| `library-remove-leaves-dead-picked-ids-compare-count-mismatch` | OPEN | [#144](https://github.com/qianxi-00/dsh-paper-workbench/issues/144) | 已选A/B正常移出A后picked残留，按钮2而有效1；38PASS/7FAIL，顺序无切篇，区别#129/#137；产品未修复、真宿主未验 | 2026-12-06 |
 
 ## 已知外部限制 / 不重复开单（WONTFIX / EXTERNAL）
 
@@ -337,3 +340,323 @@
 - **最终全量去重及建单**：2026-12-05T08:12:32.382Z 刷新52张全状态业务Issue（44 open/8 closed）、76张PR（3 open）、38条完整评论及dev/agent-loop-memory两支ledger/LESSONS，共170份/694284字符，机器全文扫描加相关根因复核，含fixed-in-dev/needs-human、#78七项、#87、重复关闭#122。与#87标注回包、#124后台重建目录、#126恢复偏好、#39索引失败分别排除。此时当前dev `68701a0ffd57c5772deb369011c3731e5d34fbd1` 已含PR120，其app.js增量仅IME提交键检查；本轮动态结论仍绑定唯一固定SHA。v4初次dedupe duplicate:false，随后仅创建 **1张 [Issue #129](https://github.com/qianxi-00/dsh-paper-workbench/issues/129)**，含3份完整原始脚本、逐项结果和验收清单；正文23590字符、归一化SHA256 `d7bd638db14b22e05ccbadb0ca6957399f9e9506ce3a10cb255a5ba92c2e365d`，独立GitHub读回一致。v4初次记录issue=null的既有行为不手改；指纹→Issue映射以本表/GitHub为准。
 - **滚动账本与严格队列**：基于14:30最终head `48c7060e04d86be6dc27394bcf24ea4e970a7de6`，只追加本段并保留全部旧字节，常规非force push。每日账本PR #123已存在且仍开放，不另建重复PR；它的唯一同步/独立QA/合入owner继续是Leader chat `c02ddaba-4cf7-4588-a338-c697d92ac258`、原事项「11:30 Open 固定基线巡检与滚动账本同步」。其正式协调question `msg_4a6527377b27` 获本轮最终head/tree/blob/bytes/SHA256/parent及无待CAS确认后再开启最终写入窗口；本轮不代做同步/QA/合入。旧head QA不覆盖后续head。严格后继123→125→127不变。
 - **证据与边界**：`C:/Users/15146/loop/dsh-paper-workbench/open-20261205T073126Z` 下两路report、runtime、源码清单、executions/process-results、原始日志、guard-release、final-dedupe-audit、leader-evidence-verification与issue-final-receipt；A/B报告前各自唯一guard均已释放，Leader完成行政交付后释放本轮剩余槽。没有完整npm测试、外部付费服务、真实用户文库/Vault/外置数据库或正式发布操作。
+
+## Open 2026-12-05 16:30（run30 / open-20261205T083000Z）
+
+- 固定基线：`dev@68701a0ffd57c5772deb369011c3731e5d34fbd1`，tree `6d280573999010707fc46a8116b09fadf3f7fbea`，六项 CI completed/success。源工作区 HEAD 为 `e7680bfa7b774e6ac17b2f4d3ba938b6deaffa79`，与本轮测试提交区分；两路均从固定 Git 对象导出 226/226 文件匹配的隔离快照，未改主仓或 Bot home。
+- 并行角色：open-a chat `406e2196-5aed-4316-899d-2b9683c4a9ab` / question `msg_a9d57c2da2d8`；open-b chat `dbe05103-a1a1-4a30-b8d1-8a095f7ade0f` / question `msg_9a2b3aac228b`。初始与正式 question 的实际 turn_context 均为 `codex` + `xingchiapi/gpt-6.1-sol` + `xhigh`，无嵌套 subagent/裸 worker。
+- 全量去重：启动 53 张实际 Issue（含关闭、fixed-in-dev、needs-human、#78 七项、#87），77 张历史 PR（4 开放）；建单前 Leader 再刷新所有状态 Issue/PR 并逐项比对。Open A 无新增，不造 fingerprint；Open B 唯一新指纹通过 `v4.mjs dedupe`（duplicate=false），本轮仅建 [Issue #131](https://github.com/qianxi-00/dsh-paper-workbench/issues/131)。与 #8 后端并发配置、#105 topics 别名、#126 UI 读取/偏好、#114 归档读取根因不同。
+
+| fingerprint | 状态 | 关联 | 摘要与证据边界 | 更新日期 |
+| --- | --- | --- | --- | --- |
+| `settings-ai-save-failure-overwritten-by-success` | OPEN | [#131](https://github.com/qianxi-00/dsh-paper-workbench/issues/131) | AI 设置三种写入均被隔离 config 原子写 ENOSPC 拒绝，UI 仍发布未提交并发值、关闭弹窗并提示完整成功；完整 app/原 DOM-VM+真实 API/store 72PASS/8FAIL，原 reader78PASS；独立冷读保留旧值，真实浏览器/DSH未验 | 2026-12-05 |
+
+### Open A：NO_NEW_FINDING（限定可靠性增量巡检）
+
+- 实际检查 `lib/db.js` 的 1057 条交错日志在 limit=1/2/7/300/1000 下完整分页、真实末尾300条、空owner拒绝、按论文清空、冷进程读写与单调序号；SQLite 真库与 JSON 真文件均通过。
+- 原公共 `zhpdf.status` 入口在 paused checkpoint 初始化单次 EIO 后可重试、保留身份和 checkpoint 字节；prepare 幂等、无任务 resume 拒绝均通过。内部 loading Promise 静态线索因公共入口可恢复而未报缺陷。
+- 新增 52 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors；原 db 专项27顶层、zhpdf-jobs专项6项均 exit0；不重复累加 db 子进程包装内部断言。八个业务进程全部 exit0。限定范围不代表全产品无缺陷。
+
+### Open B：NEW_FINDING（P2，单一设置失败控制流）
+
+- 固定 `assets/app/app.js:6178` 的 AI 保存 catch 只提示失败，随后 `:6180` 合入未提交 patch、`:6181` 关闭设置、`:6190` 无条件成功提示。`saveAiPatch` 三种请求正确抛错，后端原子写与缓存边界正确保留旧值。
+- 真实控件将并发10改23、普通storage link改copy；只对AI原子写注入ENOSPC，普通设置成功。实际 toast「设置已保存」、showSettings=false、localConcurrency=23，API/磁盘/新进程=10、storage=copy；重新开窗显示旧值。正常保存与第一步失败均为正常对照。
+- 新增72PASS/8FAIL/0SKIP，原reader78PASS；合计150PASS/8FAIL。PB_DB_ENGINE=sqlite/json只作环境对照（config.json设置非DB验收）；12业务/冷读进程全部产生结果。采集器exit0仅表示收齐预期缺陷，AI故障主探针每组9PASS/4FAIL/exit1。
+- 验收要求见 #131：保留失败与重试草稿、不发布未提交配置、已提交普通设置说明部分成功；解除故障可重试；保留兼容请求、合法范围与凭据边界；模型/温度和真实宿主另做动态验收。
+
+### 证据与未验边界
+
+- 仓外证据根：`C:/Users/15146/loop/dsh-paper-workbench/open-20261205T083000Z`。两路 `REPORT.md`、运行器、逐进程JSON及原始日志、完整性、参数和guard回执均已保存；事项134附报告。可离线运行各 `open-a/run-checks.mjs`、`open-b/run-checks.mjs`。
+- 最新实际参数：A rollout `rollout-2026-12-05T16-46-17-01a24561-f72f-7352-abcb-ac6d8c0be547.jsonl:44`，B rollout `rollout-2026-12-05T16-46-18-01a24561-f9bc-7823-b93f-cc8657cd8f48.jsonl:33`；二者指定model/xhigh，CLI0.174.0。
+- 未跑完整 npm test/posttest 或本轮六矩阵CI，未验真实浏览器/DSH、真实磁盘满/断电、跨进程并发写、用户文库、真实PDF质量、模型/OCR/Vault或外置SQL。A恢复仅paused checkpoint暂时读失败，B仅动态确证并发字段。合成故障不推导真实发生率。
+- 两路唯一guard均已释放且其他状态保留；Leader结束时释放自身guard。PR #123 最终QA/合入期间本轮仅外部保存草稿，保持滚动分支冻结；仅在唯一合入owner正式交付写入窗口后，由专属close Bot新chat追加。每日账本 PR 已有 #123，不重复新建。
+
+<!-- loop-open:open-20261205T093028Z -->
+
+## 2026-12-05 17:30 +08 Open（容量延期）
+
+- **轮次与固定基线**：`open-20261205T093028Z`，开轮 fetch 后锁定 `dev@99e856676057dd015b4204dc1c3a062907284ffa`；精确提交 CI run [47502536718](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47502536718) 的三系统 × Node 20/22 六项 check 均 completed/success。
+- **并发决定：DEFERRED_CAPACITY**。Leader 取得 guard 为5/6，Orca两次实时快照均显示5个working会话（3 close、1 close-release、1 leader），只余一个位置，无法并行启动两路。后续部分执行槽已释放而会话仍在working时，以实际并发的更保守值决定延期。本轮没有申请Open角色槽或启动open-a/open-b，不登记为NO_NEW_FINDING或策略INCOMPLETE，不更新模块巡检完成日期。
+- **去重资料与零建单**：归档54张全状态Issue（46 OPEN / 8 CLOSED；14张fixed-in-dev，needs-human标签当前0）完整正文与标签、开放PR125/127/130，以及dev与滚动分支a94c15f2d32f7c070d67eb7510de03209f3bc939两支open-ledger/LESSONS；两份账本内容一致、两份LESSONS内容一致。纳入#78全部七项、#87 fixed-in-dev、重复关闭#122、最近#131和已知#49执行阻塞。没有业务巡检或新候选，不注册占位fingerprint，本轮新增Issue 0张，既有Issue不变。
+- **账本与每日汇总**：PR [#123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 已于2026-12-05T09:06:45Z（北京时间17:06:45）合入dev，merge SHA与本轮基线相同；距离最近账本汇总不足24h，不新建每日PR。下一次最早在2026-12-06T09:06:45Z（北京时间12-06 17:06:45）且有新增内容时汇总。本轮延期段落交给16:30轮既有的专属close账本写入会话串行追加，保留其先前记录与其他所有文件；Leader须读回远端后才标记账本完成。两支LESSONS最高Seen=2，无Seen≥3晋升项。
+- **证据边界与接续**：本轮仅Leader状态/CI/资料核验，没有业务复现、业务修复或完整测试，不代表已检查出无问题；后续半点Open按当时容量和最新dev重新巡检。证据目录`~/loop/dsh-paper-workbench/open-20261205T093028Z/`；Leader chat b790c21c-b947-45b8-a898-dcf2b7bd29dd，Orca事项「17:30 Open 固定基线巡检与滚动账本同步」。本轮只释放本Leader槽，未创建Open worker槽；其他轮次guard/claim/worktree保留。
+
+<!-- loop-open:open-20261205T103035Z -->
+
+## 2026-12-05 18:30 Open（固定 dev@e94b0b24；双路 INCOMPLETE）
+
+- **基线与上下文**：开轮 fetch 固定唯一 `dev@e94b0b2424a57061ad0a9001b51989524cca4d95`，该精确提交六项 CI 均 completed/success。读取 dev 与 agent/loop-memory 两分支 `open-ledger.md` / `LESSONS.md`；初始 GitHub 快照含54张全状态业务 Issue（46 open / 8 closed）及77张全状态 PR，收口刷新为54张 Issue及78张 PR（开放132/130/127）。保留 CLOSED、fixed-in-dev、needs-human、#78七项、#87及在途修复的去重上下文。本轮没有完成可复现候选验收，不将上下文准备写成业务验证通过。
+- **专属会话与参数**：Open A 新 chat `ffa5a457-2022-419f-92eb-c580bf1d0c78` / 正式 question `msg_9031a4ba75f5`；Open B 新 chat `78fee68d-84f6-4186-a5cb-af3378dc6902` / question `msg_82ba1e2cae47`。两路显式 `codex / xingchiapi/gpt-6.1-sol / xhigh`，Leader 独立读回各自 rollout 第6行预检与第19行正式 turn_context，均符合 model/xhigh。仅通过专属 Bot 新会话执行，没有裸 worker 或嵌套 subagent。
+- **Open A：INCOMPLETE**。正式回合被 Codex 安全检查中止，未通过原 question 交付正式可核证报告。复制入库的恢复行为仅停留在未完成调研，不能据此认定新缺陷或正常通过。Leader 没有代跑其业务验证，也没有重复派发原任务。
+- **Open B：INCOMPLETE**。正式回合同样被 Codex 安全检查中止，未通过原 question 交付正式可核证报告。没有最终业务验证、完整性或去重报告，不据局部工具执行痕迹推断测试通过、无新增或源码未变。未重复派发原任务。
+- **中断证据与建单结论**：Leader 独立执行两路 `agent show` 均读到 `state=done`，`agent read` 均含同一原文：`Codex stopped this response after a safety check. Review your request and send again.`。两路按 INCOMPLETE 温和收尾；本轮新建 Issue 为0，没有经过验收的候选，不注册占位 fingerprint，不把未完成标为 NO_NEW_FINDING。
+- **账本与每日汇总**：仅向固定 `agent/loop-memory` 的本文件追加本轮行政记录，保留既有内容；最近每日汇总 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，距本轮不足24小时，不另建 dev 账本 PR。不因两路策略中断改写业务教训计数或晋升 AGENTS；无业务修复、全量测试、发布或其他队列收口。
+- **事项、证据与守卫**：Leader chat `d76bd24f-c8b6-4a2e-a863-d760b0192a26`，Orca事项「18:30 Open 巡检与账本同步」。证据目录 `C:/Users/15146/loop/dsh-paper-workbench/open-20261205T103035Z/`，含双分支记忆、Issue/PR原始快照、`baseline-checks.json`、`explicit-model-verification.json`、两路 `open-a/open-b-final-show/read.json` 及行政收口记录。Leader 收口重新取得 guard 时登记总数为6/6；核实两路均done后仅释放本轮A/B预留槽，回执均ok/released=true，释放后3/6，其他轮次槽未动。Leader 自身槽在远端账本核验与最终收口时释放。上述数字为登记守卫计数，不把并发变化推断成全部任务完成。
+
+<!-- loop-open:open-20261205T113000Z -->
+
+## 2026-12-05 19:30 +08 Open（容量延期）
+
+- **轮次与基线**：`open-20261205T113000Z`，Leader chat `256fa013-928e-4e8c-a4d0-e0a01ebdfa90`。fetch 后固定 `dev@e94b0b2424a57061ad0a9001b51989524cca4d95` / tree `207670e234103c8d82e82eb372474f68893b6767`；[原生 CI 47508923354](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47508923354) 六项均 completed/success。主 checkout tracked/untracked status 为空。
+- **并发决定：DEFERRED_CAPACITY**。本轮 Leader guard 成功时登记 5/6，包含既有两个 Close Dev、接管 Leader 和 Close QA；11:35:50Z 复查仍为 5/6，最多只剩一个槽位，无法同时启动两路。未抢占或释放其他轮次槽位，未申请 Open A/B 槽、未启动 Bot chat/裸 worker/subagent。本轮状态不是 NO_NEW_FINDING 或策略 INCOMPLETE，没有业务巡检，也不更新模块巡检完成日期。
+- **去重上下文与零建单**：归档 GitHub 全部55张业务 Issue（47 OPEN / 8 CLOSED，15张 fixed-in-dev，needs-human 当前0）完整正文与标签、79张全状态 PR（4张 OPEN：127/130/132/133），以及 dev 与滚动分支 `68c045418245ea1c6af62034fa6d606e258225ee` 两支 open-ledger/LESSONS。包含 #78 七项、#87、重复关闭 #122、新近 #134 和既有 #49 执行阻塞；没有新候选或经过验收的结论，不调用 dedupe 登记占位 fingerprint，新 Issue 0张。上一轮双路 INCOMPLETE 维持原记录，没有重试其原任务或将局部输出当完成报告。
+- **账本与每日汇总**：仅在固定 `agent/loop-memory` 追加本轮行政记录并保留原有字节与其他文件。最近每日 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z`（北京时间17:06:45）合入，merge SHA `99e856676057dd015b4204dc1c3a062907284ffa`；不足24h，不提新 dev 账本 PR。下次最早 `2026-12-06T09:06:45Z` 且有新增记录时汇总。两支 LESSONS 最高 Seen=2，没有 Seen>=3 晋升项。
+- **证据与后续**：原始资料、六 CI、并发决定和远端追加核验保存于 `~/loop/dsh-paper-workbench/open-20261205T113000Z/`，关联 Orca「19:30 Open 固定基线巡检与防重账本收口」。Leader 未写业务代码或跑完整测试；既有开发/QA/发布仍由原 owner 处理。本轮收口仅释放本 Leader session，A/B 未创建任何槽位；现有半点 Open 下轮按新容量和最新 dev 重新判断。行政归档完成不代表业务巡检完成。
+
+<!-- loop-open:open-20261205T123058Z -->
+
+## 2026-12-05 20:30 +08 Open（两项独立 P2，合并登记 #137）
+
+- **固定基线**：开轮 fetch 后锁定 `dev@1f182e493c28f2e4e30333c9d054c7e295b6b463` / tree `824560cad7b78b619d21ed152a00711a2486f1b3`。[原生 CI 47518511773](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47518511773) 六项 completed/success；最终远端 dev 仍为该 SHA。业务证据仅绑定固定提交。两 Bot 用仓外 git archive 副本，各自228/228跟踪源码匹配固定 Git blob；主 checkout 保持 `dev@e7680bfa7b774e6ac17b2f4d3ba938b6deaffa79`、干净，不能将主 checkout HEAD 误称测试基线。
+- **容量与专属派发**：初核含 Leader 为5/6，后降至actual4才显式新开A/B预检chat；预留守卫通过后A正式question先发。B正式派发前actual重回6/6，因此暂缓；A完成且容量恢复后才发送B，最终收齐两路正式回邮。初期 DEFERRED_CAPACITY 是预检阶段判断，不是本轮最终结果；没有并行余量时未强行同时派发。A chat `e68cfe46-d2ba-4ed8-a0f1-5b361467aa80` / question `msg_5a539ff9d7d9` / reply `msg_0465fbf70314`；B chat `a0448613-b756-4731-baf1-c92a5285e4da` / question `msg_5df8fcb918b4` / reply `msg_6eed636df700`。Leader 独立回读两个 rollout 第6与19行，预检和正式 turn_context 均 `codex / xingchiapi/gpt-6.1-sol / xhigh`；无裸worker或嵌套subagent。一次并发守卫争锁只导致未发送B，串行复核成功后仍因actual6暂缓，未重复发question。
+- **Open A：NEW_FINDING / P2**。指纹 `zhpdf-pause-before-child-start-return-leaves-owned-translation-running`。中文版自有补译在配置读取或首次断点写入尚未返回时暂停，父任务持久化paused但自有子任务未暂停，随后写真实译文并done。两个窗口各两次独立进程复现、两进程冷读；有效87PASS/12FAIL/0SKIP/0fixtureErrors，11个业务进程，四个复现进程exit1，其余exit0。12红断言均同一ownership交接根因，非12个问题。晚些暂停/继续、独立翻译、完整生成和原zhpdf6项/translate12项通过。初次夹具语法错误发生在业务前，原日志保留、不计有效结果。只动态执行真实manager/store，doc/AI/PDF依赖为合成；未证真实收费、文库损失、真实UI/外部服务或崩溃恢复。与#12、#114、#124及既有glossary阶段暂停不同。
+- **Open B：NEW_FINDING / P2**。指纹 `feed-selected-topic-filter-survives-disable-delete`。当前订阅被停用/删除且设置正确落盘后，前端仍保留旧topicFilter，继续显示已停用主题或报“未找到主题”；剩余启用项不显示，点击全部订阅恢复。原版DOM事件+真实本地API/Feed、合成provider；专项15PASS/7FAIL/exit1，原Feed22PASS与reader94PASS/exit0，总131PASS/7FAIL，真实联网0。正常有效筛选、停用无关主题、未知ID/非法source拒绝与手工恢复通过。早期夹具接线/异步等待错误原件保留，不计产品缺陷。与#105关键词保存、#131 AI失败提示、#8并发配置不同；不改写显式主题查询的后端契约。未验真实浏览器/DSH/公网源、其他OS/Node与线上发生率。
+- **全量去重与唯一建单**：初始56张Issue/79张PR，最终在线刷新56张Issue（48OPEN/8CLOSED、16张fixed-in-dev、needs-human为0）/80张PR（开放130/132/133/136）；另读近邻8/12/78/87/105/114/124/131的全部5条评论。两支open-ledger/LESSONS、#78七项、#87和重复关闭#122均纳入；两新指纹不存在，`v4.mjs dedupe`各返回duplicate=false。仅由Leader创建 **1张**合并 [Issue #137](https://github.com/qianxi-00/dsh-paper-workbench/issues/137)，分别保留A/B影响、复现、正常对照、验收条件及源码夹具；单次create成功后精确GET，标题/正文逐字一致。Issue为OPEN且尚未修复；本轮不更改其他Issue/PR状态、不执行开发/QA/发布。指纹引擎先登记、不可覆盖的记录issue字段为空，权威Issue映射以本账本及GitHub为准。
+
+| fingerprint | 状态 | Issue | 本轮实际覆盖 |
+| --- | --- | --- | --- |
+| `zhpdf-pause-before-child-start-return-leaves-owned-translation-running` | OPEN / P2 | [#137 / A](https://github.com/qianxi-00/dsh-paper-workbench/issues/137) | `lib/zhpdf-jobs.js`父子启动ownership交接；`lib/translate-jobs.js`配置/首次断点暂停窗口，合成依赖+真实存储，冷读与正常对照 |
+| `feed-selected-topic-filter-survives-disable-delete` | OPEN / P2 | [#137 / B](https://github.com/qianxi-00/dsh-paper-workbench/issues/137) | `assets/app/app.js`设置保存/订阅导航/Feed筛选与真实settings/search.latest API；停用、删除、正常筛选及恢复，DOM/VM未外推真宿主 |
+
+- **账本与教训**：仅在固定 `agent/loop-memory` 的本文件追加本轮结果并保留原始字节，不覆盖LESSONS或其他文件。最近每日[PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123)于`2026-12-05T09:06:45Z`合入，merge `99e856676057dd015b4204dc1c3a062907284ffa`；不足24h，不提新dev账本PR。最早下一次汇总为`2026-12-06T09:06:45Z`且有新增时。两支LESSONS最高Seen=2，没有Seen>=3晋升项；本轮调研不自行增加修复教训计数。
+- **证据与守卫**：Leader chat `0f2e8975-3853-4976-9e9c-4332255b2033`，Orca事项「20:30 Open 固定基线巡检与防重账本归档」。目录`C:/Users/15146/loop/dsh-paper-workbench/open-20261205T123058Z/`含完整A/B报告、原始结果/退出码、初末Issue/PR/双分支记忆、近邻评论、实际参数核验、建单逐字回读和远端账本CAS核验。A/B均经agent show确认done后释放各自预留槽；Leader槽在远端账本核验及最终事项收口时释放，其他轮次守卫/claim/worktree不动。Leader只核对资料、源调用链、去重建单和账本，不代写业务代码、不跑完整测试。本轮无策略INCOMPLETE；既有INCOMPLETE原任务未重试。
+
+
+<!-- loop-open:open-20261205T133059Z -->
+
+## 2026-12-05 21:30 +08 Open（容量延期）
+
+- **固定基线**：本轮 fetch 后锁定 `dev@1f182e493c28f2e4e30333c9d054c7e295b6b463`；[原生 CI 47518511773](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47518511773) 六项 completed/success。后续行政 fetch 不改变本轮固定 SHA。
+- **并发决定：DEFERRED_CAPACITY**。初次守卫及两次实时复查均为 5/6，只剩一个槽位，不足以同时派发 open-a/open-b；既有 Close Dev、两路独立 QA 及其他 Leader 槽不抢占。本轮 A/B 均未启动，未创建 worker 槽或占位 fingerprint，业务巡检未执行；不能记作 NO_NEW_FINDING、策略 INCOMPLETE 或已完成模块巡检。
+- **去重上下文与零建单**：归档全部 57 张业务 Issue（49 OPEN / 8 CLOSED）完整正文及标签、80 张全状态 PR（4 OPEN：130/132/133/136），以及固定 dev 与滚动分支 `23aa687058585d7efb8151d1049f701cacca00d8` 两支 open-ledger/LESSONS。包含 fixed-in-dev/needs-human、#78 七项、#87、重复关闭 #122 及上一轮新建 #137 的两项指纹；无新候选，不调用 dedupe 创建记录，新 Issue 0 张。既有 INCOMPLETE 原任务未重试。
+- **账本与每日汇总**：只在固定 `agent/loop-memory` 本文件追加行政记录，保留所有原字节，不改其他文件。最近每日 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z`（北京时间17:06:45）合入，不足24h；本轮不提 dev 账本 PR。下一次最早 `2026-12-06T09:06:45Z` 且有新增内容时汇总。两支教训最高 Seen=2，无 Seen>=3 晋升项。
+- **证据与后续**：Leader chat `6599b5db-55b3-4627-9910-f6a8e8ee021d`，Orca「21:30 Open 固定基线巡检与防重账本收口」。证据保存在 `~/loop/dsh-paper-workbench/open-20261205T133059Z/`，含固定基线、完整Issue/PR、双分支记忆、CI、并发决定及远端账本逐字核验。Leader 未写业务代码或跑完整测试；本轮结束仅释放自己的守卫，A/B 没有槽位可释放；下一半点 Open 按当时容量与最新 dev 判断。行政归档不代表完成业务巡检。
+
+
+## 2026-12-05 22:30 +08 Open（两路 INCOMPLETE）
+
+- **轮次与固定基线**：`open-20261205T143059Z`，Leader chat `a9fe3459-5973-40aa-a550-b7ac80223c30`，父事项「22:30 Open 固定基线巡检与防重账本收口」。fetch 后固定 `dev@9eb02d2ccf39bcd2ebe6c345b517385bad35dbbd` / tree `e5598e96418b3155b008085dda4806fb4703984a`；[CI 47527346179](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47527346179) 的六个原生 OS/Node 作业均 completed/success。最终在线复查 dev 仍为该 SHA，主 checkout 的 tracked/untracked status 为空。
+- **并发与模型取证**：Leader 守卫最初 5/6，正式派发前容量降至4/6；分别登记 Open A 5/6、Open B 6/6 后，通过各专属 Bot 的 folder workspace 显式 `agent launch --agent codex --model xingchiapi/gpt-6.1-sol --effort xhigh --surface chat` 新开会话。A chat `35cb5d61-8f47-4aea-8fc3-10f3f5b6c686`、B chat `65f8aefd-c991-4465-958e-0a724501976a`；Leader 独立读回两路实际 rollout，预检第6行与正式回合分别第40/38行均为指定 model 和 effort=xhigh。正式 question 为 A `msg_fcfb84d1baf4`、B `msg_66eb2fd43863`，不凭静态配置认定实际参数。
+- **Open A：INCOMPLETE**。正式任务是“防御性单元测试 / 边界一致性校验”，限定隔离合成数据与正常/预期拒绝对照，优先文献元数据保真；确认仓库没有 BibTeX/RIS 公开导出入口后，局部检查公开 `library.update` 元数据契约。会话于 `2026-12-05T14:49:10.167Z` 被 `cyber_policy` 中断，未通过正式 question 交回完整可核证报告。保留已有局部只读事实、夹具和进程记录；不据局部输出判断专项通过、缺陷成立、源码终态或完成整个模块巡检，不接受其为新增候选。
+- **Open B：INCOMPLETE**。同一固定基线、同样的防御性单元测试 / 边界一致性校验范围，局部检查文库列表刷新与分类保存后的可见性/操作对象一致性；会话于 `2026-12-05T14:47:00.085Z` 被 `cyber_policy` 中断，未交回正式可核证报告。保留局部只读记录，不将中途构想或进程结果补写为可复现缺陷，不把未完成标作 NO_NEW_FINDING。
+- **中断证据与零建单**：Leader 独立 `agent show` 两路均为 `done`；`agent read` 均含原文 `Codex stopped this response after a safety check. Review your request and send again.`；实际 rollout 的 task_complete 错误位于 A第162行、B第173行。本轮未重复派发或改写重试原任务，也未代写业务修复或运行完整测试。没有经过验收的候选，不调用 dedupe 注册占位 fingerprint；新 Issue 为0，不凑单，不更新模块深度巡检完成日期。
+- **最终去重上下文**：归档最终在线全部57张业务 Issue（49 OPEN / 8 CLOSED，17张 fixed-in-dev，needs-human=0）完整正文与标签、81张全状态 PR（4 OPEN：138/136/133/132），以及 dev 与滚动分支 `28d2271b1cb5cd562131655622b124d68beae150` 的 open-ledger/LESSONS。上下文包含 #78 全部七项、#87、重复关闭 #122、新近 #137 两项指纹及在途修复；最终新增 PR138 已纳入资料，没有可用于建单的正式新发现。
+- **滚动账本与每日汇总**：仅向固定 `agent/loop-memory` 的本文件追加本轮行政记录，保留原有字节和其他文件。最近每日 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，距本轮不足24小时，不另建 dev 账本 PR；最早 `2026-12-06T09:06:45Z`（北京时间次日17:06:45）且有新增记录时再汇总。dev与滚动分支 LESSONS 最高 Seen 均为2，没有 Seen>=3 晋升项，不因本次策略中断改写教训计数。
+- **证据与守卫**：证据目录 `C:/Users/15146/loop/dsh-paper-workbench/open-20261205T143059Z/` 保存初末 GitHub 与双分支记忆、精确六CI、两路实际模型/错误取证、正式派发任务及收据、两路最终 show/read 和账本追加/远端读回凭据。两路确认停止后已释放各自本轮预留槽；Leader 槽在远端账本验证后释放。本轮以 INCOMPLETE 如实归档，其他轮次守卫、claim、PR、发布通道与工作区保持原有归属。
+
+## 2026-12-05 23:30 Open：两条限定路径 NO_NEW_FINDING，零新增
+
+- **轮次与固定基线**：`open-20261205T153242Z`；Leader chat `4916562f-c658-403c-9b12-7f1cc5fa1a88`，父事项173。源码固定 `dev@15fced7853370910bf301c9da97bd8c336b840a1`，tree `a20edfa29051d6bc5c712067ec48386bafbf7557`；开轮记忆固定 `agent/loop-memory@4897bf34fc0a37b318b9deb3b1b9eb13abd01ce8`。收口时远端dev仍为该SHA，精确 [CI 47536762044](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47536762044) 已完成，macOS/Windows/Ubuntu × Node20/22六项全部success。主checkout自身HEAD与研究基线不同，实际验证仅在固定git archive副本进行，不混用工作树结果。
+- **专属Bot与并发**：开轮守卫3/6，预留Open A后4/6、Open B后5/6；经各专属Bot folder workspace显式新开chat，统一codex / `xingchiapi/gpt-6.1-sol` / xhigh，无裸worker或嵌套subagent。A chat `deb2303d-2338-4725-bc8b-d486552e0460`、正式question `msg_0a11de683c9c`；B chat `a52e261a-91a2-4517-bcf3-feab8d8f7ed0`、question `msg_14a73d9da8d4`。Leader独立核验实际rollout：A正式任务在初始活跃xhigh回合内送达，仅一条turn_context；B预检与正式回合两条turn_context均为指定模型/xhigh。不靠静态配置或要求虚构第二条context。
+- **Open A：NO_NEW_FINDING，限定手工研读笔记本地持久化**。真实未修改createApi→store→db-backend→db，SQLite与强制JSON两种引擎，保存/批量/删除/清空按论文隔离、无效必填项拒绝、同进程8个独立保存，以及JSON合成rename提交失败后权威字节/内存不变与恢复重试均符合预期；两种引擎分别用独立冷进程逐字段核验。四进程合计168 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors，均exit0。合成故障不代表真实满盘或SQLite底层故障；未验跨进程并发、断电、PG/MySQL、真实宿主/用户数据。报告/可运行夹具在证据目录a/，命令 `node a/run-notes.mjs`（以本轮证据目录为cwd）。
+- **Open B：NO_NEW_FINDING，限定目录面板分隔条正常与边界输入**。完整未修改app.js配合原仓DOM/VM平台，16用例、70有效断言全通过，0 FAIL / 0 SKIP / 0 fixtureErrors，进程exit0；方向键/Home/End、主键拖动、双击恢复200、160–420限幅、低于120收起及按钮恢复、同源合成本地状态重开均符合限定预期，不支持输入按契约忽略。ui.set只验transport参数，不代表真实后端落盘；未验真浏览器/DSH、辅助技术播报、真实pointer capture/cancel/blur异步时序与其他平台。报告/夹具在b/，命令 `node b/run.mjs`。
+- **独立证据复核**：两路正常/预期拒绝或忽略对照、原始断言与进程结果、快照前后记录齐；Leader再次逐文件对比固定Git tree，两路各228/228源文件Git blob匹配。全部合成数据位于仓外隔离目录；未跑完整npm test，未改业务源文件。未重试上一轮library.update元数据、文库刷新/分类保存两项INCOMPLETE任务，也未将未测路径标为模块完成。
+- **全量去重与零建单**：最终在线归档全部57张业务Issue（49 OPEN / 8 CLOSED，fixed-in-dev18，needs-human0）完整正文/标签、82张全状态PR（4 OPEN：139/138/136/133），以及dev/滚动分支两份open-ledger和两份LESSONS。包括#78全部七项、#87、重复关闭#122→#121/A、#137两项与在途修复；两路均无新候选、fingerprint=null，不登记占位指纹、不创建Issue或重复补证据。本轮零新增只描述上述两条有限路径，不代表项目或模块无缺陷。
+- **滚动账本与每日汇总**：本次只在固定`agent/loop-memory`追加本记录，保留原文件字节和其他文件。最近每日PR #123于`2026-12-05T09:06:45Z`合入，收口核验距其约6.69小时，不另提dev账本PR；最早`2026-12-06T09:06:45Z`（北京时间12月6日17:06:45）且有新增内容时再汇总。两支LESSONS最高Seen均为2，没有Seen>=3需晋升AGENTS的条目。
+- **证据与守卫**：证据根`C:/Users/15146/loop/dsh-paper-workbench/open-20261205T153242Z/`；含两路完整正式任务/收据/报告、初末GitHub与双支记忆、`leader-final-audit.json`、精确CI与模型取证、滚动账本提交/远端逐字节读回凭据。A/B已分别释放本轮预留槽，原生回执及读回齐；Leader在远端账本校验后释放自己的槽并核对本轮三槽均不再存在。其他轮次的守卫、claim、PR和发布通道按原归属保留。
+
+
+## 2026-12-06 00:30 +08 Open（两路限定检查无新增）
+
+- **轮次与固定基线**：`open-20261205T163100Z`；Leader chat `58556ddc-3556-4e04-89d1-94865b278dfc`，父事项178。固定 `dev@15fced7853370910bf301c9da97bd8c336b840a1` / tree `a20edfa29051d6bc5c712067ec48386bafbf7557`；开轮滚动记忆 `823065d9cac1d5dcde195bd52d1e355d84e4a81c`。最终在线复查dev仍为固定SHA；[CI 47536762044](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47536762044) 六个OS/Node作业均completed/success。主checkout为较新本地HEAD `e7680bfa7b774e6ac17b2f4d3ba938b6deaffa79`，前后干净；研究仅使用固定git archive仓外副本。
+- **专属Bot与并发**：Leader守卫4/6，预留A后5/6、B后6/6；从各专属Bot folder workspace显式 `agent launch --agent codex --model xingchiapi/gpt-6.1-sol --effort xhigh --surface chat` 新开会话，无裸worker或嵌套subagent。A chat `ab3aa55d-5e6f-4a7b-8da4-b8f21806d4a5` / question `msg_5e36dc356445`；B chat `d6685190-40b7-4290-bd85-1206b28a7d79` / question `msg_9aa48c25c3b1`。预检与正式回合实际turn_context均已核验指定模型/xhigh及对应Bot home；Leader等待两路期间释放自身槽，收口前重新guard。
+- **Open A：NO_NEW_FINDING，限定Markdown导出及读取失败恢复**。真实未修改paper.exportMarkdown→doc/store/db，SQLite和JSON各warm43/cold7断言，四进程合计100 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors，均exit0、网络/子进程尝试均0。正常正文、译文、研读/旧高亮笔记、空可选材料、includeTrans:false以及独立冷读通过；合成EIO/EACCES与非法JSON均到达故障点、拒绝返回部分归档，恢复重试内容一致且原数据不变。已排除#114/B及其已合入修复，未登记重复指纹。首次5个失败源于夹具误用引擎常量、段落键和API参数，原脚本/日志保留，只修夹具后通过。命令 `node open-a/run.mjs`；不代表真实OS权限/磁盘故障、真实DSH/浏览器下载、PG/MySQL或完整npm测试验收。
+- **Open B：NO_NEW_FINDING，限定在线检索分页及状态一致性**。完整未修改app.js的DOM/VM与真实searchOnlinePage配合合成fetchImpl响应，新增9用例、62有效断言全通过，0 FAIL / 0 SKIP / 0 fixtureErrors；原Feed缓存专项7叶用例+1父测试（Node pass8）通过，两最终子进程exit0。正常25条10/10/5翻页、部分来源失败重试原page、旧成功/失败及返回Feed后迟到结果忽略、错误后重提、空白查询、合法游标绑定的预期拒绝/正常续页和不落盘符合限定预期。新增探针真实网络尝试0。首次新增探针8PASS/1FAIL为夹具未等待真实arXiv礼貌队列，只修await后9/9通过；原分页大专项60000ms运行器SIGTERM/ETIMEDOUT，仅输出5条PASS，明确INCOMPLETE、不计通过、不当作产品发现。命令 `node open-b/run-search.mjs`；未验真实DSH/浏览器、公网服务、HTTP路由、真实用户文库/Vault/外置DB或完整npm测试。
+- **Leader独立复核与全量去重**：最终在线归档全部57张业务Issue（49 OPEN / 8 CLOSED，fixed-in-dev18，needs-human0）、83张全状态PR（5 OPEN：140/139/138/136/133）、40条完整Issue/PR评论及dev/agent-loop-memory两支ledger/LESSONS。覆盖#78全部7项、#87、重复关闭#122、#114、#21、#121/#137和在途修复；未恢复历史策略中断任务。Leader逐文件重新计算两路快照Git blob，各228/228匹配；核对机器结果、正式回合模型、正常对照及首次失败/超时边界。两路fingerprint=null，新候选0、新Issue0；不调用dedupe登记占位指纹、不凑单。本结论仅限两条已完成检查，不代表模块或项目无缺陷。
+- **滚动账本与每日汇总**：仅向固定`agent/loop-memory`追加本段，保留全部旧字节及其他文件，经常规非force push与远端逐字节读回核验。最近每日账本PR #123于`2026-12-05T09:06:45Z`合入，收口时未满24h，不另建dev汇总PR；最早`2026-12-06T09:06:45Z`（北京时间12月6日17:06:45）且有新增内容时再汇总。双分支LESSONS最高Seen均为2，无需晋升AGENTS规则。
+- **证据与守卫**：证据根 `C:/Users/15146/loop/dsh-paper-workbench/open-20261205T163100Z/`；含open-a/open-b报告、机器结果、原始日志/首次错误、身份/模型/去重证据、`leader-final-audit.json`及账本远端核验回执。A/B已分别仅释放本轮预留guard并保存回执；Leader远端核验后释放自身槽，三槽最终读回与其他轮次守卫/claim保护结果另存本轮证据目录。不操作其他轮次PR或发布通道。
+
+
+## 2026-12-06 01:30 +08 Open（两项独立 P2，合并一单）
+
+- **轮次与基线**：`open-20261205T173201Z`；Leader chat `dffb463e-78d6-4df4-87c5-13c03c47a91b`，Orca「01:30 Open 双路巡检与滚动账本归档」。fetch 后固定唯一 `dev@15fced7853370910bf301c9da97bd8c336b840a1` / tree `a20edfa29051d6bc5c712067ec48386bafbf7557`；该精确 SHA 六项 OS/Node CI 均 completed/success。收口观察到最新 dev 已为 `55d4c0d98dde8e2d123a4c1f3fb41bc60da41203`，差异仅发布候选 CLI/专项及 LESSONS，app.js、obsidian.js、index.js、store.js 均未变；没有把新 SHA 当作测试基线。
+- **并发与参数**：Leader 首次 guard 4/6，Open A 5/6、Open B 6/6；各 Bot folder workspace 显式 agent launch 新 chat。A chat `9301c61c-6777-4812-a96a-1efdc9b9346d` / question `msg_dda8099f5db1`，B chat `5d4dfcf5-1227-4bb3-b6e7-7279ce6acd73` / question `msg_d29ac7a022e1`。Leader 独立读回实际 rollout 预检各第6行、正式回合 A第59/B第49行，均 codex + xingchiapi/gpt-6.1-sol + xhigh，无嵌套 agent。等待期间释放 Leader 槽，收口前重新 guard；两执行 Bot 仅释放本轮各自预留槽，Leader 最终收口后释放自身槽。
+- **Open A：NEW_FINDING / P2**，`obsidian-managed-report-h2-blocks-serial-update`，并入 [#142/A](https://github.com/qianxi-00/dsh-paper-workbench/issues/142)。真实未修改 vault.upsert 先接受含 H2 的 Markdown 全文，但后续相同同步误报 skipped，仅修订报告返回 changed:false；同时补 frontmatter 虽字段成功，报告仍旧。sectionEnd 在报告内 H2 提前终止，找不到同一受管区 END。LF 与 BOM/CRLF 两个最终进程各17 PASS/5 FAIL，原 Obsidian 专项25 PASS/0 FAIL，合计59 PASS/10 FAIL/0 SKIP/0有效夹具错误；十红同一根因。普通/H3报告、人工无标记同名小节预期跳过、未知 frontmatter/注释/用户文字、串行字段与紧邻前像备份等对照通过。初次 Windows --import 盘符路径导致3进程在业务加载前失败，单列3个历史夹具错误，只修仓外运行器为file URL，原日志保留。返回值有 skipped，不声称静默删数据或真实界面必报成功；未验真DSH/Obsidian、工具完整execute、复杂任意Markdown/YAML或全npm测试。
+- **Open B：NEW_FINDING / P2**，`reader-page-input-fractional-page-persists-without-visible-target`，并入 [#142/B](https://github.com/qianxi-00/dsh-paper-workbench/issues/142)。完整未改 app.js + 原仓 DOM/VM 合成六页文档，输入2.5后 state/input/状态栏、pdf.text pages、reader-state 与 library.update lastReadPage 均成小数，无对应页节点；前后页沿3.5/2.5导航。真实元信息存储写入2.5，新Node冷读与重开仍2.5；触发真实观察器后可见页修回1而保存值仍2.5，输入整数4恢复。最终导航115 PASS/7 FAIL，独立确认同值（不重复计覆盖）；真实存储3 PASS/5 FAIL，原reader专项102 PASS/0 FAIL，10个Node冷读子进程均exit0。整数3/4、既定空白/非数值降级、越界限幅、首末页禁用、native入口整数拒绝等对照通过。首次history.record夹具缺回执的warning及报告空管道缺before.txt错误均保留并分开说明；最终测试fixtureErrors0。VM几何不替代真实浏览器视口、blur/Enter或观察器时序，未验真实DSH/PDF/OCR/公网/外置DB或全npm测试。
+- **Leader最终复核与去重**：在线完整57张业务Issue（49 OPEN/8 CLOSED，fixed-in-dev18、needs-human0）、84张全状态PR（5 OPEN）、40条Issue/PR评论与两分支ledger/LESSONS。#78七项、#87、#22首次并发创建、#26工作区marker、#109/B、#128、#121/B及在途PR均非同根因；两候选互相独立。Leader 重算两路固定源码各228/228 Git blob无差异；交付manifest A13项/B21项SHA256一致。仅 Leader 创建唯一合并Issue [#142](https://github.com/qianxi-00/dsh-paper-workbench/issues/142)，36513字符正文精确读回；两个fingerprint均以该issue登记v4 REPORTED，未建第二单。
+- **滚动账本与每日汇总**：本次仅更新固定 `agent/loop-memory` 的本文件：活跃表新增两行并追加本段，其余原有字节保留。父提交 `eb36f6b5d3693a22357f6c79881de6dd1f91d0c5`；提交后独立读取远端逐字节校验并检查仅一文件变动。最近账本PR #123于`2026-12-05T09:06:45Z`合入，未满24h，不提dev汇总PR；最早`2026-12-06T09:06:45Z`（北京时间12月6日17:06:45）且有新增内容时再汇总。双分支LESSONS最高Seen2，不需晋升AGENTS。
+- **证据与收尾**：`C:/Users/15146/loop/dsh-paper-workbench/open-20261205T173201Z/`，含双路REPORT/result/夹具/全部有效及历史日志、固定源码、manifest、正式回邮、Leader在线快照/模型与完整性审计、Issue精确读回和账本远端回执。两路有效测试网络及不允许的外部进程尝试均0（Node层拦截证据，不冒充OS沙箱）。主仓跟踪状态干净，未改业务源码、未运行完整测试、未操作其他轮次claim/merge-lock/checkpoint/发布通道；只释放本轮三槽，最终状态另存证据目录。
+
+<!-- loop-open:open-20261205T1830Z -->
+
+## 2026-12-06 02:30 +08 Open（容量延期）
+
+- **固定基线与 CI**：fetch 后固定唯一 `dev@55d4c0d98dde8e2d123a4c1f3fb41bc60da41203`，精确 SHA 六项 CI 均 completed/success，run `47550115184`；后续 dev 漂移不改变本轮基线。
+- **容量决定：DEFERRED_CAPACITY**。Leader 初始 guard 通过为3/6；准备资料期间其他轮次新增执行槽，Open A 预留时达到6/6，Open B guard 返回 `Concurrency cap reached (6/6); deferring open-b to protect upstream 10-session limit`。两路均未启动，已释放未使用的 A 预留槽；不将容量延期登记为 NO_NEW_FINDING 或策略 INCOMPLETE，也不更新业务模块巡检完成日期。随后专属 close Bot 以 close-dev 角色守卫通过，独立新 chat 仅追加本行政账本记录。
+- **全量去重资料与建单**：已读取58张全状态业务 Issue（50 open/8 closed；19张 fixed-in-dev，needs-human 为0）完整正文/标签及全部 PR（开放136/138/139/140/141），并读取 dev 与 agent/loop-memory 两分支的 open-ledger.md / LESSONS.md。纳入 #78 七项、#87、重复关闭 #122、最近 #142 及在途修复。没有开展两路业务巡检、没有候选；新建 Issue 0，不注册占位 fingerprint。
+- **账本汇总**：最近每日账本 PR #123 于 `2026-12-05T09:06:45Z` 合入，未满24h，本轮不提汇总 PR；最早 `2026-12-06T09:06:45Z`（北京时间12月6日17:06:45）且有新增内容时再汇总。双分支 LESSONS 最高 Seen=2，无需晋升 AGENTS。
+- **证据与边界**：Leader chat `8d807124-7be6-42a8-8238-c3af846a68ab`，事项「02:30 Open 巡检、去重与滚动账本」。证据目录 `C:/Users/15146/loop/dsh-paper-workbench/open-20261205T1830Z/`。本轮只做状态排查、资料与行政账本同步，没有业务复现、源码修复、完整测试或发布；其他轮次的 claim、merge-lock、checkpoint 和工作区均未接管。只释放本轮守卫，后续半点按当时容量和最新 dev 重新巡检。
+
+
+## 2026-12-06 03:30 +08 Open（研读笔记限定检查通过，已选论文移出后综述数量不一致）
+
+- **轮次与固定基线**：`open-20261205T1930Z`；Leader chat `7980e500-4255-4e7d-a2b4-392f85a29f2d`，父事项197。固定 `dev@55d4c0d98dde8e2d123a4c1f3fb41bc60da41203` / tree `4a957411a8c8d9cf5ce53124eb76ee68b42ee62c`，精确SHA的六项CI均completed/success。开轮滚动分支 `a2a1bccb6778e35c170a76429a8508ab3f2a7cf9`；主checkout为 `e7680bfa7b774e6ac17b2f4d3ba938b6deaffa79`，各路仅使用固定archive仓外副本，不把主checkout当作该固定SHA。
+- **专属Bot与并发**：Leader守卫4/6，预留A后5/6、B后6/6；从对应Bot folder显式launch新chat，实际turn_context均为codex / `xingchiapi/gpt-6.1-sol` / xhigh，无裸worker或嵌套subagent。A chat `5b123533-5a0c-4c65-af56-163c3e42b430` / question `msg_31ab1ddf6d11`；B chat `e49543d9-7380-4940-8b8a-4b0a38e16035` / question `msg_44722c8eadda`。两路正式结果及各自guard释放回执已收齐。
+- **Open A：NO_NEW_FINDING，限定研读笔记状态一致性**。真实未修改createApi→store→db-backend→db，SQLite/JSON保存、编辑、删除、清空、跨篇隔离及独立新进程全字段读回通过；JSON冷启动合成EIO/EACCES/非法JSON各重复两次，list/save/delete/clear均拒绝且原字节不变，解除后可恢复读取和保存。四业务进程合计116 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors，均exit0，其中8项为零网络/业务子进程尝试计数。228/228源码blob前后匹配。新候选0，不注册占位指纹；不代表整个笔记模块或完整测试集无缺陷。
+- **Open B：NEW_FINDING / P2**。指纹 `library-remove-leaves-dead-picked-ids-compare-count-mismatch`。A/B已选后正常顺序移出A，真实API和页面均仅剩B，但picked仍含A/B、按钮仍显示“对比综述 (2)”，点击被正常最少数量校验拒绝；A/B/C减A显示3但实际仅提交B/C。两个完整运行均38 PASS / 7 FAIL / 0 fixtureErrors、业务与包装器exit1，每次包含三组全新夹具顺序重复，不累加重复覆盖。七失败均为同根因；取消/失败/未选项移出/有效ID校验对照通过。原版DOM/VM+真实library API与临时合成数据，源码前后228/228 blob匹配。产品尚未修复，无论文数据丢失或已移出ID发往模型证据。
+- **Leader独立去重与唯一建单**：创建 [#144](https://github.com/qianxi-00/dsh-paper-workbench/issues/144)，正文20931字符，含三个原始可运行检查脚本，创建成功URL直接解析后精确点读一致；`v4.mjs dedupe`回执duplicate=false并绑定issue144。建单前刷新58张全状态业务Issue、85张PR、40条评论及两支四份记忆，共187份/902638字符；含fixed-in-dev/needs-human/关闭项。#129为移出等待时切篇回包清空当前论文，本项无延迟和切篇、只涉及picked失效清理；#137/B为订阅topicFilter；#124/PR139为后台重建目录，均不同根因。#78七项、#87、#131、#142及重复关闭#122均逐项排除，既有PR归属不变。历史INCOMPLETE保持原状态。
+- **边界与后续**：Windows x64/Node v24.20.0，隔离合成库、DOM/VM和原版API；未验真实DSH/浏览器事件传播、真实模型/PDF/OCR/用户库、PG/MySQL、其他OS或完整npm测试。#144待Close在独立worktree修复、全新独立QA及六矩阵验收；保留跨筛选仍有效的选择，不以全部清空替代失效ID裁剪。
+- **账本与教训决策**：账本仅追加至 `agent/loop-memory`，不改业务源码、版本或CHANGELOG。上次汇总 [PR123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，尚不足24h，本轮不新开汇总PR；最早 `2026-12-06T09:06:45Z` 再判断新增内容。两支LESSONS最高Seen=2，无Seen≥3晋升。A/B各自守卫已释放；账本执行者与Leader仅在自身收尾时释放各自守卫，其他进行中通道不受本轮清理。
+
+
+## 2026-12-06 04:30 +08 Open（分类限定检查无新增，末条对话移除后订阅未结束）
+
+- **轮次与固定基线**：`open-20261205T203138Z`；Leader chat `22913734-c4eb-4ba2-a4b2-d5d23b213c3a`，父事项204。固定 `dev@f0fb65a00631e15499ee19ea9e4ad451369f292e` / tree `d4eeecd17cabb5e57b1ac9f4c527d2f4f0cfb6a5`；开轮滚动分支 `22c27488f293ea5ed90de4b2cee4526a476a89c1`。开轮精确CI四成功、两Windows进行中；收口在线重查dev仍为固定SHA，[CI 47564882460](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47564882460) 的macOS/Windows/Ubuntu × Node20/22已全部completed/success，不将初始进行中写成当时已绿。
+- **专属Bot与实际运行参数**：A chat `ff271309-6b5b-45a0-bfc2-7cec0d27b18e`，B chat `5b3f5c00-835c-4b7b-abfb-c714af6da0cd`，各自在对应专属Bot原生folder workspace新开。实际rollout中A第6/19行、B第6/21行的turn_context均为 `xingchiapi/gpt-6.1-sol` / `xhigh`；agent show证实codex。正式question分别为 `msg_d119c9c9c980` / `msg_d5eefbfb4270`，以“防御性单元测试 / 边界一致性校验”限定隔离合成数据、预期拒绝和正常放行，不写攻击载荷、不嵌套subagent。
+- **Open A：NO_NEW_FINDING（贡献事项205）**。限定于真实API/store的普通串行分类/标签变更、准备日志write EACCES与rename EIO后拒绝、队列继续与重试、独立进程全字段冷读。六组合成场景、12业务进程均exit0，1242PASS/0FAIL/0fixtureErrors（重复步骤断言，不是1242种独立功能）；正常/故障/相邻论文保护均保留。Leader核对101份manifest文件哈希和字节一致，源副本前后228/228 blob一致；网络/额外进程尝试0。没有重测#103索引提交阶段、历史INCOMPLETE的UI可见性实验或整个文库模块，不登记占位fingerprint。
+- **Open B：NEW_FINDING，独立P2（贡献事项206）**。独立直开`/app`内置会话页普通移除最后一条本地对话后，真实注册表已空、标题成为“新建对话”，但旧follow未中止且seq未失效，下一条普通消息重新显示。两次全新场景复现；删一留一、新建、改名/重开、取消/失败对照正常。最终定向40PASS/4FAIL、probe和runner均exit1；独立冷读1PASS/exit0。Leader核对53份manifest文件并直接重算原源副本全部228个Git blob，无差异。仅证当前页面错显，未见注册表复活、宿主历史删除、论文丢失或错误模型调用；不推广到原生React会话栏。
+- **首次失败与验收边界**：B首次菜单保持展开与重开空会话未挂载造成的夹具错误，连同所有原始目录保留；附加原阅读桥专项93PASS/9FAIL（冷读spawnSync被本轮阻断器拒绝）不计通过。最终定向未放宽网络/额外进程阻断，两个业务进程尝试0。两路均只用原版源文件、仓外合成存储；未运行完整npm生命周期、真实浏览器/DSH、真实HTTP/宿主follow、模型/PDF/OCR、真实用户库、PG/MySQL或其他OS。API/DOM/VM检查不代替真机验收。
+- **最终全量去重与唯一建单**：创建前分页刷新59张全状态业务Issue（51OPEN/8CLOSED、19张fixed-in-dev、needs-human为0）、85张PR（4OPEN）、40条评论，连同dev/滚动分支四份记忆全文比对。纳入#78全部七项、#87、重复关闭#122和所有在途PR；与#109索引读失败、#117输入法、#115附件代次、#129论文移出回包、#144多选残留及#126分别排除。仅由Leader创建[Issue #145](https://github.com/qianxi-00/dsh-paper-workbench/issues/145)，正文24403字符，包含原报告、三个原始可运行脚本和完整验收清单，创建后精确点读一致。v4 dedupe初次返回duplicate=false；CLI再次传--issue只返回既有entry（issue仍null），不手改本地状态，关联以Issue marker与本账本为准。
+- **后续与同步决策**：#145待Close独立worktree修复、全新独立QA和六矩阵验收；重点退订并作废旧代次，覆盖已排队snapshot/message/delta/error/done，保留宿主后台任务及历史。最近账本汇总PR123于`2026-12-05T09:06:45Z`合入，未满24h，本轮只更新固定`agent/loop-memory`，不新建dev汇总PR；最早`2026-12-06T09:06:45Z`（北京时间17:06:45）再判断新增记录。两支LESSONS最高Seen均2，无晋升项。
+- **证据与守卫**：证据目录 `C:/Users/15146/loop/dsh-paper-workbench/open-20261205T203138Z/` 保存全部在线快照、实际模型取证、两路报告/原始结果/manifest、Leader独立核验、唯一Issue读回与滚动账本凭据。A/B均经agent show确认done后仅释放本轮各自预留槽；Leader在远端账本逐字节核验后释放自身槽。其他轮次的guard、claim、PR、发布与工作区归属不变；未运行真实cleanup、未改业务源码/版本/CHANGELOG。
+
+| 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
+| --- | --- | --- | --- | --- |
+| `standalone-last-conversation-remove-keeps-live-stream` | OPEN | [#145](https://github.com/qianxi-00/dsh-paper-workbench/issues/145) | 独立/app移除末条对话后旧follow/seq未失效，空注册表下仍显示下一条消息；原DOM/VM+真实conv存储40PASS/4FAIL，cold1PASS，真实宿主未验 | 2026-12-06 |
+
+
+<!-- loop-open:open-20261205T213000Z -->
+
+## 2026-12-06 05:30 +08 Open（容量延期）
+
+- **轮次与固定基线**：`open-20261205T213000Z`，Leader chat `d1e468ce-3fed-4a56-ae1c-4daea8f136fd`，Orca「05:30 Open 巡检、去重与滚动账本」。本轮 fetch 后固定 `dev@f0fb65a00631e15499ee19ea9e4ad451369f292e`；[CI 47564882460](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47564882460) 的 macOS/Windows/Ubuntu × Node 20/22 六个原生 github-actions 作业均在精确 SHA 上 completed/success。主 checkout 的 tracked/untracked status 为空；开轮滚动分支为 `aff799cc52bff4ec903a676774a70e4dda9211a0`。
+- **并发决定：DEFERRED_CAPACITY**。Leader 入场守卫返回 `Concurrency cap reached (6/6); deferring leader to protect upstream 10-session limit`，随后状态快照仍有六个既有会话。本轮不启动 open-a/open-b，不创建 worker 守卫或占位 fingerprint，不抢占既有发布、开发及其他 Leader 槽。两路业务巡检均未执行，不记作 NO_NEW_FINDING、策略 INCOMPLETE 或已完成模块巡检；新增 Issue 为 0。
+- **去重上下文**：完整分页归档 145 条 GitHub Issue/PR 条目中的全部 60 张业务 Issue（52 OPEN / 8 CLOSED，19 张 fixed-in-dev，needs-human 为 0），另取 4 张开放 PR（#138/#139/#140/#141）的完整正文与 head/base；同时读取固定 dev 与开轮 agent/loop-memory 两分支的 open-ledger.md 和 LESSONS.md。上下文包含 #78 七项、#87、重复关闭 #122、在途 #134 与最新 #144/#145；没有新候选，未调用 dedupe 注册新指纹。既有 INCOMPLETE 原任务未重试，既有 Issue、PR、claim 与 checkpoint 归属不变。
+- **账本与教训**：仅在固定 `agent/loop-memory` 的本文件追加本轮行政记录并保留已有字节，不改业务源码、LESSONS、版本或 CHANGELOG。最近每日汇总 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，尚不足 24 小时，本轮不提 dev 汇总 PR；最早 `2026-12-06T09:06:45Z`（北京时间 17:06:45）且有新增内容时再评估。两支 LESSONS 最高 Seen 均为 2，没有 Seen ≥ 3 晋升项。
+- **证据与后续**：本轮证据位于 `~/loop/dsh-paper-workbench/open-20261205T213000Z/`，保存固定基线、完整分页事实、双分支四份记忆、精确 CI、容量决定与远端账本逐字节核验。本轮未创建任何执行 Bot 会话；收口仅按本 session ID 释放自身守卫（入场被拒绝，预期无槽可释放），不释放其他轮次守卫。下一次既有每小时半点 Open 按实时容量重新决定，行政归档不代表业务巡检完成。
+
+
+<!-- loop-open:open-20261205T223004Z -->
+
+## 2026-12-06 06:30 +08 Open（容量延期）
+
+- **轮次与固定基线**：`open-20261205T223004Z`，Leader chat `985153a4-636e-4df7-bcf9-65e32f17973a`，Orca「06:30 Open 容量延期与账本归档」。fetch 后固定 `dev@f0fb65a00631e15499ee19ea9e4ad451369f292e`；[CI 47564882460](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47564882460) 的 macOS/Windows/Ubuntu × Node 20/22 六项 github-actions 检查均绑定精确 SHA、completed/success。主 checkout 为干净的 dev；开轮滚动分支 `e4e65d72b8c7057ba9fae05e9bc861cc1e3abd83`。
+- **并发决定：DEFERRED_CAPACITY**。Leader 入场 guard 返回 `Concurrency cap reached (6/6); deferring leader to protect upstream 10-session limit`，离线状态快照仍为六个既有 activeSessions。本轮未启动 open-a/open-b，未预留 worker 槽位或注册占位 fingerprint；两路业务巡检均未执行，不能记为 NO_NEW_FINDING 或策略 INCOMPLETE。新建 Issue 为 0，不据此判断没有新问题，也不接管其他轮次的发布、修单、QA 或锁。
+- **去重上下文**：完整分页归档 145 条 GitHub Issue/PR 条目，其中业务 Issue 60 张（52 OPEN / 8 CLOSED），19 张 fixed-in-dev，needs-human 为 0；另归档全部 85 张 PR，其中 #138/#139/#140/#141 为开放 PR，保留完整正文和 head/base。核对 #78 七项既有指纹、#87、重复关闭 #122、在途 #134 及 #144/#145；读取固定 dev 和开轮 agent/loop-memory 两分支的 open-ledger.md、LESSONS.md。没有新候选，不调用 dedupe 登记新指纹，既有 INCOMPLETE 原任务不重试。
+- **账本与教训**：仅向固定 `agent/loop-memory` 本文件追加本轮行政记录并保留全部旧字节。最近每日汇总 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，距今不足 24 小时，不新增 dev 汇总 PR；最早 `2026-12-06T09:06:45Z`（北京时间 17:06:45）且有新增内容时再判断。两支 LESSONS 的明确 Seen 字段最高均为 2，无 Seen ≥ 3 晋升项。
+- **证据与后续**：本轮证据保存在 `~/loop/dsh-paper-workbench/open-20261205T223004Z/`，包含完整分页、双分支四份记忆、精确 CI、容量快照、账本追加内容和远端逐字节核验。本轮没有执行 Bot 或 worker 守卫，收口仅按本 chat ID 释放自身 guard；入场被拒，预计没有槽位可释放，不释放其他轮次守卫。业务巡检按容量延期收口，下一次既有半点 Open 按实时容量重新判断，不创建额外恢复调度。
+
+<!-- loop-open:open-20261205T233000Z -->
+
+## 2026-12-06 07:30 +08 Open（容量延期）
+
+- **轮次与固定基线**：`open-20261205T233000Z`，Leader chat `729cfe45-ac9f-474e-9789-f911af91803b`，Orca「07:30 Open 容量延期、去重快照与滚动账本归档」。fetch 后固定 `dev@21210b42bdfb70e0ff3d59925b6029bc41235ec9`；[CI 47577986279](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47577986279) 的 macOS/Windows/Ubuntu × Node 20/22 六项原生 github-actions 检查均在精确 SHA 上 completed/success。主 checkout 为干净 dev，开轮滚动分支 `ec906c02e55041726309c5b16b415b36e2adb36c`。
+- **并发决定：DEFERRED_CAPACITY**。本 Leader 入场 guard 成功后 activeCount=6/maxConcurrency=6，状态快照为6个守卫、0个裸worker；没有两路执行容量，按硬顶延后。不启动 open-a/open-b，不预留执行守卫、不注册占位 fingerprint；两路均 NOT_STARTED，不记作 NO_NEW_FINDING 或策略 INCOMPLETE。新增 Issue=0，不据此断言没有新问题。
+- **去重上下文**：完整两页归档146条Issue/PR条目中的60张业务Issue（52 OPEN/8 CLOSED、20张fixed-in-dev、needs-human为0），另归档86张全状态PR，开放4张为#139/#140/#141/#146。已读取固定dev与开轮agent/loop-memory两分支的open-ledger.md及LESSONS.md；包含#78七项、fixed-in-dev的#87、重复关闭#122、在途#134及最新#144/#145。没有新候选，不调用dedupe注册新指纹，也不重试既有策略中断任务。
+- **账本与教训**：仅向固定agent/loop-memory本文件追加本轮行政记录，保留全部旧字节及其他文件；最近每日汇总[PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123)于2026-12-05T09:06:45Z合入，未满24h，不新提dev汇总PR；最早2026-12-06T09:06:45Z（北京时间17:06:45）且有新增内容时再判断。两支LESSONS明确Seen字段最高均为2，无Seen>=3晋升项。
+- **证据与收口**：完整分页、精确CI、两支四份记忆、入场status与账本远端逐字节核验保存于~/loop/dsh-paper-workbench/open-20261205T233000Z/。仅释放本Leader自身守卫，本轮没有执行Bot守卫；释放后按已登记question msg_5030aca4e982实际reply唤醒Issue124/PR139协调owner，由其重新核验容量，不释放他人guard。下一次既有半点Open按实时容量重新决定。
+
+
+<!-- loop-open:open-20261206T003119Z -->
+
+## 2026-12-06 08:30 +08 Open · DEFERRED_CAPACITY
+
+- **轮次与容量**：round `open-20261206T003119Z`，Leader chat `ea17c0a9-770a-4270-b73c-8367f11c5a26`，Orca「08:30 Open 巡检与容量收口」。Leader 入场 guard 成功后为 **6/6**，实时状态再次确认 6 个登记槽、0 活跃裸 worker；依仓库规则直接延期，两路 open-a/open-b 均未启动。派发 0、新 Issue 0、新 fingerprint 0；本轮没有巡检结论，不能记作 NO_NEW_FINDING。
+- **固定基线与去重材料**：fetch 后锁定 `dev@21210b42bdfb70e0ff3d59925b6029bc41235ec9`，原生 CI [47577986279](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47577986279) 同 SHA 六矩阵 completed/success。已完整分页归档 60 张业务 Issue（52 OPEN / 8 CLOSED）、86 张 PR（4 OPEN），含 fixed-in-dev、needs-human、#78/#87 与重复/关闭项；读取 dev 与 agent/loop-memory 两分支的账本和 LESSONS。没有候选可进行指纹登记。
+- **运行参数与日汇总**：本会话实际 rollout turn_context 独立核对 codex / xingchiapi/gpt-6.1-sol / xhigh。最近每日账本 PR #123 于 2026-12-05T09:06:45Z 合入，24h 阈值为 2026-12-06T09:06:45.000Z（北京时间 2026-12-06 17:06:45）；本轮未到期，不另建每日 PR。两分支精确 Seen 记录最高分别为 2/2，没有 Seen≥3 晋升项。仅向固定滚动分支追加本条，保留此前内容。
+- **收口与边界**：证据根 `~/loop/dsh-paper-workbench/open-20261206T003119Z/`。未跑业务测试，未改业务代码、版本、CHANGELOG 或发布状态；不认领现有 Close 任务、不操作他人 claim/guard/merge-lock。结束仅释放本 Leader session；本轮没有 worker 槽需要释放。后续既有半点 Open 入口按实时容量重新决定是否巡检。
+
+
+<!-- loop-open:open-20261206T013344Z -->
+
+## 2026-12-06 09:30 +08 Open · DEFERRED_CAPACITY
+
+- **轮次与容量**：round `open-20261206T013344Z`，Leader chat `7829dce0-1a5f-482f-ba6d-6bce15011304`，Orca「09:30 Open 固定基线巡检与防重账本归档」。Leader 入场 guard 为 5/6，只有一个剩余槽，不能同时并行启动两路；完成资料核验后复查为 6/6、0 活跃裸 worker。本轮 open-a/open-b 均 NOT_STARTED，派发、新 Issue、新 fingerprint 均为 0，不调用 dedupe 登记占位指纹。容量延期不等同于 NO_NEW_FINDING，也不是策略 INCOMPLETE；没有两路业务巡检结论。
+- **固定基线与 CI 边界**：fetch 后锁定 `dev@2d9b74e7c9c53f0e148685061d2b62ac68f09630` / tree `33da6fc142db7d2033c277ac721d29b7695aec8a`；[精确 CI 47592749023](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47592749023) 两次读取均为 Ubuntu/macOS × Node 20/22 四项 completed/success、Windows × Node 20/22 两项 in_progress，不能声称六矩阵全绿。该事实仅为本轮状态快照，后续收口仍由原 Close 协调负责。
+- **去重输入**：完整分页归档 147 条 Issue/PR 条目，其中业务 Issue 60 张（52 OPEN / 8 CLOSED），另归档全部 87 张 PR，开放 PR 为 #140/#141/#146/#147。资料覆盖 fixed-in-dev、needs-human、#78 七项既有指纹、#87、重复关闭 #122 及最新 #144/#145；读取固定 dev 和开轮 `agent/loop-memory@3e025d693f6155fe675dd5fe51bf2c4a90e6d948` 两分支的 open-ledger.md 与 LESSONS.md。没有新候选，不续跑旧 INCOMPLETE 任务，不更新模块深巡日期。
+- **模型与每日汇总**：本会话 Orca 原生归属为 leader/codex，实际 rollout 的 session_meta 与 turn_context 确认为 `xingchiapi/gpt-6.1-sol / xhigh`。最近每日账本 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，本轮尚未满 24h；最早 `2026-12-06T09:06:45Z`（北京时间 17:06:45）且有未汇总新增内容时再评估，不另建汇总 PR。两分支明确 Seen 字段最高均为 2，无 Seen≥3 晋升项。
+- **账本与收口范围**：仅向固定 `agent/loop-memory` 的本文件追加本轮行政记录，按文件 blob SHA 比较后更新，保留此前全部字节。证据根 `~/loop/dsh-paper-workbench/open-20261206T013344Z/` 保存完整分页、双分支四份记忆、精确 CI、守卫与 Orca 状态、实际模型字段及远端逐字节核验。Leader 未跑业务测试；没有业务代码、版本、发布或现有修单调度变更。远端核验后仅释放本轮 Leader session；本轮没有执行 Bot 或 worker 守卫，其他轮次的 guard、claim、merge-lock 和工作区保持原有归属。后续既有半点 Open 按实时容量重新评估。
+
+
+<!-- loop-open:open-20261206T023129Z -->
+
+## 2026-12-06 10:30 +08 Open · DEFERRED_CAPACITY
+
+- **轮次与容量**：round `open-20261206T023129Z`，Leader chat `d4033b71-f0cd-409d-b647-3e896b048c9c`，Orca「10:30 Open 固定基线巡检与账本记录」。Leader 入场与派发前复查均为 5/6 个登记守卫、0 活跃裸 worker，仅余一个槽，不能同时启动两路专属 Bot。open-a/open-b 均 NOT_STARTED，派发 0、新 Issue 0、新 fingerprint 0；容量延期不等同于 NO_NEW_FINDING，也不是策略 INCOMPLETE，本轮没有业务巡检结论。
+- **固定基线与 CI**：fetch 后固定 `dev@2d9b74e7c9c53f0e148685061d2b62ac68f09630`；精确原生 CI [47592749023](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47592749023) 的 macOS/Windows/Ubuntu × Node 20/22 六项均 completed/success。主 checkout 为干净 dev。开轮滚动分支为 `27e6e1cca504e5955dd8c5504fb29bf5494649f2`。
+- **全量去重输入**：完整分页归档 149 条 Issue/PR 条目中的 60 张业务 Issue（52 OPEN / 8 CLOSED、21 张 fixed-in-dev、0 张 needs-human），另归档 89 张全状态 PR，开放 6 张为 #140/#141/#146/#147/#148/#149。覆盖 #78 七项既有发现、#87、重复关闭 #122 和在途 #56/#57/#134/#145；读取固定 dev 与开轮 agent/loop-memory 两分支的 open-ledger.md 和 LESSONS.md。没有新候选，不注册占位指纹、不续跑旧 INCOMPLETE、不刷新模块深巡日期。
+- **模型与每日汇总**：Orca 原生会话为 leader/codex；本轮实际 rollout 的 session_meta.cwd 和 turn_context 核对为 leader bot home、`xingchiapi/gpt-6.1-sol / xhigh`。最近每日账本 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，未满 24h；最早 `2026-12-06T09:06:45Z`（北京时间 17:06:45）且有新增未汇总内容时再评估，不新提每日 PR。两分支明确 Seen 字段最高均为 2，无 Seen≥3 晋升项。
+- **账本与收口**：本轮仅在固定滚动分支追加本条，按文件 blob SHA 比较后更新并核对远端全部字节与旧内容前缀。证据根 `~/loop/dsh-paper-workbench/open-20261206T023129Z/` 保存完整分页、精确 CI、双分支四份记忆、容量判定及实际模型字段。未运行完整或业务测试；结束只释放本 Leader session，本轮没有执行 Bot/worker 守卫。既有 Close 的 claim/guard/merge-lock/工作区继续由其原协调负责，下一次既有半点 Open 按实时容量重新判断。
+
+
+<!-- loop-open:open-20261206T033028Z -->
+
+## 2026-12-06 11:30 +08 Open · 1 NEW_FINDING / Open A INCOMPLETE
+
+- **轮次与固定基线**：round `open-20261206T033028Z`；Leader chat `979cbdf1-5ba0-4126-b161-af2804e30bb9`，父事项「11:30 Open 双路巡检与滚动账本同步」。固定 `dev@7ae7b7c9a25d5981752efe60c7cb63a36a1e8f54`，tree `1685561da6e20f121de10402f44a8e7e4a0cc825`；没有随随后远端变化移动调研基线。开轮滚动分支为 `1714bdf43bc7811732034b75924af69a9c2fb3c1`。开轮精确 CI 为 5 success / 1 in_progress，非 6/6 全绿结论；本轮只读调研及记忆记录，不执行普通合入或发布。
+- **容量、原生身份与执行参数**：Leader 入场守卫 3/6；资料准备期间其他轮次加入后，派发前两路依次预留至 6/6，未突破硬顶。分别在专属 open-a/open-b Bot 的原生 folder 新开 `0a1576e5-5f04-4c9b-8e72-c426aab950fa` / `d6a8aed0-d9c4-45f2-835a-ca21d70357a5`，显式 `codex / xingchiapi/gpt-6.1-sol / xhigh`。Leader 独立核对原生 Bot/agent 归属及真实 rollout，Open A 第 6/151 行与 Open B 第 6 行 turn_context 均匹配；没有 worker-start、嵌套 subagent 或角色替代。Leader 派发后先释放自身槽位，回邮收口时重新取得守卫。两路各自槽位均在其终态释放，只保留他轮原有守卫。
+- **Open A：INCOMPLETE，不作缺陷结论**。仅完成部分只读调研和固定源码快照，完整去重与动态验证均未完成。末次执行调用在参数解析阶段报 `failed to parse function arguments: EOF while parsing a string at line 1 column 529`，未进入 shell；Leader 的原生 agent read 另独立记录 `Codex stopped this response after a safety check. Review your request and send again.`。三个草稿均 UNEXECUTED，没有语法检查、正常放行/预期拒绝对照或确认缺陷。不重试原请求、不换模型规避；只下达行政封存和释放自身 guard 的后续 question `msg_85c19e9ddf2e`。报告、JSON、错误及释放原件均保存。该支路不能记成 NO_NEW_FINDING，不能刷新该模块为完成深巡。
+- **Open B：NEW_FINDING / P2**。固定源码原 `attachTables` 在 PDF 格线提取无结果、正常回退 HTML 表格时，忽略 `buildTableModelFromHtml` 已给出的 `quality.ok=false`；第二次质量检查只检查截断后的模型，因而仍发布缺少末行/末列的结构，且 `warnings=[]`。401×2 被截为 400 行，2×41 被截为 40 列，均 `attached=1`；400×2、2×40 和普通表、合并单元格为正常对照。原后端 → 原文档投影 → 原完整阅读器 DOM 路径可见截断后的可选结构。原 HTML/PDF 和数据库未被此路径修改，界面通用识别提示仍存在；不声称原文数据丢失、真实系统剪贴板复制或像素验收。
+
+| Fingerprint | 状态 | Issue | 核证范围 |
+| --- | --- | --- | --- |
+| `reader-table-attachment-ignores-builder-truncation-quality` | REPORTED / P2 | [#151](https://github.com/qianxi-00/dsh-paper-workbench/issues/151) | 单一根因；构建器已确认的行列截断未阻止附加与阅读器结构发布 |
+
+- **原始证据与独立核证**：Open B 两次全新定向进程各 11 场景、96 PASS / 8 FAIL / 0 fixtureErrors、exit 1；8 个失败断言是两个超限边界下同根因的四个表象，不是 8 个问题，不累计重复执行为新覆盖。原表格模型专项 160 PASS / 0 FAIL、exit 0，实际 16 项重复 10 轮。Leader 独立读取全部原始进程结果，核对 43 份交付文件 SHA-256 和固定 Git 树的 229 个源码 blob，均零不匹配。没有由 Leader 重跑业务测试或改业务实现。
+- **全量去重与唯一建单**：开轮及建单前完整分页归档、比对 60 张业务 Issue（52 OPEN / 8 CLOSED）、90 张全状态 PR，及 dev / agent/loop-memory 两分支四份 open-ledger.md / LESSONS.md；包含 fixed-in-dev、needs-human、#78 七项、#87 与开放 PR #141/#146/#147/#148/#149/#150。分别排除 #5 数字实体解码、#38 跨度属性误读、#7 多批 OCR 后续页、#19 归档输入冲突，均非本项根因。轻量引擎 `dedupe` 返回 duplicate=false、仅注册上述 1 个 fingerprint；Leader 仅新建 #151，远端正文、bug 标签与 OPEN 状态逐字读回一致。Open A 不注册占位 fingerprint。
+- **每日汇总门槛**：最近账本 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合并，当前未满 24h。本轮不另提每日 PR；最早 `2026-12-06T09:06:45Z`（北京时间 17:06:45）且仍有未汇总内容时再评估。LESSONS 原件只读，不覆盖 dev 中较新的教训。
+- **验证边界与收口**：只有 Windows / Node v24.20.0、正常合成数据、原业务函数与仓库 DOM/VM 夹具；未验证真实 DSH、真实浏览器/剪贴板/图像像素、真实 PDF/Python、云 OCR、真实文库、外部数据库、跨平台或完整 npm 生命周期。证据根 `~/loop/dsh-paper-workbench/open-20261206T033028Z/`。账本仅向固定滚动分支的本文件追加，采用文件 blob SHA 比较后更新，保留旧内容全部字节，并独立核对远端新内容与提交仅触及该路径；随后仅释放本轮 Leader 槽位。他轮 claim、guard、merge-lock、PR 与工作区保持原有归属。
+
+
+<!-- loop-open:open-20261206T053200Z -->
+
+## 2026-12-06 13:30 +08 Open · DEFERRED_CAPACITY
+
+- **轮次与容量**：round `open-20261206T053200Z`，Leader chat `94c52562-46c3-457b-8cf4-c69e34b5e51b`，Orca「13:30 Open 巡检与防重账本同步」。入场及派发前守卫均为 5/6，仅余一个槽，不能并行启动两路专属 Bot；未释放其他轮次的守卫来腾出容量。open-a/open-b 均 NOT_STARTED，派发 0、新 Issue 0、新 fingerprint 0；不登记占位指纹。容量延期不是 NO_NEW_FINDING 或策略 INCOMPLETE，本轮没有业务巡检结论。
+- **固定基线与 CI**：fetch 后固定 `dev@7ae7b7c9a25d5981752efe60c7cb63a36a1e8f54`，主 checkout 为干净 dev；该 SHA 的 [CI 47602100456](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47602100456) 六项 macOS/Windows/Ubuntu × Node 20/22 均 completed/success。开轮滚动分支为 `8e41904f601f86a112125da1c28c8c329f6c187f`。
+- **去重输入与边界**：归档全部 61 张业务 Issue（53 OPEN / 8 CLOSED，22 张 fixed-in-dev，0 张 needs-human）、91 张全状态 PR（开放 #152/#150/#149/#148/#147/#146/#141），另归档 43 条 Issue/PR 评论。纳入 #78 的七项既有指纹、#87、重复关闭 #122 与最新表格截断 #151；读取固定 dev 和开轮 agent/loop-memory 两分支的 open-ledger.md、LESSONS.md。没有新候选，不重试历史 INCOMPLETE，不刷新模块深巡日期；归档和状态核对不替代业务复现。
+- **模型与每日汇总**：本会话原生 agent 为 codex；实际 rollout turn_context 已核对 `xingchiapi/gpt-6.1-sol / xhigh`。最近每日账本 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，24h 阈值为 `2026-12-06T09:06:45.000Z`（北京时间 17:06:45），本轮未到期，不另提每日 PR。两分支明确 Seen 字段最高分别为 2/2，无 Seen≥3 晋升项。
+- **账本与收口**：本轮只向固定 agent/loop-memory 的本文件追加行政记录，按远端文件 blob SHA 更新并核对完整内容和旧字节前缀；提交仅触及本路径。证据根 `~/loop/dsh-paper-workbench/open-20261206T053200Z/` 保存快照、守卫、实际参数和远端核验。未运行业务或完整测试；远端核验后仅释放本轮 Leader 槽位，本轮没有执行 Bot/worker 守卫。既有 Close 的 claim、守卫、合并锁、PR 和工作区由原负责人继续；后续既有半点 Open 按实时容量评估。
+
+
+<!-- loop-open:open-20261206T063019Z -->
+
+## 2026-12-06 14:30 +08 Open · DEFERRED_CAPACITY
+
+- **轮次与容量**：round `open-20261206T063019Z`，Leader chat `3290f694-1a50-47ae-b5d0-ca8e720dfc03`，Orca「14:30 Open 巡检与去重账本收口（2026-12-06）」。入场守卫 5/6，派发前复核为 6/6，无法并行启动两路专属 Bot。open-a/open-b 均 NOT_STARTED；派发 0、新 Issue 0、新 fingerprint 0，不登记占位指纹。本轮没有业务巡检结论，容量延期不等于 NO_NEW_FINDING 或策略 INCOMPLETE。
+- **固定基线与 CI**：经带重试的 openssl fetch 后固定 `dev@7ae7b7c9a25d5981752efe60c7cb63a36a1e8f54`；该 SHA 的 [CI 47602100456](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47602100456) 六项 macOS/Windows/Ubuntu × Node 20/22 均 completed/success。开轮滚动分支为 `ebd7a208bed50c7cd96b514e10cabe1f087bb482`。主 checkout HEAD `e7680bfa7b774e6ac17b2f4d3ba938b6deaffa79`，采集时 tracked/untracked status 为空；未切换或修改工作区。
+- **去重资料与边界**：完整分页归档全部 61 张业务 Issue（53 OPEN / 8 CLOSED，22 张 fixed-in-dev，0 张 needs-human），以及 7 个开放 PR #154/#150/#149/#148/#147/#146/#141。纳入 #78 的既有七项、#87、重复关闭 #122 和新近 #151；读取固定 dev 与开轮 agent/loop-memory 两分支的 open-ledger.md、LESSONS.md。未派发业务调研、未运行业务或完整测试，没有新候选，不重试历史 INCOMPLETE，不刷新模块完成深巡日期。此轮仅归档 Issue 正文与列表元数据、开放 PR 元数据，未将归档冒充完整动态去重/复现。
+- **每日汇总与教训**：最近每日账本 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，24h 阈值为 `2026-12-06T09:06:45Z`（北京时间 17:06:45），本轮未到期，不另提 PR。两分支明确 Seen 字段最高分别为 2/2，无 Seen≥3 晋升项。
+- **账本与守卫收口**：只向固定 agent/loop-memory 的本文件追加本段，以远端文件 blob SHA 做比较后更新，并独立核对远端完整内容、旧字节前缀及提交仅触及本路径。证据根 `~/loop/dsh-paper-workbench/open-20261206T063019Z/`。远端核验后仅释放本轮 Leader session；本轮无执行 Bot/worker 守卫，其他轮次的 claim、守卫、merge-lock、PR 与工作区仍由原负责人管理。后续既有半点 Open 按实时容量评估。
+
+
+<!-- loop-open:open-20261206T073043Z -->
+
+## 2026-12-06 15:30 +08 Open · 双路 NO_NEW_FINDING（限定范围）
+
+- **轮次与固定基线**：round `open-20261206T073043Z`，Leader chat `1f53d1c6-5b88-4d76-94ec-9871328631db`，Orca「15:30 Open 双路巡检与滚动账本同步」。固定 `dev@1c5d5160c7caee3a270914ed029f08b48924dbc6`，tree `0728a4c9a8a67df595440ca9ec282b87ab97ea86`。该精确 SHA 的 [CI 47619842685](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47619842685) 六项 macOS/Windows/Ubuntu × Node 20/22 均 completed/success。主 checkout HEAD 为 `e7680bfa7b774e6ac17b2f4d3ba938b6deaffa79`，状态干净；两路只从固定 Git 对象提取源码，不以主 checkout 代码替代基线。
+- **容量与实际运行参数**：Leader 入场及派发前守卫 4/6，两路分别预留唯一 session `open-20261206T073043Z-a` / `open-20261206T073043Z-b` 后达 6/6。专属 open-a/open-b Bot 原生 folder 分别新开 chat `181c9ad4-6405-4af4-99c2-67018597ab5e` / `1043bf03-8905-464d-ba3f-75ead719e2bb`；Leader 独立核对真实 rollout 的 cwd 和 turn_context，均为 `codex / xingchiapi/gpt-6.1-sol / xhigh`。正式 question 根为 `msg_1682da61d19e` / `msg_1bf21d6593c1`；没有 worker-start、嵌套 subagent 或专属角色替代。Leader 在等回邮时释放自身守卫，处理回邮前重新取得。
+- **Open A：NO_NEW_FINDING，限定合法本地数据库快照回导**。原 API/store/backend 的实际 SQLite 与 JSON 引擎覆盖保存、全量/单篇导出、merge/replace、合法空库清空再恢复、重复导出 ID、无效头/版本/模式的预期拒绝、双向跨引擎回导和独立新进程读回。最终 58 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors，8 个业务进程及包装器 exit 0，业务网络尝试 0；首次同组 58/0 的复跑不累计为 116 项独立覆盖。语义比较保留 createdAt、正文、定位和嵌套 payload，忽略导入合法重写的 updatedAt、导出时间和 driver。只验证四类数据库记录，不把该快照称为 PDF、索引、meta、任务日志和设置的一揽子文库备份。贡献事项已 Done。
+- **Open B：NO_NEW_FINDING，限定订阅 Feed 批次与来源失败恢复**。原函数、真实 RPC 和完整 app.js 的 DOM/VM 夹具，配合正常合成来源响应，覆盖 0/1/100/107 条、奇数预算、单源/双源 HTTP 400 失败的可见提示及下一批重试、分类/来源/预算/时间变化后旧游标拒绝，以及未入库结果不落盘。最终 34 PASS / 0 FAIL / 0 fixtureErrors、真实网络尝试 0、exit 0；原缓存专项 7 个叶子子测试通过（含父测试汇总 8 pass），0 FAIL/0 SKIP。首轮 Windows file URL 夹具 ENOENT 发生在产品加载前；第二轮 31/0 后更正未参与断言的卡片诊断选择器，补齐可见卡片断言得到最终 34/0。保留全部尝试，不将夹具问题计作产品缺陷，不合并重复计数。贡献事项已 Done。
+- **Leader 核证与全量去重**：独立核对 A 的 330 份证据、B 的 271 份证据 SHA-256，均零不匹配；两路固定源码各 229 个文件的 Git blob 对照均通过。归档并刷新全部 61 张业务 Issue（52 OPEN / 9 CLOSED、23 张 fixed-in-dev、0 张 needs-human）及 6 个开放 PR #141/#146/#147/#148/#149/#150，读取固定 dev 和滚动分支的 open-ledger.md / LESSONS.md 四份原件。纳入 #78 七项、#87、重复关闭 #122 及最新 #151；没有新候选、未调用 dedupe 注册占位指纹，新增 Issue 0、新 fingerprint 0。没有重试历史 INCOMPLETE。
+- **每日汇总与教训**：最近每日账本 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，24h 阈值为 `2026-12-06T09:06:45Z`（北京时间 17:06:45），本轮未到期，不另提 PR。两分支明确 Seen 字段最高均为 2，没有 Seen ≥ 3 的晋升候选；不覆盖 dev 中更新的 LESSONS。
+- **验证边界与收口**：Windows / Node v24.20.0、隔离合成数据；真实 DSH、浏览器下载/交互、HTTP 认证、外部 PG/MySQL、真实论文库/PDF/Vault、云 OCR、HTTP 429/5xx 退避、线上发生率、跨进程并发和崩溃/真实磁盘故障均未验。本轮未运行完整 npm 生命周期，Leader 未重跑业务测试或改业务代码。证据根 `~/loop/dsh-paper-workbench/open-20261206T073043Z/`。两路已分别释放其唯一 guard，释放后总数依次 4/3，原始回执归档；本轮账本仅向固定 agent/loop-memory 追加本段，以远端文件 blob SHA 做并发比较并核对旧字节前缀、完整新内容和提交仅触及本路径，远端核验后释放本 Leader 守卫。其他轮次的 claim、guard、merge-lock、PR 和工作区保持原有归属。
+
+
+<!-- loop-open:open-20261206T083143Z -->
+
+## 2026-12-06 16:30 +08 Open · 1 NEW_FINDING（阅读进度定时保存）
+
+- **轮次与固定基线**：`open-20261206T083143Z`；Leader chat `9f75500e-58ba-4dca-8391-0b4e877b42fe`，父事项256。固定 `dev@1c5d5160c7caee3a270914ed029f08b48924dbc6` / tree `0728a4c9a8a67df595440ca9ec282b87ab97ea86`；开轮滚动记忆 `d6a254c906839ee45acd73d60f2ecab46c047ce5`。开轮与最终在线快照dev未漂移，精确 [CI 47619842685](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47619842685) 已completed/success，Windows/macOS/Ubuntu × Node20/22六个作业全部success。主checkout为另一历史HEAD，两路仅在固定git archive导出的仓外副本执行，不混用主工作树测试结果。
+- **专属Bot与并发**：Leader入场4/6，预留Open A后5/6、Open B后6/6。分别在专属Bot folder显式 `agent launch --agent codex --model xingchiapi/gpt-6.1-sol --effort xhigh --surface chat` 新开会话：A `1e91f647-31f5-441b-9724-0747a7477965` / 正式question `msg_e6aff8eff61c`；B `2717894a-cb7a-4878-96e8-3d636708ccd6` / question `msg_5f5246f059ac`。实际rollout预检/正式任务turn_context均独立核对指定模型/xhigh，agent为codex；没有裸worker或嵌套subagent。派发表述采用“防御性单元测试 / 边界一致性校验”，仅正常合成数据、预期拒绝及正常放行；没有恢复历史INCOMPLETE或原样重试策略中断任务。
+- **Open A：NO_NEW_FINDING，限定正常search.import最终一致性**。完整原API→下载→真实PDF元信息桥→原store，缺失PDF URL、正常404/非PDF响应按预期拒绝；普通检索入库、同结果/外部ID/DOI大小写/内容查重、同标题不同论文与无外部编号、同ID和不同论文普通并发、请求全部结束后的副本/索引/元信息/暂存目录检查及独立新Node冷读通过。暖59 + 冷16 = **75 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors**，暖/冷及包装器exit0。15次本机回环HTTP，外网尝试0；真实uv Python3.13/PyMuPDF读取合成单页PDF。未验单请求提前返回时的并发可见状态、磁盘故障/崩溃、真实公网检索/DSH/UI、其他平台或全套npm。指纹null，不注册占位。归档脚本首次语法错误及读取空status文件错误为已修正行政错误，未执行产品模块、不计业务失败。
+- **Open B：NEW_FINDING / P2，单一根因**。合法整数2→4或2→下一页3在一个400ms保存窗口完成，可见页/reader-state/元信息先为最新页，但 `saveSessionSoon` 持有首次extra.page；回调 `saveSession(extra)` 把旧page叠到当前会话，真实localStorage/ui.json保存为2，新实例恢复到2。A有待保存页码时切到B/5，也会把B会话写成B/2。最终9场景 **82 PASS / 11 FAIL / 0最终fixtureErrors**，runner exit1；两独立冷读exit1。真实setTimeout独立确认11PASS/3FAIL，导航约13.9237ms、等待430ms复现，重复确认不叠加覆盖。单次/间隔、无显式page的scroll保存、较早文本和切篇旧回包及native既定拒绝对照通过；首轮2条默认视图断言错误已单列，不计产品失败。11条失败只计1个问题，不声称正文/标注/文件被删除。
+
+| Fingerprint | 状态 | Issue | 核证范围 |
+| --- | --- | --- | --- |
+| `reader-session-throttle-replays-first-page-patch` | REPORTED / P2 | [#156](https://github.com/qianxi-00/dsh-paper-workbench/issues/156) | 首次定时页码补丁覆盖后续合法定位和切篇恢复页；完整原app + DOM/VM + 真实JSON UI/元信息存储、独立冷读及真实定时器确认 |
+
+- **独立核证与全量去重**：Leader逐文件计算A的294份、B的559份证据SHA256/字节，各零不匹配；两路各229个源码Git blob独立与固定树核对零差异，并核对原始断言/机器汇总/进程退出码/正常对照及夹具分类。Leader未改业务源码或重跑业务测试。建单前完整分页归档61张业务Issue（52OPEN/9CLOSED）、94张全状态PR（7OPEN：155/150/149/148/147/146/141）、46条完整评论、dev/滚动分支四份ledger/LESSONS，含23个fixed-in-dev、needs-human清单0、#78全部七项、#87、关闭重复#122。#142/B是小数输入，#126/B是历史偏好来源，#109/B是缺失锚点，#87/#128是标注，#129/#115是移出/截图，#151/PR155是表格截断；均非此根因。v4 dedupe首次返回duplicate=false，Leader仅新建1张#156。正文含4份完整可运行原脚本，远端标题/正文逐字一致、bug标签与OPEN均已核验；正文SHA256 `143c5986d0348b714d2af0ad43733ca10797121ff20d3c055cda4d3e0f7c778f`。
+- **每日汇总与教训**：最近每日账本 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合并。本轮写入时未满24h，不新提dev汇总PR；最早 `2026-12-06T09:06:45Z`（北京时间17:06:45）且仍有新增内容时下轮再核查。两分支LESSONS最高Seen均为2，不触发Seen>=3晋升AGENTS；保留dev较新的31条与滚动分支21条原文，不相互覆盖。
+- **验证边界与收口**：B的真实API/JSON磁盘写入经原业务实现，DOM/PDF信息文本/消息平台为合成夹具；未验真实DSH/浏览器像素、真实观察器交付顺序、操作系统退出、真实用户文库/PDF/OCR、SQLite/PG/MySQL、跨平台或完整npm生命周期。A/B已各自释放本轮reservation且回执exit0/released=true，贡献事项258/257归档。Leader等待时释放自身槽、核证时重入；远端账本校验后仅释放自己剩余槽并确认本轮三槽均消失，不触及他轮守卫/claim/合并锁/工作区。账本以文件blob SHA比较后仅追加本文件，保留全部旧字节，独立核验远端逐字节内容与提交仅触及该路径。证据根 `C:/Users/15146/loop/dsh-paper-workbench/open-20261206T083143Z/`，含两路原件、leader-a-audit.json、leader-b-audit.json、最终GitHub快照、Issue读回与滚动账本更新/远端核验收据。
+
+
+<!-- loop-open:open-20261206T093143Z -->
+
+## 2026-12-06 17:30 +08 Open · DEFERRED_CAPACITY
+
+- **轮次与容量**：round `open-20261206T093143Z`，Leader chat `c29d6b88-81f6-4672-b551-bf5b0a7627df`，Orca「17:30 Open 固定基线巡检、去重与账本归档」。入场守卫与派发前复核均为 5/6（liveOrcaWorkers=0），只余一个槽位，无法并行启动两路专属 Bot。open-a/open-b 均 NOT_STARTED；派发 0、新 Issue 0、新 fingerprint 0，不登记占位指纹。本轮没有业务巡检结论，容量延期不等于 NO_NEW_FINDING 或策略 INCOMPLETE。
+- **固定基线与 CI**：经带重试的 openssl fetch 后固定 `dev@1c5d5160c7caee3a270914ed029f08b48924dbc6`；该精确 SHA 的 [CI 47619842685](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47619842685) 六项 macOS/Windows/Ubuntu × Node 20/22 均 completed/success。开轮滚动分支为 `e134bf7bc1300b9ca668a6201561ec39798947ab`。Leader 实际 rollout `rollout-2026-12-06T17-30-08-01a24ab0-776d-7741-b10f-42ea3a24023d.jsonl` 的 cwd 为专属 leader folder，turn_context 为 `xingchiapi/gpt-6.1-sol / xhigh`，原生 agent 为 codex；本轮没有裸 worker 或嵌套 subagent。
+- **去重资料与边界**：完整分页归档全部 62 张业务 Issue（53 OPEN / 9 CLOSED，23 张 fixed-in-dev，0 张 needs-human），以及 8 个开放 PR #157/#155/#150/#149/#148/#147/#146/#141。纳入 #78 七项、#87、重复关闭 #122 和最新 #156；读取固定 dev 与开轮 agent/loop-memory 两分支的 open-ledger.md、LESSONS.md。未派发业务调研、未运行业务或完整测试，没有新候选，不调用 dedupe 注册占位指纹，不刷新模块深巡日期，不重试历史 INCOMPLETE。此次 Issue 正文与开放 PR 元数据归档不等于完整动态去重或复现。
+- **每日汇总与教训**：最近每日账本 [PR #123](https://github.com/qianxi-00/dsh-paper-workbench/pull/123) 于 `2026-12-05T09:06:45Z` 合入，24h 阈值 `2026-12-06T09:06:45Z`（北京时间 17:06:45）已到，且滚动分支有新增内容、无开放的同 head PR。本轮创建固定 `agent/loop-memory → dev` 的每日汇总 PR，后续同步 dev、独立 QA、精确 6/6 CI 与 merge-lock 合入作为 Orca「汇总2026-12-06 Open滚动账本至dev」独立交付跟进；创建 PR 不表示已合入。创建前比较为 ahead 24 / behind 37，差异仅本文件，不以旧基线 CI 代替该 PR 验收。两分支 LESSONS 明确 Seen 字段分别 31/21 条、最高均为 2，无 Seen≥3 晋升项；不覆盖 dev 较新的 LESSONS。
+- **账本与守卫收口**：本轮只向固定 agent/loop-memory 的本文件追加本段，以远端文件 blob SHA 做比较后更新，独立核对远端完整内容、旧字节前缀与提交仅触及本路径；结果与每日 PR 链接以本轮证据和 Orca 事项为准。证据根 `C:/Users/15146/loop/dsh-paper-workbench/open-20261206T093143Z/`。远端核验后仅释放本轮 Leader session；本轮无执行 Bot/worker 守卫。其他轮次的 claim、守卫、merge-lock、PR 与工作区保留原有归属。后续既有半点 Open 按实时容量评估。

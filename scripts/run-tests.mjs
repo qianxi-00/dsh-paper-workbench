@@ -38,6 +38,7 @@ export const SUITES = {
     { id: 'scripts/test-ai.mjs', runtime: 'node', args: ['scripts/test-ai.mjs'] },
     { id: 'scripts/test-browse-history.mjs', runtime: 'node', args: ['scripts/test-browse-history.mjs'] },
     { id: 'scripts/test-safety.mjs', runtime: 'node', args: ['scripts/test-safety.mjs'] },
+    { id: 'scripts/test-smoke.mjs', runtime: 'node', args: ['scripts/test-smoke.mjs'] },
     { id: 'scripts/test-toc-structure.mjs', runtime: 'node', args: ['scripts/test-toc-structure.mjs'] },
     { id: 'scripts/test-db-drivers.mjs', runtime: 'node', args: ['scripts/test-db-drivers.mjs'] },
     { id: 'scripts/test-page-identity.mjs', runtime: 'node', args: ['scripts/test-page-identity.mjs'] },

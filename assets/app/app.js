@@ -8091,8 +8091,7 @@ async function startSessionStream(force = false) {
   state.session.abort = controller
   // 代次令牌：连了两条流（发送后自动重连 + 面板重绘触发）时，旧流的帧不能再写进列表，
   // 否则一条提问会出现两个气泡、回答也会重复。
-  const seq = (state.session.seq || 0) + 1
-  state.session.seq = seq
+  const seq = state.session.seq
   render()
   try {
     await streamSseGet(
@@ -8125,6 +8124,7 @@ async function startSessionStream(force = false) {
           else if (frame && (frame.kind === 'message' || frame.kind === 'done' || frame.kind === 'error')) render()
         },
         error: (data) => {
+          if (state.session.seq !== seq) return
           state.session.error = (data && data.error) || '会话流出错'
           render()
         },
@@ -8132,13 +8132,16 @@ async function startSessionStream(force = false) {
       controller.signal,
     )
   } catch (error) {
-    if (!controller.signal.aborted) state.session.error = error.message
+    if (state.session.seq === seq && !controller.signal.aborted) state.session.error = error.message
   }
+  if (state.session.seq !== seq) return
   state.session.streaming = false
   render()
 }
 
 function stopSessionStream() {
+  // abort 不能撤回已经排队的 SSE 回调；先使旧代次失效，帧、错误和收尾都必须认领当前流。
+  state.session.seq = (state.session.seq || 0) + 1
   if (state.session.abort) {
     state.session.abort.abort()
     state.session.abort = null
@@ -8278,8 +8281,7 @@ async function removeConversation() {
     await rpc('conv.remove', { id: conv.id })
     await loadConversations()
     const next = activeConv()
-    if (next) switchConversationStream(next.id)
-    else state.session.frames = []
+    switchConversationStream(next ? next.id : '')
   } catch (error) {
     toast('删除失败：' + error.message)
   }

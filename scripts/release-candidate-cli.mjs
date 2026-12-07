@@ -2,11 +2,12 @@
 // The workflow runs this trusted main-branch controller, checking out the requested
 // prod snapshot separately. Runtime may import the pure validator or invoke verify-state.
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { REPO, PROTOCOL, WORKFLOW, FRESH_SMOKE, canonical, digest, dispatchIdentity, envelopeDigest, packageIntegrity, parseVersion, signEnvelope, verifyEnvelope, createCandidate, appendEvidence, validateReleaseEnvelope, validateChecks, validatePromotion, validateTag, comparePayloads, publishPackage, publicCommandEnv } from './release-candidate.mjs'
+import { REPO, PROTOCOL, WORKFLOW, FRESH_SMOKE, REQUIRED_CHECKS, isMainSyncBranch, canonical, digest, dispatchIdentity, envelopeDigest, packageIntegrity, parseVersion, signEnvelope, verifyEnvelope, createCandidate, appendEvidence, validateReleaseEnvelope, validateChecks, validateMainTreeDiff, validateControllerTreeDiff, validatePromotion, validateTag, comparePayloads, publishPackage, publicCommandEnv } from './release-candidate.mjs'
 
 const need = (value, message) => { if (!value) throw new Error(message) }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -49,16 +50,46 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     return null
   }
   const pages = (endpoint, field) => {
-    const all = []
+    const route = endpoint.split('?')[0].slice(`repos/${REPO}/`.length)
+    need(field || /^(?:commits\/[a-f0-9]{40}\/pulls|releases(?:\/\d+\/assets)?)$/.test(route), 'GitHub array endpoint contract missing')
+    const all = [], seen = new Set()
+    let total
     for (let page = 1; page <= 100; page++) {
-      const result = gh(`${endpoint}${endpoint.includes('?') ? '&' : '?'}per_page=100&page=${page}`), rows = field ? result[field] : result
-      need(Array.isArray(rows), 'GitHub list response missing')
+      const result = gh(`${endpoint}${endpoint.includes('?') ? '&' : '?'}per_page=100&page=${page}`)
+      if (field) {
+        need(result && !Array.isArray(result) && Number.isSafeInteger(result.total_count) && result.total_count >= 0, 'GitHub inventory count missing/invalid')
+        if (total === undefined) total = result.total_count
+        need(result.total_count === total, 'GitHub inventory count changed during pagination')
+      }
+      const rows = field ? result[field] : result
+      need(Array.isArray(rows) && rows.length <= 100, 'GitHub list response missing/invalid')
+      for (const row of rows) {
+        need(row && typeof row === 'object' && !Array.isArray(row), 'GitHub list row invalid')
+        const key = route.endsWith('/pulls') ? row.number : row.id
+        need(Number.isSafeInteger(key) && key > 0 && !seen.has(key), 'GitHub invalid/duplicate inventory row/page')
+        seen.add(key)
+      }
       all.push(...rows)
-      if (rows.length < 100) return all
+      need(!field || all.length <= total, 'GitHub inventory exceeds declared count')
+      if (rows.length < 100) {
+        need(!field || total === all.length, 'GitHub incomplete inventory')
+        return all
+      }
     }
     throw new Error('GitHub pagination limit; refusing incomplete inventory')
   }
-  const commit = sha => { need(/^[a-f0-9]{40}$/.test(sha || ''), 'native commit requires a full SHA'); return gh(`repos/${REPO}/git/commits/${sha}`) }
+  const commit = sha => {
+    need(/^[a-f0-9]{40}$/.test(sha || ''), 'native commit requires a full SHA')
+    const value = gh(`repos/${REPO}/git/commits/${sha}`)
+    need(value?.sha === sha && /^[a-f0-9]{40}$/.test(value.tree?.sha || '') && Array.isArray(value.parents), 'native commit identity/tree/parents mismatch')
+    return value
+  }
+  const treeEntries = treeSha => {
+    need(/^[a-f0-9]{40}$/.test(treeSha || ''), 'native tree requires a full SHA')
+    const tree = gh(`repos/${REPO}/git/trees/${treeSha}?recursive=1`)
+    need(tree?.sha === treeSha && tree.truncated === false && Array.isArray(tree.tree), 'complete non-truncated Git tree required')
+    return tree.tree
+  }
   function currentChecks(prodSha, tree) {
     const runs = pages(`repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${prodSha}`, 'workflow_runs').filter(r => r.head_sha === prodSha && r.head_branch === 'prod' && r.event === 'push')
     runs.sort((a, b) => b.id - a.id)
@@ -89,6 +120,47 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     need(allowAdvanced || gh(`repos/${REPO}/git/ref/heads/prod`).object?.sha === ref, 'stale prod merge head / ref mismatch')
     return { repo: REPO, prodSha: ref, testedTree: tree, checks, promotionPr: promotionChain[0], promotionChain }
   }
+  function mergedPr(mergeSha, base) {
+    const prs = pages(`repos/${REPO}/commits/${mergeSha}/pulls`).filter(pr => pr.base?.ref === base && pr.merge_commit_sha === mergeSha && pr.merged_at)
+    need(prs.length === 1, `${base} sync PR missing/ambiguous`)
+    const pr = gh(`repos/${REPO}/pulls/${prs[0].number}`)
+    need(pr?.number === prs[0].number && pr.merged === true && pr.merge_commit_sha === mergeSha && pr.base?.ref === base && pr.base.repo?.full_name === REPO && pr.head?.repo?.full_name === REPO, 'PR detail identity mismatch')
+    return pr
+  }
+  function protectedControllerPr(pr) {
+    const protection = gh(`repos/${REPO}/branches/main/protection`)
+    need(protection.enforce_admins?.enabled === true && protection.allow_force_pushes?.enabled === false && protection.allow_deletions?.enabled === false && protection.required_pull_request_reviews && !Object.values(protection.required_pull_request_reviews.bypass_pull_request_allowances || {}).some(a => !Array.isArray(a) || a.length), 'controller PR protection missing/bypass allowed')
+    for (const name of REQUIRED_CHECKS) need(protection.required_status_checks?.checks?.filter(c => c.context === name && c.app_id === 15368).length === 1, 'controller PR protected check/app missing')
+    // GitHub clears run.pull_requests after merge. Only the full independent
+    // PR/Git/CI proof permits that historical empty array; any present
+    // association must uniquely agree with the durable PR, including repo/ref.
+    const runs = pages(`repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${pr.head.sha}`, 'workflow_runs').filter(r => r.head_sha === pr.head.sha && r.head_branch === pr.head.ref && r.event === 'pull_request')
+    need(new Set(runs.map(r => r.id)).size === runs.length, 'duplicate controller CI inventory')
+    runs.sort((a, b) => b.id - a.id)
+    need(Number.isSafeInteger(runs[0]?.id) && runs[0].id > 0, 'controller PR exact native CI missing/failed')
+    const native = gh(`repos/${REPO}/actions/runs/${runs[0].id}`)
+    need(native?.id === runs[0].id && native.head_sha === pr.head.sha && native.head_branch === pr.head.ref && native.event === 'pull_request' && native.repository?.full_name === REPO && native.path === '.github/workflows/ci.yml' && native.status === 'completed' && native.conclusion === 'success' && Number.isSafeInteger(native.run_attempt) && native.run_attempt > 0 && Number.isSafeInteger(native.check_suite_id), 'controller PR exact native CI missing/failed')
+    const sameRepo = (repo, compact = false) => repo && Number.isSafeInteger(repo.id) && repo.id > 0 && repo.id === native.repository.id &&
+      (compact ? repo.full_name === undefined || repo.full_name === REPO : repo.full_name === REPO) &&
+      (repo.url === undefined ? !compact : repo.url === `https://api.github.com/repos/${REPO}`) &&
+      (repo.name === undefined ? !compact : repo.name === REPO.split('/')[1])
+    need(sameRepo(native.repository) && sameRepo(pr.head.repo) && sameRepo(pr.base.repo), 'controller CI PR repository identity conflict')
+    need(Array.isArray(native.pull_requests) && native.pull_requests.length <= 1, 'controller CI PR association conflict')
+    if (native.pull_requests.length) {
+      const associated = native.pull_requests[0]
+      need(Number.isSafeInteger(pr.number) && pr.number > 0 && associated?.number === pr.number && ['head', 'base'].every(side =>
+        /^[a-f0-9]{40}$/.test(associated[side]?.sha || '') && associated[side].sha === pr[side].sha &&
+        associated[side].ref === pr[side].ref && sameRepo(associated[side].repo, true)) && associated.base.ref === 'main', 'controller CI PR association conflict')
+    }
+    const jobs = pages(`repos/${REPO}/actions/runs/${native.id}/attempts/${native.run_attempt}/jobs`, 'jobs')
+    const checks = pages(`repos/${REPO}/commits/${pr.head.sha}/check-runs?filter=latest`, 'check_runs')
+    for (const name of REQUIRED_CHECKS) {
+      const job = jobs.filter(j => j.name === name), check = checks.filter(c => c.name === name && c.check_suite?.id === native.check_suite_id)
+      need(job.length === 1 && job[0].head_sha === pr.head.sha && job[0].status === 'completed' && job[0].conclusion === 'success' && Number.isSafeInteger(job[0].id), 'controller PR exact native job mismatch')
+      need(check.length === 1 && check[0].app?.id === 15368 && check[0].app.slug === 'github-actions' && check[0].head_sha === pr.head.sha && check[0].status === 'completed' && check[0].conclusion === 'success' && check[0].details_url === `https://github.com/${REPO}/actions/runs/${native.id}/job/${job[0].id}`, 'controller PR native check/app/run mismatch')
+    }
+    return { pr: pr.number, headSha: pr.head.sha, baseSha: pr.base.sha, mergeSha: pr.merge_commit_sha, runId: native.id, runAttempt: native.run_attempt }
+  }
   function recoverDispatch({ request, workflowSha, notBefore }) {
     try {
       request = dispatchIdentity(request)
@@ -98,6 +170,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
       const matches = runs.filter(r => String(r.display_title || '').includes(request.operationKey))
       need(matches.length === 1 && matches[0].display_title === request.marker, 'zero/duplicate/conflicting native marker; do not redispatch')
       const native = gh(`repos/${REPO}/actions/runs/${matches[0].id}`)
+      need(native.id === matches[0].id, 'native run detail identity mismatch')
       need(native.repository?.full_name === REPO && native.path === WORKFLOW && native.event === 'workflow_dispatch' && native.head_branch === 'main' && native.head_sha === workflowSha && native.display_title === request.marker && Date.parse(native.created_at) >= Math.floor(since / 1000) * 1000, 'old/unknown native run origin/marker')
       need(['queued', 'in_progress', 'waiting', 'pending', 'requested', 'completed'].includes(native.status), 'unknown native run status')
       const jobs = pages(`repos/${REPO}/actions/runs/${native.id}/jobs?filter=latest`, 'jobs').filter(j => j.name === 'Validate explicit release request')
@@ -107,13 +180,33 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
       }
       need(jobs.length === 1 && jobs[0].conclusion === 'success', 'native request guard did not succeed')
       const temp = mkdtempSync(path.join(os.tmpdir(), 'pb-dispatch-recovery-'))
+      let requestDigest
       try {
         successful('gh', ['run', 'download', String(native.id), '--repo', REPO, '--name', 'release-request', '--dir', temp], { env })
-        const observed = dispatchIdentity(JSON.parse(readFileSync(path.join(temp, 'release-request.json'))))
+        const bytes = readFileSync(path.join(temp, 'release-request.json'))
+        const observed = dispatchIdentity(JSON.parse(bytes.toString('utf8')))
         need(canonical(observed) === canonical(request), 'native phase/ref/candidate/QA/input conflict')
+        requestDigest = createHash('sha256').update(bytes).digest('hex')
       } finally { rmSync(temp, { recursive: true, force: true }) }
-      return { status: 'CONFIRMED', runId: native.id, marker: request.marker, nativeStatus: native.status, nativeConclusion: native.conclusion, request, workflowSha, authorized: false }
+      return { status: 'CONFIRMED', runId: native.id, runAttempt: native.run_attempt, marker: request.marker, nativeStatus: native.status, nativeConclusion: native.conclusion, requestDigest, request, workflowSha, authorized: false }
     } catch (error) { throw new Error(`UNKNOWN dispatch recovery: ${error.message}`) }
+  }
+  function prepareCloseRecovery({ failed, controllerSha }) {
+    need(failed && failed.request?.recovery === undefined && failed.request?.phase === 'verify-close', 'original failed close request required')
+    const request = dispatchIdentity(failed.request)
+    need(canonical(request) === canonical(failed.request), 'failed request must be exact canonical identity')
+    need(/^[a-f0-9]{40}$/.test(controllerSha || '') && controllerSha !== failed.workflowSha && gh(`repos/${REPO}/git/ref/heads/main`).object?.sha === controllerSha, 'recovery controller must be new trusted main')
+    const receipt = recoverDispatch({ request, workflowSha: failed.workflowSha, notBefore: failed.notBefore })
+    need(receipt.status === 'CONFIRMED' && receipt.nativeStatus === 'completed' && receipt.nativeConclusion === 'failure' && receipt.runId === failed.runId && receipt.runAttempt === failed.runAttempt, 'recovery requires unique exact native failed run/attempt')
+    const identity = production(request.ref, { allowAdvanced: true })
+    const state = readCandidate(candidateRelease(request.candidate), identity, 'stable'), p = state.candidate.payload
+    need(!(state.events || []).some(e => e.kind === 'close'), 'candidate already closed; recovery forbidden')
+    verifyRegistryAndRelease(p)
+    const sync = verifyMainSync(p, identity)
+    need(sync.mainSha === controllerSha && request.ref === p.prodSha && request.candidate === p.canaryVersion, 'recovery candidate/controller mismatch')
+    need([sync.anchor.mergeSha, ...sync.repairs.map(r => r.mergeSha)].includes(failed.workflowSha), 'failed controller is outside verified main history')
+    const frozen = { candidateId: p.id, candidateDigest: envelopeDigest(state.candidate), prodSha: p.prodSha, testedTree: p.testedTree, canaryVersion: p.canaryVersion, formalVersion: p.formalVersion, packageIntegrity: p.packageIntegrity, businessDigest: p.businessDigest, eventDigests: (state.events || []).map(envelopeDigest) }
+    return { schemaVersion: 1, failed: { request, workflowSha: failed.workflowSha, notBefore: failed.notBefore, runId: receipt.runId, runAttempt: receipt.runAttempt, requestDigest: receipt.requestDigest }, controllerSha, frozen }
   }
   function signing(kind) {
     const keyId = env[kind === 'qa' ? 'RELEASE_QA_KEY_ID' : 'RELEASE_KEY_ID'], privateKey = env[kind === 'qa' ? 'RELEASE_QA_PRIVATE_KEY' : 'RELEASE_PRIVATE_KEY']
@@ -123,10 +216,14 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     const native = gh(`repos/${REPO}/actions/runs/${runId}`)
     need(native.repository?.full_name === REPO && native.event === 'workflow_dispatch' && native.path === WORKFLOW && native.head_sha === env.GITHUB_SHA && native.head_branch === 'main' && native.run_attempt === runAttempt, 'signer native workflow origin mismatch')
     need(env.RELEASE_OPERATION_KEY, 'dispatch operation marker missing')
-    const request = dispatchIdentity({ operationId: env.RELEASE_OPERATION_ID, operationKey: env.RELEASE_OPERATION_KEY, phase: env.RELEASE_PHASE, ref: env.RELEASE_REF, candidate: env.RELEASE_CANDIDATE || '', qaRun: env.RELEASE_QA_RUN || '', canaryNumber: env.RELEASE_CANARY_NUMBER || '' })
+    const request = dispatchIdentity({ operationId: env.RELEASE_OPERATION_ID, operationKey: env.RELEASE_OPERATION_KEY, phase: env.RELEASE_PHASE, ref: env.RELEASE_REF, candidate: env.RELEASE_CANDIDATE || '', qaRun: env.RELEASE_QA_RUN || '', canaryNumber: env.RELEASE_CANARY_NUMBER || '', recovery: env.RELEASE_RECOVERY || '' })
     need(native.display_title === request.marker, 'native dispatch marker mismatch')
     const recovered = recoverDispatch({ request, workflowSha: env.GITHUB_SHA, notBefore: native.created_at })
     need(recovered.status === 'CONFIRMED' && recovered.runId === runId, 'native dispatch request not confirmed; no side effects')
+    if (request.recovery) {
+      need(request.recovery.controllerSha === env.GITHUB_SHA, 'successor issuer/controller mismatch')
+      need(canonical(prepareCloseRecovery(request.recovery)) === canonical(request.recovery), 'successor recovery proof drift')
+    }
     return { keyId, privateKey, issuer: { repo: REPO, workflow: WORKFLOW, runId, runAttempt, sha: env.GITHUB_SHA, operationKey: request.operationKey } }
   }
   const context = (identity, phase) => ({ ...identity, phase, now: clock(), trustedKeys: keys() })
@@ -369,17 +466,65 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
   }
   function verifyMainSync(p, identity) {
     const main = gh(`repos/${REPO}/git/ref/heads/main`), mainSha = main.object.sha
-    const mergeCommit = commit(mainSha)
-    need(mergeCommit.tree.sha === identity.testedTree, 'prod/main trees not synchronized')
-    const prs = pages(`repos/${REPO}/commits/${mainSha}/pulls`).filter(pr => pr.base?.ref === 'main' && pr.merge_commit_sha === mainSha && pr.merged_at)
-    need(prs.length === 1, 'main sync PR missing')
-    const pr = gh(`repos/${REPO}/pulls/${prs[0].number}`)
-    need(pr?.number === prs[0].number, 'main sync PR detail identity mismatch')
-    validatePromotion(pr, { base: 'main', head: 'prod', mergeSha: mainSha, headSha: p.prodSha, mergeCommit, headCommit: commit(p.prodSha), testedTree: identity.testedTree })
+    const tipCommit = commit(mainSha), repairs = [], visited = new Set()
+    let mergeCommit = tipCommit, pr
+    // Follow actual first parents, never a caller-selected PR or a "latest" PR.
+    for (;;) {
+      need(visited.size < 64 && !visited.has(mergeCommit.sha), 'main sync anchor absent/cycle/limit')
+      visited.add(mergeCommit.sha)
+      pr = mergedPr(mergeCommit.sha, 'main')
+      if (pr.head.ref === 'prod' || isMainSyncBranch(pr.head.ref)) break
+      need(/^agent\/[a-z0-9._/-]+$/.test(pr.head.ref || '') && !pr.head.ref.startsWith('agent/release-main-sync-'), 'invalid PR promotion direction')
+      const head = commit(pr.head.sha), base = commit(pr.base.sha)
+      need(mergeCommit.parents.length === 2 && mergeCommit.parents[0]?.sha === base.sha && mergeCommit.parents[1]?.sha === head.sha && mergeCommit.tree.sha === head.tree.sha, 'controller PR merge parent/tree mismatch')
+      const proof = protectedControllerPr(pr)
+      let current = head, count = 0
+      while (current.sha !== base.sha) {
+        need(++count <= 128 && current.parents.length === 1, 'controller branch must linearly descend from exact main base')
+        const parent = commit(current.parents[0]?.sha)
+        validateControllerTreeDiff(treeEntries(parent.tree.sha), treeEntries(current.tree.sha))
+        current = parent
+      }
+      need(validateControllerTreeDiff(treeEntries(base.tree.sha), treeEntries(head.tree.sha)).length > 0, 'empty controller repair')
+      repairs.push(proof)
+      mergeCommit = base
+    }
+    const headRef = pr.head.ref
+    const headCommit = commit(pr.head?.sha)
+    const prodCommit = headRef === 'prod' ? headCommit : commit(p.prodSha)
+    let mainTreeDiff, controllerHotfixPaths = []
+    if (mergeCommit.tree?.sha !== identity.testedTree || headRef !== 'prod') {
+      const baseCommit = commit(pr.base?.sha)
+      mainTreeDiff = {
+        mainEntries: treeEntries(mergeCommit.tree?.sha),
+        prodEntries: treeEntries(identity.testedTree),
+        baseEntries: treeEntries(baseCommit.tree?.sha),
+      }
+      controllerHotfixPaths = validateMainTreeDiff(mainTreeDiff)
+    }
+    validatePromotion(pr, {
+      base: 'main',
+      head: headRef,
+      mergeSha: mergeCommit.sha,
+      headSha: pr.head?.sha,
+      mergeCommit,
+      headCommit,
+      testedTree: identity.testedTree,
+      prodSha: p.prodSha,
+      prodCommit,
+      mainTreeDiff,
+    })
+    if (repairs.length) {
+      // Prove the final business snapshot too; every intermediate edge was
+      // checked above, including edits that disappear in the final tree.
+      controllerHotfixPaths = validateMainTreeDiff({ mainEntries: treeEntries(tipCommit.tree.sha), prodEntries: treeEntries(identity.testedTree), baseEntries: treeEntries(tipCommit.tree.sha) })
+    }
+    need(gh(`repos/${REPO}/git/ref/heads/main`).object?.sha === mainSha, 'main changed during sync verification')
+    return { mainSha, mainTree: tipCommit.tree.sha, anchor: { pr: pr.number, mergeSha: mergeCommit.sha, headSha: headCommit.sha, baseSha: pr.base.sha }, repairs: repairs.reverse(), controllerHotfixPaths }
   }
   function workflow({ phase, ref, candidate, qaRun, snapshot, canaryNumber, out }) {
     need(['qa', 'canary', 'probe', 'stable', 'verify-close', 'rollback'].includes(phase), 'explicit valid phase required')
-    dispatchIdentity({ operationId: env.RELEASE_OPERATION_ID, operationKey: env.RELEASE_OPERATION_KEY || '', phase, ref, candidate: candidate || '', qaRun: qaRun || '', canaryNumber: canaryNumber || '' })
+    dispatchIdentity({ operationId: env.RELEASE_OPERATION_ID, operationKey: env.RELEASE_OPERATION_KEY || '', phase, ref, candidate: candidate || '', qaRun: qaRun || '', canaryNumber: canaryNumber || '', recovery: env.RELEASE_RECOVERY || '' })
     // Reconciliation may observe a historical prod after an already authorized
     // stable write; fresh publication still requires current exact prod below.
     const recovering = ['stable', 'rollback'].includes(phase) && candidate ? candidateRelease(candidate) : null
@@ -546,8 +691,15 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     if (phase === 'verify-close') {
       need(p.stable, 'stable evidence missing; close forbidden')
       verifyRegistryAndRelease(p)
-      verifyMainSync(p, identity)
-      if (!p.closeReady) state = persistEvent(release, state, 'close', { registryIntegrity: p.packageIntegrity.stable, tagSha: ref, githubRelease: true, prodSha: ref, mainTree: identity.testedTree, mainPrMerged: true }, identity, signer)
+      const sync = verifyMainSync(p, identity)
+      if (!p.closeReady) {
+        const closePayload = { registryIntegrity: p.packageIntegrity.stable, tagSha: ref, githubRelease: true, prodSha: ref, mainTree: sync.mainTree, mainPrMerged: true }
+        if (sync.controllerHotfixPaths.length) {
+          closePayload.testedTree = identity.testedTree
+          closePayload.controllerHotfixPaths = sync.controllerHotfixPaths
+        }
+        state = persistEvent(release, state, 'close', closePayload, identity, signer)
+      }
       return { state, projection: validateReleaseEnvelope(state, context(identity, 'close')) }
     }
     if (phase === 'rollback') {
@@ -584,19 +736,25 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     if (phase === 'close') { verifyRegistryAndRelease(p); verifyMainSync(p, identity) }
     return projection
   }
-  return { workflow, verifyState, production, currentChecks, readCandidate, packSnapshot, smoke, recoverDispatch }
+  return { workflow, verifyState, production, currentChecks, readCandidate, packSnapshot, smoke, recoverDispatch, prepareCloseRecovery, verifyMainSync }
 }
 
 export function main(argv = process.argv.slice(2)) {
-  const command = argv.shift(), options = {}, names = new Set(['phase', 'ref', 'candidate', 'qa-run', 'snapshot', 'canary-number', 'out', 'state', 'operation-id', 'operation-key', 'request', 'workflow-sha', 'not-before'])
+  const command = argv.shift(), options = {}, names = new Set(['phase', 'ref', 'candidate', 'qa-run', 'snapshot', 'canary-number', 'out', 'state', 'operation-id', 'operation-key', 'request', 'workflow-sha', 'not-before', 'failed', 'controller-sha', 'recovery'])
   while (argv.length) { const key = argv.shift(); need(key?.startsWith('--') && names.has(key.slice(2)) && argv.length && !argv[0].startsWith('--') && !(key.slice(2) in options), 'unknown/duplicate/missing CLI argument'); options[key.slice(2)] = argv.shift() }
   const client = createReleaseClient()
   if (command === 'dispatch-marker') {
-    const request = dispatchIdentity({ operationId: options['operation-id'], ...(options['operation-key'] ? { operationKey: options['operation-key'] } : {}), phase: options.phase, ref: options.ref, candidate: options.candidate || '', qaRun: options['qa-run'] || '', canaryNumber: options['canary-number'] || '' })
+    const request = dispatchIdentity({ operationId: options['operation-id'], ...(options['operation-key'] ? { operationKey: options['operation-key'] } : {}), phase: options.phase, ref: options.ref, candidate: options.candidate || '', qaRun: options['qa-run'] || '', canaryNumber: options['canary-number'] || '', ...(options.recovery ? { recovery: JSON.parse(readFileSync(options.recovery, 'utf8')) } : {}) })
     if (options.out) writeFileSync(options.out, canonical(request), { flag: 'wx' })
     return request
   }
   if (command === 'recover-dispatch') { need(options.request, 'request file required'); return client.recoverDispatch({ request: JSON.parse(readFileSync(options.request)), workflowSha: options['workflow-sha'], notBefore: options['not-before'] }) }
+  if (command === 'prepare-close-recovery') {
+    need(options.failed && options['controller-sha'] && options.out, 'failed receipt file, controller-sha and out required; read-only preparation')
+    const proof = client.prepareCloseRecovery({ failed: JSON.parse(readFileSync(options.failed, 'utf8')), controllerSha: options['controller-sha'] })
+    writeFileSync(options.out, canonical(proof), { flag: 'wx' })
+    return { status: 'PREPARED', authorized: false, failedRunId: proof.failed.runId, controllerSha: proof.controllerSha, candidateId: proof.frozen.candidateId }
+  }
   if (command === 'workflow') return client.workflow({ ...options, qaRun: options['qa-run'], canaryNumber: options['canary-number'], snapshot: path.resolve(options.snapshot || path.join(root, 'snapshot')) })
   if (command === 'verify-state') { need(options.state && ['canary', 'probe', 'stable', 'close'].includes(options.phase), 'verify-state requires --state and --phase'); return client.verifyState(JSON.parse(readFileSync(options.state)), options.phase) }
   throw new Error('Use workflow --phase qa|canary|probe|stable|verify-close|rollback --ref FULL_PROD_SHA, or verify-state --state FILE --phase canary|probe|stable|close')
