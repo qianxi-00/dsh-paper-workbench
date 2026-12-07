@@ -11,6 +11,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { test, mock } from 'node:test'
 import { EXECUTION_DEFAULTS } from './loop/protocol.mjs'
 import {
+  SESSION_TTL_MS,
   acquireMergeLock,
   acquireSession,
   claimIssue,
@@ -79,9 +80,12 @@ test('guard reentry binds and updates its workspace without changing ownership o
     assert.equal(readState(dir).activeSessions.dev.worktree, fs.realpathSync.native(first))
     acquireSession(dir, { ...owner, worktree: second, externalActive: 5 })
     const saved = readState(dir).activeSessions.dev
-    assert.deepEqual(saved, { ...owner, worktree: fs.realpathSync.native(second), startedAt })
+    assert.deepEqual(saved, { ...owner, worktree: fs.realpathSync.native(second), startedAt, updatedAt: saved.updatedAt, expiresAt: saved.expiresAt })
+    assert.ok(Date.parse(saved.expiresAt) > Date.parse(saved.updatedAt))
     acquireSession(dir, owner)
-    assert.deepEqual(readState(dir).activeSessions.dev, saved, 'omitting worktree cannot clear the binding')
+    const afterOmit = readState(dir).activeSessions.dev
+    assert.deepEqual(afterOmit, { ...owner, worktree: fs.realpathSync.native(second), startedAt, updatedAt: afterOmit.updatedAt, expiresAt: afterOmit.expiresAt }, 'omitting worktree cannot clear the binding')
+    assert.ok(Date.parse(afterOmit.expiresAt) >= Date.parse(saved.expiresAt))
     for (const invalid of [
       { role: 'close-qa' }, { roundId: 'other' }, { externalActive: 6 },
       { externalActive: -1 }, { externalActive: '1' }, { externalActive: NaN },
@@ -485,6 +489,84 @@ test('legacy v4 state.json remains backward compatible and status exposes v4.1 f
     assert.match(help.help, /merge-lock/)
     assert.match(help.help, /rework/)
     assert.match(help.help, /release-plan/)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('guard activeSessions expire after TTL, renew heartbeat on reentry, and prune on status/acquire/release', async () => {
+  const dir = mkTemp('loop-v4-ttl-')
+  const t0 = Date.now()
+  try {
+    assert.equal(SESSION_TTL_MS, 60 * 60000)
+
+    // Fill 6/6 slots: 2 legacy/expired sessions and 1 fresh session
+    const legacyStarted = new Date(t0 - SESSION_TTL_MS - 1000).toISOString()
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({
+      schemaVersion: 4,
+      updatedAt: legacyStarted,
+      activeSessions: {
+        'legacy-stale': { sessionId: 'legacy-stale', role: 'leader', roundId: 'r-old', worktree: null, startedAt: legacyStarted },
+        'ttl-stale': {
+          sessionId: 'ttl-stale',
+          role: 'open-a',
+          roundId: 'r-old2',
+          worktree: null,
+          startedAt: new Date(t0 - 10 * 60000).toISOString(),
+          updatedAt: new Date(t0 - 10 * 60000).toISOString(),
+          expiresAt: new Date(t0 - 1).toISOString(),
+        },
+        'live-1': {
+          sessionId: 'live-1',
+          role: 'leader',
+          roundId: 'r-live',
+          worktree: null,
+          startedAt: new Date(t0).toISOString(),
+          updatedAt: new Date(t0).toISOString(),
+          expiresAt: new Date(t0 + SESSION_TTL_MS).toISOString(),
+        },
+      },
+      claims: {},
+      checkpoints: {},
+      openDedupe: {},
+      candidate: null,
+      candidates: {},
+    }))
+
+    // status filters out expired sessions read-only and reports expiredSessionsCount
+    const stBefore = await loopCli(['status', '--dir', dir, '--offline'])
+    assert.deepEqual(stBefore.activeSessions.map(s => s.sessionId), ['live-1'])
+    assert.equal(stBefore.expiredSessionsCount, 2)
+    assert.equal(Object.keys(readState(dir).activeSessions).length, 3)
+
+    // acquireSession at t0 reclaims both stale entries first so 1 live + 3 external + 1 new succeeds cleanly
+    const acq = acquireSession(dir, { sessionId: 'new-1', role: 'close-dev', roundId: 'r-new', externalActive: 3, nowMs: t0 })
+    assert.equal(acq.ok, true)
+    assert.deepEqual(acq.pruned.sort(), ['legacy-stale', 'ttl-stale'])
+    assert.equal(acq.activeCount, 5)
+    assert.deepEqual(Object.keys(readState(dir).activeSessions).sort(), ['live-1', 'new-1'])
+
+    // Idempotent reentry before TTL refreshes updatedAt and extends expiresAt beyond original deadline
+    const renewAt = t0 + 45 * 60000
+    const renewed = acquireSession(dir, { sessionId: 'live-1', role: 'leader', roundId: 'r-live', nowMs: renewAt })
+    assert.equal(renewed.idempotent, true)
+    assert.equal(readState(dir).activeSessions['live-1'].updatedAt, new Date(renewAt).toISOString())
+    assert.equal(readState(dir).activeSessions['live-1'].expiresAt, new Date(renewAt + SESSION_TTL_MS).toISOString())
+
+    // At t0 + 70m, new-1 (expiresAt = t0 + 60m) is stale while live-1 (expiresAt = t0 + 105m) stays active
+    const tCheck = t0 + 70 * 60000
+    const rel = releaseSession(dir, { sessionId: 'missing', nowMs: tCheck })
+    assert.equal(rel.released, false)
+    assert.deepEqual(rel.pruned, ['new-1'])
+    assert.equal(rel.activeCount, 1)
+    assert.deepEqual(Object.keys(readState(dir).activeSessions), ['live-1'])
+
+    // Invalid ttlMs or nowMs rejects before touching state.json
+    const beforeRaw = fs.readFileSync(path.join(dir, 'state.json'), 'utf8')
+    for (const bad of [{ ttlMs: 0 }, { ttlMs: -1 }, { ttlMs: NaN }, { ttlMs: '60000' }, { nowMs: -1 }, { nowMs: NaN }]) {
+      assert.throws(() => acquireSession(dir, { sessionId: 'live-1', role: 'leader', roundId: 'r-live', ...bad }), /ttlMs|nowMs/)
+    }
+    assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), beforeRaw)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
