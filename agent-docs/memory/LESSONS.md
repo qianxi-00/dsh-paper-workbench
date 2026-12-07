@@ -9,6 +9,12 @@
 
 ## 活跃教训记录
 
+### L-032：发布关闭要复用共享 ref 门禁，并沿真实 main 历史验证控制器修复
+- **Seen**：1（2026-12-07，v1.3.1 PR #174 关闭恢复控制面；父事项324）
+- **现象**：一次性预检接受了真实同步分支中的 ISO `T`，共享方向校验却只允许小写，原生 verify-close 在签发前失败。仅修正正则仍不够：控制器补丁进入 main 后，tip 的 PR 已经不是原候选业务同步 PR。GitHub 在 PR 合入后还会清空原生 CI run 的 `pull_requests`，不能依赖该易失关联定位历史来源。
+- **同任务独立 QA 返工（PR #175，不重复累计 Seen）**：历史空关联只能由完整 PR/Git/CI 来源链补证；非空关联必须唯一且逐项匹配 PR number、完整 SHA、仓库 immutable ID 与 repo/ref，不能用 `some` 掩盖冲突项。Actions 的关联仓库原生使用 `id/url/name`，须与完整 PR 的 `id/full_name` 交叉核对。具名 `workflow_runs/jobs/check_runs` 清单每页都必须具有稳定的非负整数 `total_count`，实际采集量一致且读到结束；拒绝重复 ID、短页截断和计数漂移。裸数组只保留原生 PR/release/assets 路由契约，不能把对象缺字段退化为数组。正向夹具应提供真实计数和身份字段，并直接调用完整 `verifyMainSync()`，否则会在错误门禁提前失败而漏测信任边界。
+- **规避做法**：固定小写同步前缀，仅在末尾基本 ISO 日期与 UTC 时钟之间允许单个大写 `T`；预检复用 `isMainSyncBranch`/`validatePromotion`，不改写历史 ref。沿原生第一父链定位冻结 prod 的实际同步锚点，逐个受保护 controller PR 核对 ordered parents、精确 branch/head/run/attempt、六原生 jobs/check app 和每条提交边的 blob/mode/type；业务修改后回滚也必须拒绝。失败后的恢复只读核验旧 request 原始字节 SHA256、唯一原生失败 run/attempt、同候选及完整签名历史，再显式绑定新 controller 与新 request key；签发前重新采集，不能重发旧 marker 或把准备收据当成 close。回归覆盖无 close 仍拒绝 canonical close、失败零写入及真实 issuer 追加事件后原历史逐字不变。
+
 ### L-033：强制合成样例必须在可选本机样例的首次读取前选择
 - **Seen**：1（2026-12-07 #145 / PR #147 首次返工；`scripts/test-doc.mjs`、`scripts/test-layout.mjs`）
 - **现象**：标准四变量隔离了写入根，但可选文库样例分支未检查 `PB_FORCE_SYNTH_SAMPLE`，历史 QA 实际读取并复制了一个用户样例；同类版面质量脚本也会探测固定本机 PDF。原 QA 的 BLOCKED 和既有读取事实必须保留，不能用后续成功改写。
