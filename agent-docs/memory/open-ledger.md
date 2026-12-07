@@ -903,3 +903,13 @@
 - **Leader 取证与公开边界**：独立核验 A 15 份、B 23 份封存文件哈希，全部匹配；复查两份原始计数及 B 的 100%/300% 截图，未代跑产品测试。A 报告 SHA256 `a81f5baf0e73ec15f733f6b6164e212b12692af63772a5ab373d07610393d562`，B 报告 `127909c904cbc2c1ba3414fa88971d661b3ad7e946b0acad71c6990e243fbc57`。原件与脚本存于 `~/loop/dsh-paper-workbench/open-20261207T053038Z/`，不将文库、凭据或日志转储写入仓库；只发布本轮精简结论和复现边界。
 - **每日汇总与教训**：最近每日账本 [PR #158](https://github.com/qianxi-00/dsh-paper-workbench/pull/158) 于 `2026-12-06T10:28:00Z` 合入，距本轮不足 24h，且没有开放账本 PR，不另提汇总 PR。最早 `2026-12-07T10:28:00Z`（北京时间 18:28）且仍有未汇总内容时，由既有半点 Open 重评。双 LESSONS 的明确 Seen 各 31 条、最高 2，无 Seen >= 3 晋升项，不重复计数。
 - **账本与守卫收口**：仅以当前文件 blob SHA 乐观比较更新固定 `agent/loop-memory` 本文件，完整保留更新前 246004 字节前缀，回读核验唯一轮次 marker、完整字节/SHA256 和提交单文件零删除。A/B 已分别释放真实 chat guard 并读回消失，原预留均已释放；核验后保存本轮 DONE checkpoint 并释放 Leader。最终同步提交及本轮五个 session/预留标识的消失，以机器回执和父事项终态为准。其他轮 guards、claims、checkpoints、merge-lock 和 worktree 保留原归属。
+
+
+<!-- loop-open:open-20261207T063039Z -->
+
+## 2026-12-07 14:30 +08 Open · DEFERRED_CAPACITY
+
+- **轮次与容量**：round `open-20261207T063039Z`，Leader chat `024f8a6d-049d-4539-aa1c-fa65a27fd18e`。入场及派发前守卫均为 **5/6**，只余一个槽位，不足以并行启动两路专属 Bot。open-a/open-b 均 **NOT_STARTED**；派发 0、新 Issue 0、新 fingerprint 0，不登记占位指纹。本轮没有业务巡检结论，容量延期不等于 NO_NEW_FINDING 或 INCOMPLETE。
+- **固定基线与去重快照**：openssl fetch 后锁定唯一业务基线 `ad883f12b2ac44e1d8401614994010c016ecb85b`；开轮滚动分支 `2909adf9581dd112aa163416fb2cee4dea63c3f0`。完整分页保存 **65 张业务 Issue（34 OPEN / 31 CLOSED）**，其中 **23 张已关闭且带 fixed-in-dev**，needs-human 为 0；开放 PR **13**。纳入 #78/#87 的完整正文与评论、已关闭重复 #122、最新 #167，并读取 dev 与 agent/loop-memory 两分支的 open-ledger.md 和 LESSONS.md。无新候选，未执行业务测试，不调用 dedupe 注册新指纹，不更新模块深巡日期。快照不表示已完成动态复现或双路调研。
+- **每日汇总与教训**：最近账本 [PR #158](https://github.com/qianxi-00/dsh-paper-workbench/pull/158) 于 `2026-12-06T10:28:00Z` 合入，采样距今约 **20.1 小时**，未满 24h，且无开放同 head 账本 PR，本轮不另提每日汇总。最早 `2026-12-07T10:28:00Z`（北京时间 18:28）且存在未汇总内容时，由既有半点轮次重评。两分支 LESSONS 明确 Seen 字段各 31/31 条，最高各 2/2，无 Seen>=3 晋升项。
+- **账本与收口**：仅向固定 agent/loop-memory 的本文件追加本段，以远端 blob SHA 乐观比较更新，独立核对远端全文 SHA-256、旧字节前缀、唯一 marker 和单文件零删除。主 checkout 不切换、不写业务源码。本轮证据根 `C:/Users/15146/loop/dsh-paper-workbench/open-20261207T063039Z`；Orca「14:30 Open：核验容量并完成双路巡检去重与账本同步」。远端核验后仅释放本轮 Leader guard；本轮无执行 Bot/worker 槽位。其他轮 guard、claim、checkpoint、merge-lock、PR 和工作区保留原归属。后续既有半点 Open 按实时容量重新固定基线。
