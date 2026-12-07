@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-033：强制合成样例必须在可选本机样例的首次读取前选择
+- **Seen**：1（2026-12-07 #145 / PR #147 首次返工；`scripts/test-doc.mjs`、`scripts/test-layout.mjs`）
+- **现象**：标准四变量隔离了写入根，但可选文库样例分支未检查 `PB_FORCE_SYNTH_SAMPLE`，历史 QA 实际读取并复制了一个用户样例；同类版面质量脚本也会探测固定本机 PDF。原 QA 的 BLOCKED 和既有读取事实必须保留，不能用后续成功改写。
+- **规避做法**：在枚举用户目录或探测样例文件前按现有开关短路；只依赖本机资料的可选质量段明确 SKIP，已有合成 getDoc、PDF 抽文及配图断言继续运行。未设开关时保留原可选验证。通过源码调用链、定向脚本和标准默认测试的实际输出确认，不更改 HOME、不注入拦截包装，也不把可选真实论文 SKIP 说成真实质量通过。
+
 ### L-031：同步 try/catch 包不住异步存储，旁路读写也要在共享边界处理 rejection
 - **Seen**：1（2026-12-06 #30；`lib/jobs.js`、`scripts/test-jobs.mjs`）
 - **现象**：任务日志的 `list`/`clear` 只在同步调用边界使用 `try/catch`，统一数据库后端返回 Promise 时，后续 rejection 直接穿透，既没有约定的空结构/0 fallback，也没有 warning；同一模块的 `append` 已有单独的 Promise rejection 处理，导致兄弟入口契约不一致。
