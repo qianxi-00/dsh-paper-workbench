@@ -883,3 +883,23 @@
 - **全量去重资料**：GitHub 业务 Issue 共 **64 张（33 OPEN / 31 CLOSED）**，开放 PR **13**；近期关闭范围覆盖全部 31 张关闭 Issue，其中 **23 张 CLOSED/fixed-in-dev**，含 #87，均纳入防重。needs-human 为 **0**；#78 与 #87 的正文及全部评论另行归档。读取固定 dev 与滚动分支两份 open-ledger.md、两份 LESSONS.md，严格 UTF-8 解码并保留原始字节与 SHA-256。资料归档不等于完成业务巡检；没有候选，不调用 dedupe 或创建业务 Issue。
 - **每日汇总与教训**：最近每日账本 [PR #158](https://github.com/qianxi-00/dsh-paper-workbench/pull/158) 于 `2026-12-06T10:28:00Z` 合入，距本轮采样约 **18.1 小时**，未满 24 小时，无开放账本 PR，不另提每日汇总。最早 `2026-12-07T10:28:00Z`（北京时间 18:28）且有未汇总内容时，由既有定时轮次重评。两份 LESSONS 的明确 Seen 字段各 **31**，最高 **2**，无 Seen >= 3 晋升项。
 - **账本与收口**：仅向固定 `agent/loop-memory` 的本文件追加本段，以文件 blob SHA 乐观比较更新，回读验证旧字节完整前缀、唯一 marker、全文 SHA-256 和单文件零删除。主 checkout 不切换、不写入。证据归档 `~/loop/dsh-paper-workbench/open-20261207T043037Z/`，Orca「2026-12-07 12:30 Open 巡检与账本归档」。核验后保存本轮 checkpoint 并仅释放本轮 Leader guard；本轮无执行 Bot/worker 槽位。其他轮 guards、claims、checkpoints、merge-lock、worktree 保留原归属；既有半点 Open 按实时容量重新固定基线并重评。
+
+
+<!-- loop-open:open-20261207T053038Z -->
+
+## 2026-12-07 13:30 +08 Open · 1 NEW / 1 NO_NEW_FINDING
+
+- **调度与基线**：round `open-20261207T053038Z`，Leader chat `aa43f278-1b3d-4182-a6c2-ece07dc9bb2c`，Orca「完成12月7日13:30 Open双路巡检与防重账本归档」。openssl fetch 后唯一业务基线 `ad883f12b2ac44e1d8401614994010c016ecb85b`；[CI 47744810742](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47744810742) 与六个 jobs 查询均 completed/success。本轮不触发 CI，Leader 未运行产品或完整测试。
+- **并发与参数**：入场 4/6，A/B 预留后依次 5/6、6/6；分别在专属 Bot 的新 chat 显式固定 codex / xingchiapi/gpt-6.1-sol / xhigh，预检及正式任务两个 turn_context 均核验一致。A `30d5b841-6a65-48c0-8c61-713270191e22`、question `msg_4e5fda7f6d53`；B `e40bfd2f-0cd3-4f3d-a57f-c927dde14c7c`、question `msg_31c8d284d002`。两路并行只读巡检，无裸 worker、嵌套代理或自动重试；预留守卫已迁移至真实 chat，Leader 在回邮前释放自身，收口时重新拿槽且未突破 6。
+- **全量去重**：开轮和建单前均归档 64 张全状态业务 Issue（33 OPEN / 31 CLOSED）、102 张全状态 PR（12 OPEN）、73 条 Issue/PR 评论及 dev / agent/loop-memory 两分支四份账本和 LESSONS。全部 23 张 CLOSED/fixed-in-dev、#87、#78 七项及重复 #122 均纳入；needs-human 0。缩放全文仅命中 #128 的未验边界，没有同根因登记；v4 dedupe 返回 duplicate=false。本轮仅 Leader 创建并按返回 URL 点读核验 [Issue #167](https://github.com/qianxi-00/dsh-paper-workbench/issues/167)，新增 Issue 1、新 fingerprint 1、重复新增 0；建单后业务 Issue 总数 65。旧账本历史 OPEN 状态不作为当前事实。
+- **A：后台版面任务有限状态边界**：原 API 与真实隔离存储覆盖八次并发单飞、缺 OCR 配置失败回收/再次启动、准备阶段取消、他篇隔离和独立进程持久终态；主/冷读进程 54+13=67 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors，两个业务进程 exit 0，fetch 调用各 0。NO_NEW_FINDING、fingerprint=null。229 个固定源文件与 Git 对象一致，验证后 0 差异。源码导出首次参数错误保留为准备错误，未当产品失败；未验真实 OCR/宿主、运行中冷崩溃、磁盘故障、最终发布窗口取消或跨进程竞争，不外推为全部版面可靠性验收。
+- **B：原文页显示缩放**：[Issue #167](https://github.com/qianxi-00/dsh-paper-workbench/issues/167)，P2，`reader-pdf-zoom-changes-raster-resolution-without-display-scale`。完整原版 JS/CSS 在真实 Chromium/WebView 合成三页中从 100% 调到 40%–300%，标签及页图自然像素从 600 到 3600 改变，但 1440×900 视口页面始终 921×1228，1100×800 视口始终 581×774.65625，文字和高亮均未缩放。倍率只用于栅格请求，容器仍固定 width:100% / max-width:980px；两个视口合计 24 PASS / 16 FAIL，原 reader 专项 110 PASS / 0 FAIL，总计 134 PASS / 16 FAIL / 0 SKIP / 0 fixtureErrors，业务汇总 exit 1。断言数不等于独立场景数；首轮 RPC 漏配/等待超时原件保留，未计产品失败；仅修正仓外夹具。229 个固定源文件前后无变化。区别 #128 跨页高亮、#142 小数页码、#156 页码保存和 #126 偏好；未修复产品，未验真实 DSH/PDF、拖选/框选、阅读锚点、持久化/冷启动或完整 npm 生命周期。
+
+| 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
+| --- | --- | --- | --- | --- |
+| `reader-pdf-zoom-changes-raster-resolution-without-display-scale` | OPEN | [#167](https://github.com/qianxi-00/dsh-paper-workbench/issues/167) | 原文页40%–300%只改变页图栅格分辨率，可见页图/文字/高亮尺寸不变；两视口真实DOM/CSS复现，24PASS/16FAIL、原reader110绿；真实DSH/PDF/框选及持久化未验 | 2026-12-07 |
+
+- **本轮有限巡检覆盖**：`lib/index.js` layout.start/status/cancel 与原版面/隔离存储的准备、失败、取消和终态；`assets/app/app.js` / `style.css` 原文页显示缩放。仅记录上述具体范围，不刷新无关模块深巡日期；A 无占位指纹。
+- **Leader 取证与公开边界**：独立核验 A 15 份、B 23 份封存文件哈希，全部匹配；复查两份原始计数及 B 的 100%/300% 截图，未代跑产品测试。A 报告 SHA256 `a81f5baf0e73ec15f733f6b6164e212b12692af63772a5ab373d07610393d562`，B 报告 `127909c904cbc2c1ba3414fa88971d661b3ad7e946b0acad71c6990e243fbc57`。原件与脚本存于 `~/loop/dsh-paper-workbench/open-20261207T053038Z/`，不将文库、凭据或日志转储写入仓库；只发布本轮精简结论和复现边界。
+- **每日汇总与教训**：最近每日账本 [PR #158](https://github.com/qianxi-00/dsh-paper-workbench/pull/158) 于 `2026-12-06T10:28:00Z` 合入，距本轮不足 24h，且没有开放账本 PR，不另提汇总 PR。最早 `2026-12-07T10:28:00Z`（北京时间 18:28）且仍有未汇总内容时，由既有半点 Open 重评。双 LESSONS 的明确 Seen 各 31 条、最高 2，无 Seen >= 3 晋升项，不重复计数。
+- **账本与守卫收口**：仅以当前文件 blob SHA 乐观比较更新固定 `agent/loop-memory` 本文件，完整保留更新前 246004 字节前缀，回读核验唯一轮次 marker、完整字节/SHA256 和提交单文件零删除。A/B 已分别释放真实 chat guard 并读回消失，原预留均已释放；核验后保存本轮 DONE checkpoint 并释放 Leader。最终同步提交及本轮五个 session/预留标识的消失，以机器回执和父事项终态为准。其他轮 guards、claims、checkpoints、merge-lock 和 worktree 保留原归属。
