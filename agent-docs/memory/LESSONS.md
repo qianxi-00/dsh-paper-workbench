@@ -15,6 +15,14 @@
 - **规避做法（proposal，尚未授权应用）**：例外同时限定 path、旧/新 blob、mode、不可变仓库/PR/head/merge/tree 与 candidate/prod/testedTree；生产调用方自行读取原生来源，逐提交边、最终树和签名事件使用一致条件。本地 proof 与测试 PASS 不能替代来源授权。保留先改后恢复、错误 mode/来源、签名路径差异的负例；应用前单独请求安全边界授权，历史签名事件不能靠回写修复。
 
 2026-12-08 同步 `dev` 时，本条由 L-034 改为 L-035，保留夹具来源提案原始事实与 Seen=1；上游 OpenAlex L-034 完整保留，本次同步不重复累计 Seen。
+本任务再次同步 `dev` 的 `aa598701` 时完整保留上游 L-056 与测试入口；旧开发422、QA427仅覆盖旧 tuple，新版本重新验证并由 Leader 另派独立 QA，本次同步不重复累计 Seen。
+
+### L-056：成功信封不能替代 HTTP 成功状态，诊断回归要执行真实 CLI
+- **Seen**：1（2026-12-06 #56；`scripts/test-smoke.mjs`）
+- **现象**：smoke RPC 只检查 JSON 的 `ok`，本地合成 HTTP 服务在首个 health 或后续 library.list 返回 503 成功信封时，真实 smoke CLI 仍输出 48 PASS / 0 FAIL 并 exit 0；302、400 也被接受。非 2xx 的畸形 JSON 则丢失方法名与状态诊断。这不证明真实 DSH 服务会产生不一致信封。
+- **规避做法**：在解析和接受成功信封前检查 `response.ok`，失败保留方法名与 HTTP 状态。默认 `npm test` 执行真实 smoke CLI 的 loopback 合成回归，覆盖 200/201/299 成功、首个与后续 RPC 的非 2xx 成功信封、业务错误、畸形 JSON 及非 2xx 非 JSON；保留旧实现失败日志与同一 npm 生命周期的 test/posttest 结果。合成服务只验证诊断脚本，不代替真实 DSH、模型或宿主认证验收。
+
+2026-12-08 同步 `dev` 时保留本条与上游新增教训及全部测试入口；同步后的提交重新运行原版 CLI 回归、默认 npm 生命周期和六矩阵 CI，旧 tuple 的 QA 结论不沿用，本次同步不重复累计 Seen。
 
 ### L-034：外部书目字段须先核类型，再按优先级选择备用来源
 - **Seen**：1（2026-12-06 #57；`lib/arxiv.js`、`scripts/test-arxiv-feed.mjs`）
