@@ -222,3 +222,8 @@
 - **同任务返工（不重复累计 Seen）**：完整性约束覆盖研读笔记、批注、译文、高亮及正文模型所有独立读取边界；JSON 源层和文档单飞均需保留严格读取身份，实际 I/O 错误拒绝，只有 ENOENT 可当合法缺失。以真实按钮分别检查 annList、transAll、notes.json、doc.json 故障的下载计数、中文提示、原文与译文内容、无故障重试和其他论文不变；无源 PDF 的合成缓存证据不外推真实文库损失。
 - **现象**：`paper.exportMarkdown` 将研读笔记 EIO 吞成空数组，前端下载缺失笔记的 Markdown 并提示完整成功，屏幕和源数据库仍有笔记。
 - **规避做法**：完整导出传播笔记读取错误，复用前端失败反馈；合法空库仍成功。回归同时覆盖同 ID 编辑、笔记和批注内容、单次读取故障、源笔记保留及恢复重试，并执行真实应用按钮 handler，核对 Blob 内容、下载次数和中文提示，不能只测后端异常或复制按钮实现。
+
+### L-I46：自动托管不等于 catch 前回滚，部分槽位装配要先释放再降级
+- **Seen**：1（2026-12-06 #46；`scripts/test-native-workbench.mjs`）
+- **现象**：main 的 children 声明成功后，合法扩展抢先占用 native single 槽位；第二次注册失败进入 catch，但 main 仍在当前 effect 内，再注册同 key 的阅读器 fallback 又抛异常。宿主 caller-owned effect 会在卸载时回收，不应据此推断卸载泄漏。
+- **规避做法**：在 catch 中幂等释放已完成的 main 注册，再注册无 children 的阅读器；缺少 SessionProvider 时也显示原始挂载失败诊断，不能被泛化能力提示覆盖。回归使用固定 SHA/哈希的官方 SlotCore，由声明订阅自然占位，并模拟官方 register/inject 的调用方 effect 所有权；覆盖正常原生装配、旧宿主拒绝 children、冲突降级以及重复卸载后的 main/native 零残留。官方核心与轻量 React/DOM 接缝通过不等于真实 DSH UI 验收。
