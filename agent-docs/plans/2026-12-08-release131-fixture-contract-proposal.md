@@ -2,7 +2,9 @@
 
 状态：proposed。2026-12-08。父事项 324，历史调查 411；关联 [PR175](https://github.com/qianxi-00/dsh-paper-workbench/pull/175) 与 [PR180](https://github.com/qianxi-00/dsh-paper-workbench/pull/180)。仅准备代码、测试与 Draft PR；需 Owner 明确批准安全门禁变更后才能合入或应用。独立 QA 尚须另行完成。
 
-本次同步：同一 Draft PR181 从 head `16938d70725ad249f1d64a5e9d86dd38516ea1ef` 普通合并实际最新 `origin/dev` 的 `aa598701d3e64d70f4986a40cec6f7749cb4fdd4`（tree `2a741736c2fec43970806347b41a3ffcf1618e53`）。此前 base `cd05a45212f142196fdffc1dd2aa6b166605461d` 已成为历史，PR 原生对象的缓存旧 base 不能代替实际 dev。三份安全源码与回归脚本保持原 blob；仅保留双方教训全文并补充本说明。开发416/422与独立QA420/427的 PASS 仅覆盖各自旧冻结 tuple，不能授权或验收本次新 tuple；新 head 须重新完成开发验证、六 CI，再由唯一 Leader 另派全新独立 QA。Owner 尚未批准安全门禁例外，旧具体申请已因 dev 漂移撤回。合入的 OpenAlex 与 smoke 业务只属于当前开发基线，不进入任何真实旧发布候选；精确来源 pin、四路径白名单和应用授权边界不变。
+本次同步：同一 Draft PR181 从历史 head `f10969d3e1d3ccac4bce4b923f2b9a8c4812d38c`（tree `319daca3ac5fb89fc541c04718da19233f183cf5`）普通合并实际 fetch 与原生 GET 一致的 `origin/dev`：`0527b97832f0be8dada6d0cf6f657f5900371625`（tree `2b0ee8e035c5282fca5dfaca8c14b0d25e557d34`，ordered parents 为 `aa598701d3e64d70f4986a40cec6f7749cb4fdd4`、`2461b0c55be742156bfdc99432a72d9cdd73f243`）。同步开发事项442关联父324、历史开发429和旧QA438；PR 原生对象的旧 base 字段不能代替当前 dev ref。三份安全源码及回归脚本保持原 blob：`scripts/release-candidate.mjs`=`0230eeea9221d0194deeec58a11a8d0109ae3554`、`scripts/release-candidate-cli.mjs`=`d2cad7508ef58c6206cc1d9a153cbae03fb916ec`、`scripts/test-release-safety.mjs`=`5749df962901d09b4974d428fc8d4c2e925d048c`；没有兼容修改。完整保留上游槽位回退修复、测试和 L-I46 教训；历史重号的流取消 L-032 最小顺延为 L-036，发布来源 L-032 原文保留，提案 L-035 的 Seen 仍为1。
+
+历史开发429及独立QA438仅覆盖 head `f10969d3` / base `aa598701` / tree `319daca3`，其六 CI run `47909831506` 与 checkout `9c274f85` 只能作为历史来源；更早416/420/422/427同样仅覆盖各自旧 tuple。本次新 head/base/tree 须重新完成原版标准 npm test（含自动 posttest）、精确来源回归与新六原生 CI，并由唯一 Leader 另派全新独立 QA；本说明不预先宣告结果。新证据独立存入 `release131-execution/fixture-contract-sync-dev-0527b978`，所有旧卷保持只读。Owner 尚未批准安全门禁合入或应用，旧申请已撤回。新 dev 业务只属于当前开发基线，不进入任何旧真实候选；精确来源 pin、四路径白名单及应用授权边界不变。
 
 ## 已确认阻塞
 
