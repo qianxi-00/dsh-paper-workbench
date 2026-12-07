@@ -872,3 +872,14 @@
 - **全量去重与最新状态**：完整分页归档 **64 张业务 Issue（33 OPEN / 31 CLOSED）**、**100 张全状态 PR（11 OPEN）**；归档 #78/#87 的 4 条评论；读取 dev 与滚动分支的 open-ledger.md 和 LESSONS.md 共四份。已关闭且保留 fixed-in-dev 共 **23** 张：#135、#131、#128、#124、#117、#115、#114、#109、#107、#105、#103、#98、#87、#64、#60、#54、#53、#52、#39、#34、#31、#26、#21，均纳入防重；needs-human 为 0。#78 继续作为组合发现的去重依据；#87 当前为 CLOSED/fixed-in-dev，不沿用历史账本中 OPEN 的状态。新 PR #164 为规则文档，已有在途业务 PR 保留原归属。资料核对不代表动态复现；本轮无候选，不调用 dedupe 占位或新建业务 Issue。
 - **每日汇总与教训**：最近每日账本 [PR #158](https://github.com/qianxi-00/dsh-paper-workbench/pull/158) 于 `2026-12-06T10:28:00Z` 合入，距采样约 17.1 小时，未满 24 小时且无开放滚动账本 PR，不另提汇总 PR。最早 `2026-12-07T10:28:00Z`（北京时间 12 月 7 日 18:28）且有未汇总内容时重评。双 LESSONS 各 31 个明确 Seen 字段，最高 2，无 Seen >= 3 晋升项。
 - **同步与收口**：仅向固定滚动分支 `agent/loop-memory` 的本文件追加本段，用最新文件 blob SHA 乐观比较更新，回读核对旧字节完整前缀、唯一标记、全文和单文件变更。主 checkout 不切换、不写入；证据归档 `~/loop/dsh-paper-workbench/open-20261207T033038Z/`，Orca 事项337。核验后保存本轮 checkpoint 并仅释放本轮 Leader guard；本轮没有执行 Bot/worker 槽位。既有每小时半点 Open 按实时容量重评。
+
+
+<!-- loop-open:open-20261207T043037Z -->
+
+## 2026-12-07 12:30 +08 Open · DEFERRED_CAPACITY
+
+- **容量与派发**：round `open-20261207T043037Z`，Leader chat `9128cb02-1594-4852-8f1f-e4321b234585`。入场与派发前守卫均 **5/6**，仅余 1 槽，无法同时容纳两个专属巡检会话；open-a / open-b 均 **NOT_STARTED**。执行派发 0、新 Issue 0、新 fingerprint 0，无业务巡检结论；不刷新模块深巡日期，不登记占位指纹。
+- **固定基线**：openssl fetch 后固定 `origin/dev=ad883f12b2ac44e1d8401614994010c016ecb85b`；开轮滚动分支 `c15ca3d2df21b9f0586f4f8ef2e6afc498ce68df`。本轮没有触发或代跑业务测试，也没有动态复现证据。
+- **全量去重资料**：GitHub 业务 Issue 共 **64 张（33 OPEN / 31 CLOSED）**，开放 PR **13**；近期关闭范围覆盖全部 31 张关闭 Issue，其中 **23 张 CLOSED/fixed-in-dev**，含 #87，均纳入防重。needs-human 为 **0**；#78 与 #87 的正文及全部评论另行归档。读取固定 dev 与滚动分支两份 open-ledger.md、两份 LESSONS.md，严格 UTF-8 解码并保留原始字节与 SHA-256。资料归档不等于完成业务巡检；没有候选，不调用 dedupe 或创建业务 Issue。
+- **每日汇总与教训**：最近每日账本 [PR #158](https://github.com/qianxi-00/dsh-paper-workbench/pull/158) 于 `2026-12-06T10:28:00Z` 合入，距本轮采样约 **18.1 小时**，未满 24 小时，无开放账本 PR，不另提每日汇总。最早 `2026-12-07T10:28:00Z`（北京时间 18:28）且有未汇总内容时，由既有定时轮次重评。两份 LESSONS 的明确 Seen 字段各 **31**，最高 **2**，无 Seen >= 3 晋升项。
+- **账本与收口**：仅向固定 `agent/loop-memory` 的本文件追加本段，以文件 blob SHA 乐观比较更新，回读验证旧字节完整前缀、唯一 marker、全文 SHA-256 和单文件零删除。主 checkout 不切换、不写入。证据归档 `~/loop/dsh-paper-workbench/open-20261207T043037Z/`，Orca「2026-12-07 12:30 Open 巡检与账本归档」。核验后保存本轮 checkpoint 并仅释放本轮 Leader guard；本轮无执行 Bot/worker 槽位。其他轮 guards、claims、checkpoints、merge-lock、worktree 保留原归属；既有半点 Open 按实时容量重新固定基线并重评。
