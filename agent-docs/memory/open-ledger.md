@@ -839,3 +839,14 @@
 - **全量去重资料与边界**：完整分页归档 **64 张业务 Issue（55 OPEN / 9 CLOSED；fixed-in-dev 23，needs-human 0）**、**97 张全状态 PR（9 OPEN：#159/#157/#155/#150/#149/#148/#147/#146/#141）**、全部 51 条 Issue/PR 评论。纳入 #78、#87、重复关闭 #122 及 #160/#161；读取 dev 与滚动分支的两份 open-ledger.md、两份 LESSONS.md，严格核验 UTF-8 并归档 SHA-256。资料归档不表示动态复现；无候选，不调用 dedupe 占位或创建/修改业务 Issue。
 - **每日汇总与教训**：最近每日账本 [PR #158](https://github.com/qianxi-00/dsh-paper-workbench/pull/158) 于 `2026-12-06T10:28:00Z` 合入，距采样约 13.1 小时，未满 24 小时，无开放账本 PR，不另提汇总 PR。最早 `2026-12-07T10:28:00.000Z`（北京时间 12 月 7 日 18:28）且有未汇总内容时重评。双 LESSONS 最高明确 Seen 为 2，无 Seen >= 3 晋升项。
 - **账本与守卫收口**：仅向固定滚动分支 `agent/loop-memory` 的本文件追加本段，以当前文件 blob SHA 乐观比较更新；回读核对旧字节完整前缀、唯一轮次标记、全文新增内容及提交单一路径。证据根 `~/loop/dsh-paper-workbench/open-20261206T2330Z/`。远端核验后释放本轮 Leader 守卫；无执行 Bot/worker 槽位，其他轮 guards、claims、checkpoints、merge-lock 与 worktree 保留原归属。最终提交与释放以同步回执和 Orca 事项为准；既有每小时半点 Open 按实时容量重评。
+
+
+<!-- loop-open:open-20261207T003017Z -->
+
+## 2026-12-07 08:30 +08 Open · DEFERRED_CAPACITY
+
+- **容量与派发**：round `open-20261207T003017Z`，Leader chat `1b3861ad-0592-42d9-85b9-9c3e866cfbd3`，Orca「12月7日08:30 Open 巡检与去重账本」。Leader 入场与派发前复核均为 **5/6**，仅余 1 槽，不足同时启动两路。open-a/open-b 均 **NOT_STARTED**，未预留执行槽；派发 0、新 Issue 0、新 fingerprint 0。本轮没有业务巡检结论，不登记占位指纹、不刷新深巡日期、不重试历史 INCOMPLETE。
+- **固定基线与 CI**：经 openssl fetch 固定 `dev@6d7c4dda7eb64ed4cf9ec41ea8489d3d9c902be4`，开轮滚动分支 `65e8bb05b628e7e5fae32808bbecff957682c985`。采样 `2026-12-07T00:32:49.076Z`：[CI 47638586390](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/47638586390) attempt 10，状态 completed/success；6/6 项成功。状态仅代表采样时刻；本轮未触发 CI，Leader 未代跑产品或完整测试。
+- **全量去重资料与边界**：完整分页归档 **64 张业务 Issue（55 OPEN / 9 CLOSED；fixed-in-dev 23，needs-human 0）**、**97 张全状态 PR（9 OPEN：#159/#157/#155/#150/#149/#148/#147/#146/#141）**、全部 51 条 Issue/PR 评论。纳入 #78、#87、重复关闭 #122 及 #160/#161；读取 dev 与滚动分支的两份 open-ledger.md、两份 LESSONS.md，严格核验 UTF-8 并归档 SHA-256。资料归档不表示动态复现；无候选，不调用 dedupe 占位或创建/修改业务 Issue。
+- **每日汇总与教训**：最近每日账本 [PR #158](https://github.com/qianxi-00/dsh-paper-workbench/pull/158) 于 `2026-12-06T10:28:00Z` 合入，距采样约 14.1 小时，未满 24 小时，无开放账本 PR，不另提汇总 PR。最早 `2026-12-07T10:28:00.000Z`（北京时间 12 月 7 日 18:28）且有未汇总内容时重评。双 LESSONS 最高明确 Seen 为 2，无 Seen >= 3 晋升项。
+- **账本与守卫收口**：仅向固定滚动分支 `agent/loop-memory` 的本文件追加本段，以当前文件 blob SHA 乐观比较更新；回读核对旧字节完整前缀、唯一轮次标记、全文新增内容及提交单一路径。证据根 `~/loop/dsh-paper-workbench/open-20261207T003017Z/`。远端核验后释放本轮 Leader 守卫；无执行 Bot/worker 槽位，其他轮 guards、claims、checkpoints、merge-lock 与 worktree 保留原归属。最终提交与释放以同步回执和 Orca 事项为准；既有每小时半点 Open 按实时容量重评。
