@@ -8,6 +8,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 
+// Native named lists declare their count; each row has a stable native ID.
+const nativeList = (field, rows) => ({ total_count: rows.length, [field]: rows.map((row, i) => ({ id: i + 1, ...row })) })
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const temp = mkdtempSync(path.join(os.tmpdir(), 'pb-release-safety-'))
 process.env.DSH_PAPER_WORKBENCH_DATA = path.join(temp, 'data')
@@ -451,11 +453,20 @@ try {
       const canaryTag = `v${state.candidate.payload.canaryVersion}`
       const stored = { id: 77, name: `orca-rc:${state.candidate.payload.id}`, draft: true, prerelease: true, tag_name: canaryTag, body: JSON.stringify({ ...state, events: [] }) }
       const assets = state.events.map((e, i) => ({ id: i + 1, name: `e-${String(i + 1).padStart(6, '0')}-${rc.envelopeDigest(e)}.json`, size: 1000 }))
-      let tamper = false
+      let tamper = false, inventoryMode = 'single'
+      const inventoryPages = []
       const client = createReleaseClient({ clock: () => start + 86400000, env: { GH_TOKEN: 'synthetic', RELEASE_TRUSTED_KEYS: JSON.stringify(trustedKeys) }, run: (bin, args) => {
         const endpoint = args[1]
         if (endpoint.includes('/git/ref/tags/')) return { status: 0, stdout: 'HTTP/2.0 200 OK\n\n' + JSON.stringify({ ref: `refs/tags/${canaryTag}`, object: { type: 'commit', sha } }) }
-        if (endpoint.includes('/releases/77/assets?')) return { status: 0, stdout: JSON.stringify(assets) }
+        if (endpoint.includes('/releases/77/assets?')) {
+          const page = Number(new URL(`https://api.github.com/${endpoint}`).searchParams.get('page')); inventoryPages.push(page)
+          const filler = Array.from({ length: inventoryMode === 'exact-full' ? 100 - assets.length : 100 }, (_, i) => ({ id: 1000 + i, name: `other-${i}` }))
+          let rows = inventoryMode === 'single' ? assets : [...filler, ...assets].slice((page - 1) * 100, page * 100)
+          if (inventoryMode === 'duplicate') rows = [...assets, assets[0]]
+          if (inventoryMode === 'repeat' && page === 2) rows = filler
+          if (inventoryMode === 'object') rows = { total_count: assets.length, assets }
+          return { status: 0, stdout: JSON.stringify(rows) }
+        }
         const id = Number(endpoint.split('/').at(-1))
         if (endpoint.includes('/releases/assets/')) { const e = structuredClone(state.events[id - 1]); if (tamper && id === 2) e.payload.status = 'unknown'; return { status: 0, stdout: JSON.stringify(e) } }
         throw new Error('Unexpected external command')
@@ -463,6 +474,13 @@ try {
       const identity = { repo: issuer.repo, prodSha: sha, testedTree: tree, checks }
       assert.deepEqual(client.readCandidate(stored, identity), state)
       assert.deepEqual(client.readCandidate(stored, identity), state)
+      for (inventoryMode of ['paged', 'exact-full']) {
+        inventoryPages.length = 0
+        assert.deepEqual(client.readCandidate(stored, identity), state)
+        assert.deepEqual(inventoryPages, [1, 2])
+      }
+      for (inventoryMode of ['duplicate', 'repeat', 'object']) assert.throws(() => client.readCandidate(stored, identity), /GitHub/)
+      inventoryMode = 'single'
       tamper = true
       assert.throws(() => client.readCandidate(stored, identity), /content identity|signature/)
       assert.throws(() => client.readCandidate({ ...stored, draft: false }, identity), /origin/)
@@ -534,8 +552,8 @@ try {
           value = { sha: heads[i], tree: { sha: trees[i] }, parents: i < 3 ? [bases[i], heads[i + 1]].map(sha => ({ sha })) : [{ sha: '4'.repeat(40) }] }
         } else if (route.startsWith('commits/') && route.endsWith('/pulls')) value = prs.filter(pr => pr.merge_commit_sha === route.split('/')[1])
         else if (route.startsWith('pulls/')) value = prs.find(pr => pr.number === Number(route.split('/')[1]))
-        else if (route === 'actions/workflows/ci.yml/runs') value = { workflow_runs: [{ id: 9, head_sha: heads[0], head_branch: 'prod', event: 'push', repository: { full_name: rc.REPO }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
-        else if (route === 'actions/runs/9/jobs') value = { jobs: rc.REQUIRED_CHECKS.map(name => ({ name, head_sha: heads[0], status: 'completed', conclusion: 'success' })) }
+        else if (route === 'actions/workflows/ci.yml/runs') value = nativeList('workflow_runs', [{ id: 9, head_sha: heads[0], head_branch: 'prod', event: 'push', repository: { full_name: rc.REPO }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }])
+        else if (route === 'actions/runs/9/jobs') value = nativeList('jobs', rc.REQUIRED_CHECKS.map(name => ({ name, head_sha: heads[0], status: 'completed', conclusion: 'success' })))
         else throw new Error('unexpected native PR query')
         value = structuredClone(value); mutate(route, value, reads)
         return { status: 0, stdout: JSON.stringify(value) }
@@ -600,14 +618,14 @@ try {
       const { heads } = promotionFixture(), observe = mutate => promotionFixture(mutate).client.production(heads[0])
       for (const duringRead of [false, true]) assert.throws(() => observe((route, value, reads) => { if (route === 'git/ref/heads/prod' && (!duringRead || reads.length > 1)) value.object.sha = heads[3] }), /prod|ref/)
       assert.throws(() => promotionFixture().client.production(heads[3]), /prod|ref/)
-      for (const conclusion of ['failure', 'cancelled', 'skipped', 'unknown', null]) assert.throws(() => observe((route, value) => { if (route === 'actions/workflows/ci.yml/runs') value.workflow_runs.unshift({ ...value.workflow_runs[0], id: 10, conclusion }) }), /CI|success/)
+      for (const conclusion of ['failure', 'cancelled', 'skipped', 'unknown', null]) assert.throws(() => observe((route, value) => { if (route === 'actions/workflows/ci.yml/runs') { value.workflow_runs.unshift({ ...value.workflow_runs[0], id: 10, conclusion }); value.total_count++ } }), /CI|success/)
       for (const mutate of [
         value => value.jobs.pop(),
         value => value.jobs.push(value.jobs[0]),
         value => { value.jobs[0].head_sha = heads[3] },
         value => { value.jobs[0].status = 'in_progress' },
         ...['failure', 'skipped', 'cancelled', 'unknown', null].map(conclusion => value => { value.jobs[0].conclusion = conclusion }),
-      ]) assert.throws(() => observe((route, value) => { if (route === 'actions/runs/9/jobs') mutate(value) }), /CI/)
+      ]) assert.throws(() => observe((route, value) => { if (route === 'actions/runs/9/jobs') { mutate(value); value.total_count = value.jobs.length } }), /CI|GitHub/)
     })
     check('workflow: 实际 CLI phase/ref 必须匹配已持久化 dispatch tuple', () => {
       const rc = awaitableReleaseModule, request = rc.dispatchIdentity({ operationId: '1'.repeat(64), phase: 'qa', ref: 'a'.repeat(40) })
@@ -619,9 +637,9 @@ try {
       let mode = 'unique'
       const row = () => ({ id: 123, repository: { full_name: mode === 'foreign' ? 'other/repo' : 'qianxi-00/dsh-paper-workbench' }, path: '.github/workflows/release.yml', event: 'workflow_dispatch', head_branch: 'main', head_sha: workflowSha, display_title: mode === 'missing' ? 'Release' : mode === 'marker-conflict' ? request.marker + '-x' : request.marker, created_at: mode === 'old' ? '2025-01-01T00:00:00Z' : '2026-01-01T00:00:01Z', status: mode === 'pending' ? 'queued' : mode === 'bad-status' ? 'unknown' : 'completed', conclusion: 'success' })
       const client = createReleaseClient({ env: { GH_TOKEN: 'synthetic' }, clock: () => Date.parse('2026-01-01T00:10:00Z'), run: (bin, args) => {
-        if (args[0] === 'api' && args[1].includes('/workflows/release.yml/runs')) return { status: 0, stdout: JSON.stringify({ workflow_runs: mode === 'unknown' ? [] : mode === 'duplicate' ? [row(), { ...row(), id: 124 }] : [row()] }) }
+        if (args[0] === 'api' && args[1].includes('/workflows/release.yml/runs')) return { status: 0, stdout: JSON.stringify(nativeList('workflow_runs', mode === 'unknown' ? [] : mode === 'duplicate' ? [row(), { ...row(), id: 124 }] : [row()])) }
         if (args[0] === 'api' && args[1].endsWith('/runs/123')) return { status: 0, stdout: JSON.stringify(row()) }
-        if (args[0] === 'api' && args[1].includes('/runs/123/jobs')) return { status: 0, stdout: JSON.stringify({ jobs: mode === 'pending' ? [] : [{ name: 'Validate explicit release request', status: 'completed', conclusion: mode === 'bad-guard' ? 'failure' : 'success' }] }) }
+        if (args[0] === 'api' && args[1].includes('/runs/123/jobs')) return { status: 0, stdout: JSON.stringify(nativeList('jobs', mode === 'pending' ? [] : [{ name: 'Validate explicit release request', status: 'completed', conclusion: mode === 'bad-guard' ? 'failure' : 'success' }])) }
         if (args[0] === 'run' && args[1] === 'download') { if (mode === 'missing-artifact') return { status: 1, stdout: '' }; const dir = args[args.indexOf('--dir') + 1]; writeFileSync(path.join(dir, 'release-request.json'), JSON.stringify(mode === 'conflict' ? { ...request, phase: 'probe' } : request)); return { status: 0, stdout: '' } }
         throw new Error('unexpected synthetic native request')
       } })
@@ -641,7 +659,7 @@ try {
     check('CLI native CI: 最新 run skipped/cancelled 不能由旧 success 覆盖', () => {
       const sha = 'a'.repeat(40), tree = 'b'.repeat(40)
       for (const conclusion of ['skipped', 'cancelled', 'failure', 'unknown']) {
-        const client = createReleaseClient({ env: { GH_TOKEN: 'synthetic' }, run: (bin, args) => ({ status: 0, stdout: JSON.stringify({ workflow_runs: [{ id: 20, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: 'qianxi-00/dsh-paper-workbench' }, path: '.github/workflows/ci.yml', status: 'completed', conclusion }, { id: 19, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: 'qianxi-00/dsh-paper-workbench' }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }) }) })
+        const client = createReleaseClient({ env: { GH_TOKEN: 'synthetic' }, run: (bin, args) => ({ status: 0, stdout: JSON.stringify(nativeList('workflow_runs', [{ id: 20, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: 'qianxi-00/dsh-paper-workbench' }, path: '.github/workflows/ci.yml', status: 'completed', conclusion }, { id: 19, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: 'qianxi-00/dsh-paper-workbench' }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }])) }) })
         assert.throws(() => client.currentChecks(sha, tree), /latest exact prod CI/)
       }
     })
@@ -757,10 +775,10 @@ try {
             else if (url.includes('/commits/') && url.endsWith('/pulls')) { const i = promotionHeads.indexOf(url.split('/').at(-2)); value = [{ number: 7 + i, base: { ref: promotionBases[i] }, merge_commit_sha: promotionHeads[i], merged_at: '2026-01-01' }] }
             else if (url.endsWith('/pulls/10')) value = { number: 10, merged: true, merge_commit_sha: mainSha, base: { ref: 'main', sha: '8'.repeat(40), repo: { full_name: issuer.repo } }, head: { ref: 'prod', sha, repo: { full_name: issuer.repo } } }
             else if (/\/pulls\/[789]$/.test(url)) { const i = Number(url.split('/').at(-1)) - 7; value = { number: 7 + i, merged: true, merge_commit_sha: promotionHeads[i], base: { ref: promotionBases[i], sha: promotionBaseHeads[i], repo: { full_name: issuer.repo } }, head: { ref: promotionSources[i], sha: promotionHeads[i + 1], repo: { full_name: issuer.repo } } } }
-            else if (url.includes('/actions/workflows/ci.yml/runs')) value = { workflow_runs: [{ id: 456, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: issuer.repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
-            else if (url.includes('/actions/workflows/release.yml/runs')) value = { workflow_runs: [nativeRun()] }
-            else if (url.endsWith('/actions/runs/456/jobs')) value = { jobs: checks.jobs.map(j => ({ ...j, head_sha: sha })) }
-            else if (url.endsWith('/actions/runs/123/jobs')) value = { jobs: [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }] }
+            else if (url.includes('/actions/workflows/ci.yml/runs')) value = nativeList('workflow_runs', [{ id: 456, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: issuer.repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }])
+            else if (url.includes('/actions/workflows/release.yml/runs')) value = nativeList('workflow_runs', [nativeRun()])
+            else if (url.endsWith('/actions/runs/456/jobs')) value = nativeList('jobs', checks.jobs.map(j => ({ ...j, head_sha: sha })))
+            else if (url.endsWith('/actions/runs/123/jobs')) value = nativeList('jobs', [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }])
             else if (url.endsWith('/actions/runs/123')) value = nativeRun()
             else if (url.endsWith('/actions/runs/124')) value = { ...nativeRun(), id: 124, status: 'completed', conclusion: 'success' }
             else if (url.includes('/git/ref/tags/')) { const name = url.split('/tags/')[1], tagged = tags.get(name); value = tagged ? { ref: `refs/tags/${name}`, object: typeof tagged === 'string' ? { type: 'commit', sha: tagged } : tagged } : null }
@@ -793,6 +811,7 @@ try {
               if (faults.listError) return { status: 1, stdout: `HTTP/2.0 ${faults.listError}\n\n{}` }
               const inventory = [...(faults.padding || []), ...releases, ...(faults.extraReleases || [])], page = Number(new URL(`https://api.github.com/${endpoint}`).searchParams.get('page') || 1)
               value = inventory.slice((page - 1) * 100, page * 100)
+              if (faults.listObject) value = { total_count: inventory.length, releases: value }
             }
             else throw new Error(`Unexpected synthetic GitHub endpoint ${endpoint}`)
             if (args.includes('--include')) return value === null ? { status: 1, stdout: 'HTTP/2.0 404 Not Found\n\n{}' } : ok('HTTP/2.0 200 OK\n\n' + JSON.stringify(value))
@@ -940,7 +959,8 @@ try {
           ['prerelease', ({ draft }) => { draft.prerelease = true; draft.name = 'conflicting prerelease' }, /identity/],
           ['tag prod', ({ gate }) => gate.conflict(), /tag\/SHA/],
           ['duplicate across pages', ({ faults, draft }) => { faults.padding = padding; faults.extraReleases = [{ ...draft, id: draft.id + 1 }] }, /ambiguous/],
-          ['repeated inventory row', ({ faults, draft }) => { faults.padding = padding; faults.extraReleases = [draft] }, /ambiguous/],
+          ['repeated inventory row', ({ faults, draft }) => { faults.padding = padding; faults.extraReleases = [draft] }, /GitHub.*duplicate/],
+          ['object instead of native array', ({ faults }) => { faults.listObject = true }, /GitHub/],
           ['permission', ({ faults }) => { faults.listError = 403 }, /failed/],
           ['server', ({ faults }) => { faults.listError = 500 }, /failed/],
           ['tag permission', ({ faults }) => { faults.tagError = 403 }, /not explicit HTTP 404/],
@@ -1013,10 +1033,10 @@ try {
             else if (url.includes('/git/commits/')) { const commitSha = url.split('/').at(-1), i = promotionHeads.indexOf(commitSha); value = { sha: commitSha, tree: { sha: tree }, parents: (i >= 0 && i < 3 ? [promotionBaseHeads[i], promotionHeads[i + 1]] : ['4'.repeat(40)]).map(s => ({ sha: s })) } }
             else if (url.includes('/commits/') && url.endsWith('/pulls')) { const i = promotionHeads.indexOf(url.split('/').at(-2)); value = [{ number: 7 + i, base: { ref: promotionBases[i] }, merge_commit_sha: promotionHeads[i], merged_at: '2026-01-01' }] }
             else if (/\/pulls\/[789]$/.test(url)) { const i = Number(url.split('/').at(-1)) - 7; value = { number: 7 + i, merged: true, merge_commit_sha: promotionHeads[i], base: { ref: promotionBases[i], sha: promotionBaseHeads[i], repo: { full_name: issuer.repo } }, head: { ref: promotionSources[i], sha: promotionHeads[i + 1], repo: { full_name: issuer.repo } } } }
-            else if (url.includes('/actions/workflows/ci.yml/runs')) value = { workflow_runs: [{ id: 456, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: issuer.repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
-            else if (url.includes('/actions/workflows/release.yml/runs')) value = { workflow_runs: [nativeRun()] }
-            else if (url.endsWith('/actions/runs/456/jobs')) value = { jobs: checks.jobs.map(j => ({ ...j, head_sha: sha })) }
-            else if (url.endsWith('/actions/runs/123/jobs')) value = { jobs: [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }] }
+            else if (url.includes('/actions/workflows/ci.yml/runs')) value = nativeList('workflow_runs', [{ id: 456, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: issuer.repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }])
+            else if (url.includes('/actions/workflows/release.yml/runs')) value = nativeList('workflow_runs', [nativeRun()])
+            else if (url.endsWith('/actions/runs/456/jobs')) value = nativeList('jobs', checks.jobs.map(j => ({ ...j, head_sha: sha })))
+            else if (url.endsWith('/actions/runs/123/jobs')) value = nativeList('jobs', [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }])
             else if (url.endsWith('/actions/runs/123')) value = nativeRun()
             else if (url.endsWith('/actions/runs/124')) value = { ...nativeRun(), id: 124, status: 'completed', conclusion: 'success' }
             else if (url.includes('/git/ref/tags/')) { const name = url.split('/tags/')[1], tagged = tags.get(name); value = tagged ? { ref: `refs/tags/${name}`, object: { type: 'commit', sha: tagged } } : null }
@@ -1111,10 +1131,10 @@ try {
             else if (url.includes('/git/commits/')) { const commitSha = url.split('/').at(-1), i = promotionHeads.indexOf(commitSha); value = { sha: commitSha, tree: { sha: tree }, parents: (i >= 0 && i < 3 ? [promotionBaseHeads[i], promotionHeads[i + 1]] : ['4'.repeat(40)]).map(s => ({ sha: s })) } }
             else if (url.includes('/commits/') && url.endsWith('/pulls')) { const i = promotionHeads.indexOf(url.split('/').at(-2)); value = [{ number: 7 + i, base: { ref: promotionBases[i] }, merge_commit_sha: promotionHeads[i], merged_at: '2026-01-01' }] }
             else if (/\/pulls\/[789]$/.test(url)) { const i = Number(url.split('/').at(-1)) - 7; value = { number: 7 + i, merged: true, merge_commit_sha: promotionHeads[i], base: { ref: promotionBases[i], sha: promotionBaseHeads[i], repo: { full_name: issuer.repo } }, head: { ref: promotionSources[i], sha: promotionHeads[i + 1], repo: { full_name: issuer.repo } } } }
-            else if (url.includes('/actions/workflows/ci.yml/runs')) value = { workflow_runs: [{ id: 456, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: issuer.repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
-            else if (url.includes('/actions/workflows/release.yml/runs')) value = { workflow_runs: [nativeRun()] }
-            else if (url.endsWith('/actions/runs/456/jobs')) value = { jobs: checks.jobs.map(j => ({ ...j, head_sha: sha })) }
-            else if (url.endsWith('/actions/runs/123/jobs')) value = { jobs: [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }] }
+            else if (url.includes('/actions/workflows/ci.yml/runs')) value = nativeList('workflow_runs', [{ id: 456, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: issuer.repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }])
+            else if (url.includes('/actions/workflows/release.yml/runs')) value = nativeList('workflow_runs', [nativeRun()])
+            else if (url.endsWith('/actions/runs/456/jobs')) value = nativeList('jobs', checks.jobs.map(j => ({ ...j, head_sha: sha })))
+            else if (url.endsWith('/actions/runs/123/jobs')) value = nativeList('jobs', [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }])
             else if (url.endsWith('/actions/runs/123')) value = nativeRun()
             else if (url.endsWith('/actions/runs/124')) value = { ...nativeRun(), id: 124, status: 'completed', conclusion: 'success' }
             else if (url.includes('/git/ref/tags/')) { const name = url.split('/tags/')[1], tagged = tags.get(name); value = tagged ? { ref: `refs/tags/${name}`, object: { type: 'commit', sha: tagged } } : null }
@@ -1175,16 +1195,17 @@ try {
       const entries = { 11: [business, blob(control, 32)], 12: [blob('lib/index.js', 30), blob(control, 33)], 13: [business, blob(control, 33)], 14: [business, blob(control, 34)] }
       const commit = (sha, tree, parents) => ({ sha, tree: { sha: oid(tree) }, parents: parents.map(sha => ({ sha })) })
       const commits = { [prod]: commit(prod, 11, []), [base]: commit(base, 12, []), [sync]: commit(sync, 13, [base, prod]), [anchor]: commit(anchor, 13, [base, sync]), [fix]: commit(fix, 14, [anchor]), [tip]: commit(tip, 14, [anchor, fix]) }
-      const pr = (number, headRef, headSha, baseSha, merge) => ({ number, merged: true, merged_at: '2026-01-01T00:00:00Z', base: { ref: 'main', sha: baseSha, repo: { full_name: repo } }, head: { ref: headRef, sha: headSha, repo: { full_name: repo } }, merge_commit_sha: merge })
+      const nativeRepo = { id: 1453594476, full_name: repo, name: 'dsh-paper-workbench', url: `https://api.github.com/repos/${repo}` }
+      const pr = (number, headRef, headSha, baseSha, merge) => ({ id: number + 1000, number, merged: true, merged_at: '2026-01-01T00:00:00Z', base: { ref: 'main', sha: baseSha, repo: { ...nativeRepo } }, head: { ref: headRef, sha: headSha, repo: { ...nativeRepo } }, merge_commit_sha: merge })
       const prs = { 174: pr(174, 'agent/release-main-sync-131-20261207T1131z', sync, base, anchor), 175: pr(175, 'agent/controller-fix', fix, anchor, tip) }
-      const ci = { id: 200, run_attempt: 2, check_suite_id: 300, repository: { full_name: repo }, path: '.github/workflows/ci.yml', event: 'pull_request', head_sha: fix, head_branch: 'agent/controller-fix', status: 'completed', conclusion: 'success', pull_requests: [{ number: 175, head: { sha: fix }, base: { sha: anchor } }] }
+      const ci = { id: 200, run_attempt: 2, check_suite_id: 300, repository: nativeRepo, path: '.github/workflows/ci.yml', event: 'pull_request', head_sha: fix, head_branch: 'agent/controller-fix', status: 'completed', conclusion: 'success', pull_requests: [{ number: 175, head: prs[175].head, base: prs[175].base }] }
       const jobs = rc.REQUIRED_CHECKS.map((name, i) => ({ id: 400 + i, name, head_sha: fix, status: 'completed', conclusion: 'success' }))
       const checks = jobs.map(j => ({ ...j, app: { id: 15368, slug: 'github-actions' }, check_suite: { id: 300 }, details_url: `https://github.com/${repo}/actions/runs/200/job/${j.id}` }))
       const protection = { enforce_admins: { enabled: true }, allow_force_pushes: { enabled: false }, allow_deletions: { enabled: false }, required_pull_request_reviews: { required_approving_review_count: 0 }, required_status_checks: { checks: rc.REQUIRED_CHECKS.map(context => ({ context, app_id: 15368 })) } }
       let writes = 0
       const observe = (mutate = () => {}) => createReleaseClient({ env: { GH_TOKEN: 'test-fixture-only' }, run: (bin, args) => {
         if (bin !== 'gh' || args[0] !== 'api' || (args.includes('--method') && args[args.indexOf('--method') + 1] !== 'GET')) { writes++; throw new Error('unexpected side effect') }
-        const route = args[1].split('?')[0], suffix = route.slice(`repos/${repo}/`.length)
+        const url = new URL(`https://api.github.com/${args[1]}`), suffix = url.pathname.slice(`/repos/${repo}/`.length)
         let value
         if (suffix === 'git/ref/heads/main') value = { object: { sha: tip } }
         else if (suffix.startsWith('git/commits/')) value = commits[suffix.split('/').at(-1)]
@@ -1198,13 +1219,67 @@ try {
         else if (suffix === 'actions/runs/200/attempts/2/jobs') value = { total_count: jobs.length, jobs }
         else if (suffix === `commits/${fix}/check-runs`) value = { total_count: checks.length, check_runs: checks }
         else throw new Error(`unexpected main history endpoint: ${suffix}`)
-        value = structuredClone(value); mutate(suffix, value)
+        value = structuredClone(value); value = mutate(suffix, value, Number(url.searchParams.get('page'))) ?? value
         return { status: 0, stdout: JSON.stringify(value) }
       } }).verifyMainSync({ prodSha: prod }, { testedTree: oid(11) })
       const result = observe()
       assert.equal(result.mainSha, tip); assert.equal(result.anchor.mergeSha, anchor); assert.equal(result.anchor.pr, 174)
       assert.deepEqual(result.repairs, [{ pr: 175, headSha: fix, baseSha: anchor, mergeSha: tip, runId: 200, runAttempt: 2 }])
       const reject = (route, mutate) => assert.throws(() => observe((name, value) => { if (name === route) mutate(value) }))
+      for (const route of [`commits/${tip}/pulls`, `commits/${anchor}/pulls`]) {
+        const filler = Array.from({ length: 100 }, (_, i) => ({ number: 10000 + i }))
+        assert.equal(observe((name, value, page) => name === route ? page === 1 ? filler : value : undefined).mainSha, tip)
+        assert.throws(() => observe((name, value) => name === route ? { pull_requests: value, total_count: value.length } : undefined), /GitHub/)
+        assert.throws(() => observe((name, value, page) => name === route ? page <= 2 ? filler : value : undefined), /GitHub/)
+      }
+      // Native Actions uses compact id/url/name repositories; PR details also
+      // carry full_name. Both shapes must prove the same immutable repository.
+      assert.equal(observe((route, v) => { if (route === 'actions/runs/200') for (const side of ['head', 'base']) delete v.pull_requests[0][side].repo.full_name }).mainSha, tip)
+      for (const change of [
+        v => v.pull_requests.push({ ...v.pull_requests[0], number: 999, base: { sha: base, ref: 'dev' } }),
+        v => v.pull_requests.push(v.pull_requests[0]),
+        v => { v.pull_requests[0].head.repo.full_name = 'foreign/repo'; v.pull_requests[0].base.ref = 'dev' },
+        v => { v.pull_requests[0].head.ref = 'agent/other' },
+        v => { v.pull_requests[0].number = '175' },
+        v => { v.pull_requests[0].head.sha = fix.slice(1) },
+        v => { delete v.pull_requests },
+        v => { v.pull_requests = {} },
+        v => { v.pull_requests = [null] },
+        ...['head', 'base'].flatMap(side => [
+          v => { v.pull_requests[0][side].repo.id++ },
+          v => { delete v.pull_requests[0][side].repo.id },
+          v => { v.pull_requests[0][side].repo.url = 'https://api.github.com/repos/foreign/repo' },
+          v => { v.pull_requests[0][side].repo.name = 'foreign' },
+          v => { v.pull_requests[0][side].ref += '-other' },
+          v => { v.pull_requests[0][side].sha = prod },
+        ]),
+      ]) reject('actions/runs/200', change)
+      for (const [route, field] of [['actions/workflows/ci.yml/runs', 'workflow_runs'], ['actions/runs/200/attempts/2/jobs', 'jobs'], [`commits/${fix}/check-runs`, 'check_runs']]) {
+        for (const change of [
+          v => { delete v.total_count },
+          ...[null, '6', -1, 1.5, 1e100].map(count => v => { v.total_count = count }),
+          v => { delete v[field] },
+          v => { v[field] = {} },
+          v => { v.total_count++ },
+          v => { v[field].push(v[field][0]); v.total_count++ },
+        ]) reject(route, change)
+        assert.throws(() => observe((name, v) => name === route ? v[field] : undefined), /GitHub/, 'object endpoint must not accept a bare array')
+        // Each list spans a full page and an explicit terminal page. Unrelated
+        // native rows may be present but may not hide a missing matrix row.
+        const filler = Array.from({ length: 100 }, (_, i) => ({ id: 10000 + i, name: `unrelated-${i}` }))
+        const paged = (name, v, page) => name === route ? { total_count: 100 + v[field].length, [field]: page === 1 ? structuredClone(filler) : v[field] } : undefined
+        assert.equal(observe(paged).mainSha, tip)
+        for (const mode of ['repeat', 'short', 'count-drift', 'missing-count', 'oversize']) assert.throws(() => observe((name, v, page) => {
+          const result = paged(name, v, page)
+          if (!result) return
+          if (mode === 'repeat' && page === 2) result[field] = filler
+          if (mode === 'short' && page === 1) result[field].pop()
+          if (mode === 'count-drift' && page === 2) result.total_count++
+          if (mode === 'missing-count' && page === 2) delete result.total_count
+          if (mode === 'oversize' && page === 1) result[field].push({ id: 20000 })
+          return result
+        }), /GitHub/, `${field}: ${mode}`)
+      }
       reject('branches/main/protection', v => { v.enforce_admins.enabled = false })
       reject('branches/main/protection', v => { v.required_status_checks.checks[0].app_id = 1 })
       reject('branches/main/protection', v => { v.required_pull_request_reviews.bypass_pull_request_allowances = { users: [{}] } })
@@ -1279,7 +1354,7 @@ try {
       const failedReq = rc.dispatchIdentity({ operationId: rc.digest({ test: 'failed-main-sync-close' }), phase: 'verify-close', ref: realProdSha, candidate: canary })
       const repairTip = shaOf('b'), repairHead = shaOf('a'), repairTree = shaOf('0')
       const repairEntries = mainEntries.map(e => e.path === 'scripts/release-candidate-cli.mjs' ? { ...e, sha: shaOf('a') } : e)
-      const repairPr = { number: 202, merged: true, base: { ref: 'main', sha: mainSha, repo: { full_name: repo } }, head: { ref: 'agent/controller-repair', sha: repairHead, repo: { full_name: repo } }, merge_commit_sha: repairTip }
+      const repairPr = { number: 202, merged: true, base: { ref: 'main', sha: mainSha, repo: { id: 1453594476, full_name: repo } }, head: { ref: 'agent/controller-repair', sha: repairHead, repo: { id: 1453594476, full_name: repo } }, merge_commit_sha: repairTip }
       const repairJobs = rc.REQUIRED_CHECKS.map((name, i) => ({ id: 5000 + i, name, head_sha: repairHead, status: 'completed', conclusion: 'success' }))
       const failedNative = () => ({ id: 122, repository: { full_name: repo }, path: rc.WORKFLOW, event: 'workflow_dispatch', head_branch: 'main', head_sha: mainSha, run_attempt: 1, display_title: failedReq.marker, created_at: '2026-01-01T00:00:00Z', status: failureMode === 'pending' ? 'in_progress' : 'completed', conclusion: failureMode === 'success' ? 'success' : 'failure' })
       let repairActive = false, failureMode = 'failure', requestSuffix = ''
@@ -1323,14 +1398,14 @@ try {
           else if (url.endsWith(`/git/trees/${baseTree}`)) v = { sha: baseTree, truncated: false, tree: baseEntries }
           else if (url.endsWith(`/git/trees/${repairTree}`)) v = { sha: repairTree, truncated: false, tree: repairEntries }
           else if (url.endsWith('/branches/main/protection')) v = { enforce_admins: { enabled: true }, allow_force_pushes: { enabled: false }, allow_deletions: { enabled: false }, required_pull_request_reviews: {}, required_status_checks: { checks: rc.REQUIRED_CHECKS.map(context => ({ context, app_id: 15368 })) } }
-          else if (url.endsWith(`/commits/${repairHead}/check-runs`)) v = { check_runs: repairJobs.map(j => ({ ...j, app: { id: 15368, slug: 'github-actions' }, check_suite: { id: 789 }, details_url: `https://github.com/${repo}/actions/runs/457/job/${j.id}` })) }
-          else if (url.endsWith('/actions/runs/457/attempts/2/jobs')) v = { jobs: repairJobs }
-          else if (url.endsWith('/actions/runs/457')) v = { id: 457, run_attempt: 2, check_suite_id: 789, repository: { full_name: repo }, path: '.github/workflows/ci.yml', event: 'pull_request', head_sha: repairHead, head_branch: repairPr.head.ref, status: 'completed', conclusion: 'success', pull_requests: [] }
-          else if (url.includes('/actions/workflows/ci.yml/runs')) v = args[1].includes(repairHead) ? { workflow_runs: [{ id: 457, head_sha: repairHead, head_branch: repairPr.head.ref, event: 'pull_request' }] } : { workflow_runs: [{ id: 456, head_sha: realProdSha, head_branch: 'prod', event: 'push', repository: { full_name: repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
-          else if (url.includes('/actions/workflows/release.yml/runs')) v = { workflow_runs: [failedNative(), ...(failureMode === 'duplicate' ? [{ ...failedNative(), id: 121 }] : []), { id: 123, repository: { full_name: repo }, path: rc.WORKFLOW, event: 'workflow_dispatch', head_branch: 'main', head_sha: env.GITHUB_SHA, run_attempt: 1, display_title: dispatchReq.marker, created_at: '2026-01-01T00:00:00Z', status: 'in_progress', conclusion: null }] }
-          else if (url.endsWith('/actions/runs/456/jobs')) v = { jobs: checks.jobs.map(j => ({ ...j, head_sha: realProdSha })) }
-          else if (url.endsWith('/actions/runs/123/jobs')) v = { jobs: [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }] }
-          else if (url.endsWith('/actions/runs/122/jobs')) v = { jobs: failureMode === 'pending' ? [] : [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }] }
+          else if (url.endsWith(`/commits/${repairHead}/check-runs`)) v = nativeList('check_runs', repairJobs.map(j => ({ ...j, app: { id: 15368, slug: 'github-actions' }, check_suite: { id: 789 }, details_url: `https://github.com/${repo}/actions/runs/457/job/${j.id}` })))
+          else if (url.endsWith('/actions/runs/457/attempts/2/jobs')) v = nativeList('jobs', repairJobs)
+          else if (url.endsWith('/actions/runs/457')) v = { id: 457, run_attempt: 2, check_suite_id: 789, repository: { id: 1453594476, full_name: repo }, path: '.github/workflows/ci.yml', event: 'pull_request', head_sha: repairHead, head_branch: repairPr.head.ref, status: 'completed', conclusion: 'success', pull_requests: [] }
+          else if (url.includes('/actions/workflows/ci.yml/runs')) v = args[1].includes(repairHead) ? nativeList('workflow_runs', [{ id: 457, head_sha: repairHead, head_branch: repairPr.head.ref, event: 'pull_request' }]) : nativeList('workflow_runs', [{ id: 456, head_sha: realProdSha, head_branch: 'prod', event: 'push', repository: { full_name: repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }])
+          else if (url.includes('/actions/workflows/release.yml/runs')) v = nativeList('workflow_runs', [failedNative(), ...(failureMode === 'duplicate' ? [{ ...failedNative(), id: 121 }] : []), { id: 123, repository: { full_name: repo }, path: rc.WORKFLOW, event: 'workflow_dispatch', head_branch: 'main', head_sha: env.GITHUB_SHA, run_attempt: 1, display_title: dispatchReq.marker, created_at: '2026-01-01T00:00:00Z', status: 'in_progress', conclusion: null }])
+          else if (url.endsWith('/actions/runs/456/jobs')) v = nativeList('jobs', checks.jobs.map(j => ({ ...j, head_sha: realProdSha })))
+          else if (url.endsWith('/actions/runs/123/jobs')) v = nativeList('jobs', [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }])
+          else if (url.endsWith('/actions/runs/122/jobs')) v = nativeList('jobs', failureMode === 'pending' ? [] : [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }])
           else if (url.endsWith('/actions/runs/122')) v = failedNative()
           else if (url.endsWith('/actions/runs/123')) v = { id: 123, repository: { full_name: repo }, path: rc.WORKFLOW, event: 'workflow_dispatch', head_branch: 'main', head_sha: env.GITHUB_SHA, run_attempt: 1, display_title: dispatchReq.marker, created_at: '2026-01-01T00:00:00Z', status: 'in_progress', conclusion: null }
           else if (url.endsWith(`/git/ref/tags/v${formal}`) || url.endsWith(`/git/ref/tags/v${canary}`)) v = { ref: `refs/tags/${url.split('/tags/')[1]}`, object: { type: 'commit', sha: realProdSha } }

@@ -50,13 +50,29 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     return null
   }
   const pages = (endpoint, field) => {
-    const all = []
+    const route = endpoint.split('?')[0].slice(`repos/${REPO}/`.length)
+    need(field || /^(?:commits\/[a-f0-9]{40}\/pulls|releases(?:\/\d+\/assets)?)$/.test(route), 'GitHub array endpoint contract missing')
+    const all = [], seen = new Set()
+    let total
     for (let page = 1; page <= 100; page++) {
-      const result = gh(`${endpoint}${endpoint.includes('?') ? '&' : '?'}per_page=100&page=${page}`), rows = field ? result[field] : result
-      need(Array.isArray(rows), 'GitHub list response missing')
+      const result = gh(`${endpoint}${endpoint.includes('?') ? '&' : '?'}per_page=100&page=${page}`)
+      if (field) {
+        need(result && !Array.isArray(result) && Number.isSafeInteger(result.total_count) && result.total_count >= 0, 'GitHub inventory count missing/invalid')
+        if (total === undefined) total = result.total_count
+        need(result.total_count === total, 'GitHub inventory count changed during pagination')
+      }
+      const rows = field ? result[field] : result
+      need(Array.isArray(rows) && rows.length <= 100, 'GitHub list response missing/invalid')
+      for (const row of rows) {
+        need(row && typeof row === 'object' && !Array.isArray(row), 'GitHub list row invalid')
+        const key = route.endsWith('/pulls') ? row.number : row.id
+        need(Number.isSafeInteger(key) && key > 0 && !seen.has(key), 'GitHub invalid/duplicate inventory row/page')
+        seen.add(key)
+      }
       all.push(...rows)
+      need(!field || all.length <= total, 'GitHub inventory exceeds declared count')
       if (rows.length < 100) {
-        need(result.total_count === undefined || result.total_count === all.length, 'GitHub incomplete inventory')
+        need(!field || total === all.length, 'GitHub incomplete inventory')
         return all
       }
     }
@@ -115,16 +131,27 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     const protection = gh(`repos/${REPO}/branches/main/protection`)
     need(protection.enforce_admins?.enabled === true && protection.allow_force_pushes?.enabled === false && protection.allow_deletions?.enabled === false && protection.required_pull_request_reviews && !Object.values(protection.required_pull_request_reviews.bypass_pull_request_allowances || {}).some(a => !Array.isArray(a) || a.length), 'controller PR protection missing/bypass allowed')
     for (const name of REQUIRED_CHECKS) need(protection.required_status_checks?.checks?.filter(c => c.context === name && c.app_id === 15368).length === 1, 'controller PR protected check/app missing')
-    // GitHub clears run.pull_requests after a PR is merged (observed on the
-    // native PR174 run). Bind the durable run branch + SHA instead; the exact
-    // main base and every head ancestor are proved from Git objects below.
+    // GitHub clears run.pull_requests after merge. Only the full independent
+    // PR/Git/CI proof permits that historical empty array; any present
+    // association must uniquely agree with the durable PR, including repo/ref.
     const runs = pages(`repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${pr.head.sha}`, 'workflow_runs').filter(r => r.head_sha === pr.head.sha && r.head_branch === pr.head.ref && r.event === 'pull_request')
     need(new Set(runs.map(r => r.id)).size === runs.length, 'duplicate controller CI inventory')
     runs.sort((a, b) => b.id - a.id)
     need(Number.isSafeInteger(runs[0]?.id) && runs[0].id > 0, 'controller PR exact native CI missing/failed')
     const native = gh(`repos/${REPO}/actions/runs/${runs[0].id}`)
     need(native?.id === runs[0].id && native.head_sha === pr.head.sha && native.head_branch === pr.head.ref && native.event === 'pull_request' && native.repository?.full_name === REPO && native.path === '.github/workflows/ci.yml' && native.status === 'completed' && native.conclusion === 'success' && Number.isSafeInteger(native.run_attempt) && native.run_attempt > 0 && Number.isSafeInteger(native.check_suite_id), 'controller PR exact native CI missing/failed')
-    need(Array.isArray(native.pull_requests) && (!native.pull_requests.length || native.pull_requests.some(p => p.number === pr.number && p.head?.sha === pr.head.sha && p.base?.sha === pr.base.sha)), 'controller CI PR association conflict')
+    const sameRepo = (repo, compact = false) => repo && Number.isSafeInteger(repo.id) && repo.id > 0 && repo.id === native.repository.id &&
+      (compact ? repo.full_name === undefined || repo.full_name === REPO : repo.full_name === REPO) &&
+      (repo.url === undefined ? !compact : repo.url === `https://api.github.com/repos/${REPO}`) &&
+      (repo.name === undefined ? !compact : repo.name === REPO.split('/')[1])
+    need(sameRepo(native.repository) && sameRepo(pr.head.repo) && sameRepo(pr.base.repo), 'controller CI PR repository identity conflict')
+    need(Array.isArray(native.pull_requests) && native.pull_requests.length <= 1, 'controller CI PR association conflict')
+    if (native.pull_requests.length) {
+      const associated = native.pull_requests[0]
+      need(Number.isSafeInteger(pr.number) && pr.number > 0 && associated?.number === pr.number && ['head', 'base'].every(side =>
+        /^[a-f0-9]{40}$/.test(associated[side]?.sha || '') && associated[side].sha === pr[side].sha &&
+        associated[side].ref === pr[side].ref && sameRepo(associated[side].repo, true)) && associated.base.ref === 'main', 'controller CI PR association conflict')
+    }
     const jobs = pages(`repos/${REPO}/actions/runs/${native.id}/attempts/${native.run_attempt}/jobs`, 'jobs')
     const checks = pages(`repos/${REPO}/commits/${pr.head.sha}/check-runs?filter=latest`, 'check_runs')
     for (const name of REQUIRED_CHECKS) {
