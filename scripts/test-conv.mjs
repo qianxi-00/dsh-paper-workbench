@@ -192,7 +192,13 @@ async function main() {
   await expectError('附件：第 41 个要报错', () => store.attachToConversation(c3.id, { name: 'overflow.txt', data: Buffer.from('z') }))
   check('附件：报错后没有多出文件', (await store.getConversation(c3.id)).attachments.length === 40)
 
-  // ---- 坏文件不影响启动
+  const { checkConversationReadErrors } = await import('./fixtures/conversation-read-errors.mjs')
+  await checkConversationReadErrors(async (name, run) => {
+    try { await run(); check(name, true) }
+    catch (error) { check(name, false, error.stack) }
+  }, store)
+
+  // ---- 坏文件不影响启动（只读降级；写操作必须拒绝）
   await fsp.writeFile(path.join(root, 'chats.json'), '{ 这不是 JSON', 'utf8')
   const recovered = await store.listConversations()
   check('chats.json 坏了 → 空列表而不是崩', Array.isArray(recovered.items) && recovered.items.length === 0)

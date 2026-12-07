@@ -536,6 +536,13 @@ function capturePageSelectionRects() {
   const start = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement)
   const wrap = start?.closest?.('.page-wrap')
   if (!wrap || typeof wrap.getBoundingClientRect !== 'function' || typeof range.getClientRects !== 'function') return null
+  const end = range.endContainer
+  const endElement = end?.nodeType === 1 ? end : end?.parentElement
+  // The legacy note contract owns exactly one page. Keep rejection in the
+  // menu snapshot too, so collapsing/changing the live selection cannot save it.
+  if (endElement?.closest?.('.page-wrap') !== wrap) {
+    return { error: '暂不支持跨页高亮，请在每一页分别划选后保存' }
+  }
   const wb = wrap.getBoundingClientRect()
   if (!wb || !(wb.width > 0 && wb.height > 0)) return null
   const page = Number(wrap.getAttribute('data-page')) || state.page || 1
@@ -544,8 +551,11 @@ function capturePageSelectionRects() {
     if (!r || !(r.width > 0.5 && r.height > 0.5)) continue
     const x = Math.max(0, Math.min(1, (r.left - wb.left) / wb.width))
     const y = Math.max(0, Math.min(1, (r.top - wb.top) / wb.height))
-    const w = Math.max(0.002, Math.min(1 - x, r.width / wb.width))
-    const h = Math.max(0.002, Math.min(1 - y, r.height / wb.height))
+    const w = Math.min(1 - x, r.width / wb.width)
+    const h = Math.min(1 - y, r.height / wb.height)
+    if (![x, y, w, h].every(Number.isFinite) || x >= 1 || y >= 1 || w <= 0 || h <= 0) {
+      return { error: '选区超出页面，请在页面内重新划选' }
+    }
     out.push({ x, y, w, h })
   }
   return out.length > 0 ? { page, rects: out } : null
@@ -1567,8 +1577,8 @@ function paintTranslation(key, nodes) {
   if (list.length === 0) return
   const text = state.trans[key] && state.trans[key].zh
   const stream = state.streams.get(key)
-  const zhAnns = annotationsFor(key, 'zh')
   for (const node of list) {
+    const zhAnns = annotationsFor(key, 'zh', paragraphAt(node))
     node.replaceChildren(...zhContent(key, text, stream))
     if (text && zhAnns.length > 0) {
       const box = node.querySelector ? node.querySelector('.zh-text') : null
@@ -1628,8 +1638,8 @@ function paintAllTranslations() {
     const text = state.trans[key] && state.trans[key].zh
     const stream = state.streams.get(key)
     if (!text && !stream) continue
-    const zhAnns = text ? annotationsFor(key, 'zh') : []
     for (const node of list) {
+      const zhAnns = text ? annotationsFor(key, 'zh', paragraphAt(node)) : []
       node.replaceChildren(...zhContent(key, text, stream))
       if (zhAnns.length > 0) {
         const box = node.querySelector ? node.querySelector('.zh-text') : null
@@ -1789,6 +1799,11 @@ function paintLiveChat(message) {
   if (list) list.scrollTop = list.scrollHeight
 }
 
+function isChatSubmitKey(event) {
+  // Some IMEs finish composition before the confirming keydown, leaving only 229.
+  return event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229
+}
+
 function sendChatDraft() {
   const text = String(state.chat.draft || '').trim()
   if (!text) return
@@ -1885,6 +1900,8 @@ async function loadHealth() {
 
 /** 切论文前只摘除旧界面的 SSE 观察监听（绝不取消后台持续翻译），旧结果不再写当前 state。 */
 function abortPaperWork() {
+  // 自检仍可在后台保存原论文报告；新代次不继承旧请求的忙状态。
+  state.reviewBusy = false
   state.translateTask += 1
   state.translateDetached = true
   if (state.translateAbort) {
@@ -1920,6 +1937,7 @@ async function openPaper(id, options = {}) {
   stopLayoutPoll()
   stopLogPoll()
   hideFloating()
+  closeAnnotationPopover()
   try {
     state.busy = 'open'
     render()
@@ -2298,7 +2316,7 @@ function render(force = false) {
     // 跳转/缩放：滚到目标页顶部；普通重绘：回到原来的滚动位置
     if (state.pendingPage) {
       const target = pageScroller.querySelector('[data-page="' + state.pendingPage + '"]')
-      if (target) pageScroller.scrollTop = target.offsetTop
+      if (target) pageScroller.scrollTop += target.getBoundingClientRect().top - pageScroller.getBoundingClientRect().top
       state.pageScrollTop = pageScroller.scrollTop
       state.pendingPage = 0
     } else if (previousPageScroll) {
@@ -2818,10 +2836,20 @@ function renderOutline(sections) {
 
 /** 目录点击：对照视图滚到节锚点；原文页只翻到该节起始页；其它视图不切换、不过滤。 */
 function jumpToSection(section) {
-  if (!section) return
+  if (!section || !state.current) return
   if (state.tab === 'compare') {
     const target = document.getElementById('sec-' + section.id)
-    if (target) target.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    if (!target) {
+      // PDF bookmarks also exist when doc.get failed: mount the original page
+      // before render reports the new reader location to the host.
+      if (Number.isSafeInteger(section.page) && section.page > 0) {
+        state.sectionId = section.id
+        state.native.blockId = ''
+        jumpToPage(section.page)
+      }
+      return
+    }
+    target.scrollIntoView({ block: 'start', behavior: 'smooth' })
     state.sectionId = section.id
     state.page = section.page || state.page
     state.native.blockId = ''
@@ -3108,10 +3136,32 @@ function renderCaptionOrig(textValue) {
 const ANN_COLOR_HEX = { yellow: '#eab308', green: '#22c55e', blue: '#3b82f6', pink: '#ec4899', purple: '#a855f7', note: '#eab308' }
 const ANN_KIND_LABELS = { highlight: '高亮', underline: '下划线', bold: '加粗', comment: '批注', insert: '插入' }
 
-function annotationsFor(key, target = '') {
+// 内容键仍供译文共用；批注只能绑定一个已确认的段落实例。
+function annotationParagraph(annotation) {
+  if (!annotation || state.doc?.annotationReview?.some(item => item.id === annotation.id)) return null
+  if (annotation.revision && annotation.revision !== state.doc?.revision) return null
+  const candidates = (state.doc?.paragraphs || []).filter(paragraph =>
+    String(paragraph.hash || '').toLowerCase() === String(annotation.paragraphKey || '').toLowerCase() &&
+    (!annotation.blockId || paragraph.blockId === annotation.blockId) &&
+    (!annotation.page || Number(paragraph.page) === Number(annotation.page)) &&
+    (!annotation.sectionId || paragraph.section === annotation.sectionId))
+  return candidates.length === 1 ? candidates[0] : null
+}
+
+function paragraphAt(node) {
+  const id = node?.closest('.para')?.id
+  return state.doc?.paragraphs?.find(paragraph => 'para-' + paragraph.id === id) || null
+}
+
+function annotationsFor(key, target = '', location = null) {
   if (!key || !Array.isArray(state.annotations)) return []
   const k = String(key).toLowerCase()
-  return state.annotations.filter((item) => item && item.paragraphKey === k && (!target || (item.target || 'orig') === target))
+  const paragraph = location?.id
+    ? state.doc?.paragraphs?.find(item => item.id === location.id)
+    : annotationParagraph({ ...location, paragraphKey: k })
+  if (!paragraph) return []
+  return state.annotations.filter(item => item && item.paragraphKey === k &&
+    (!target || (item.target || 'orig') === target) && annotationParagraph(item) === paragraph)
 }
 
 function collectTextUnits(root) {
@@ -3502,16 +3552,25 @@ function openAnnotationPopover(annOrDraft, rect = { left: 80, top: 120 }) {
   setTimeout(() => textarea.focus && textarea.focus(), 10)
 }
 
-async function saveRichAnnotation(annotation) {
+async function mutateAnnotations(method, args, successMessage, failureMessage) {
   if (!state.current) return
+  const id = state.current.meta.id
+  const seq = state.openSeq
+  const stale = () => seq !== state.openSeq || state.current?.meta.id !== id
   try {
-    const value = await rpc('annotations.save', { id: state.current.meta.id, annotation })
+    // 已提交的修改仍写原论文；只有同一次打开才能应用回包或展示反馈。
+    const value = await rpc(method, { ...args, id })
+    if (stale()) return
     if (Array.isArray(value && value.annotations)) state.annotations = value.annotations
-    toast('已保存标注')
+    toast(successMessage)
     render(true)
   } catch (error) {
-    toast('保存标注失败：' + error.message)
+    if (!stale()) toast(failureMessage + '：' + error.message)
   }
+}
+
+async function saveRichAnnotation(annotation) {
+  return mutateAnnotations('annotations.save', { annotation }, '已保存标注', '保存标注失败')
 }
 
 async function createRichAnnotation(kind, color = 'yellow', note = '', explicitSnapshot = null) {
@@ -3542,48 +3601,28 @@ async function createRichAnnotation(kind, color = 'yellow', note = '', explicitS
 
 async function deleteAnnotationById(annId) {
   if (!state.current || !annId) return
-  try {
-    const value = await rpc('annotations.delete', { id: state.current.meta.id, ids: [annId] })
-    if (Array.isArray(value && value.annotations)) state.annotations = value.annotations
-    toast('已删除标注')
-    render(true)
-  } catch (error) {
-    toast('删除标注失败：' + error.message)
-  }
+  return mutateAnnotations('annotations.delete', { ids: [annId] }, '已删除标注', '删除标注失败')
 }
 
 async function clearParagraphAnnotations(paragraphKey, rangeFilter = null) {
   if (!state.current || !paragraphKey) return
-  const anns = annotationsFor(paragraphKey)
+  const anns = annotationsFor(paragraphKey, '', rangeFilter)
   if (anns.length === 0) return
   let targetIds = anns.map((a) => a.id)
   if (rangeFilter && Number.isFinite(rangeFilter.startOffset) && Number.isFinite(rangeFilter.endOffset)) {
     const overlapped = anns.filter(
       (a) => (a.target || 'orig') === (rangeFilter.target || 'orig') && !(a.endOffset <= rangeFilter.startOffset || a.startOffset >= rangeFilter.endOffset),
     )
-    if (overlapped.length > 0) targetIds = overlapped.map((a) => a.id)
+    targetIds = overlapped.map((a) => a.id)
   }
-  try {
-    const value = await rpc('annotations.delete', { id: state.current.meta.id, ids: targetIds })
-    if (Array.isArray(value && value.annotations)) state.annotations = value.annotations
-    toast('已清除该段 ' + targetIds.length + ' 条标注')
-    render(true)
-  } catch (error) {
-    toast('清除标注失败：' + error.message)
-  }
+  if (targetIds.length === 0) return
+  return mutateAnnotations('annotations.delete', { ids: targetIds }, '已清除该段 ' + targetIds.length + ' 条标注', '清除标注失败')
 }
 
 async function clearAllAnnotations() {
   if (!state.current) return
   if (!window.confirm('清空这篇论文的原文标注？AI 研读笔记与译文不会受到影响。')) return
-  try {
-    await rpc('annotations.clear', { id: state.current.meta.id })
-    state.annotations = []
-    toast('已清空原文标注')
-    render(true)
-  } catch (error) {
-    toast('清空标注失败：' + error.message)
-  }
+  return mutateAnnotations('annotations.clear', {}, '已清空原文标注', '清空标注失败')
 }
 
 function toggleParaCollapse(collapseId, part = 'all') {
@@ -3633,7 +3672,7 @@ function renderParaCollapseBar(collapseId, part, label, previewText) {
 }
 
 function renderParaTools(paragraph, key, textValue) {
-  const hasAnns = key ? annotationsFor(key).length > 0 : false
+  const hasAnns = key ? annotationsFor(key, '', paragraph).length > 0 : false
   const collapseId = key || ('para-' + paragraph.id)
   const hasZh = Boolean(key && ((state.trans[key] && state.trans[key].zh) || state.streams.has(key)))
   const isAll = state.collapsed.all.has(collapseId)
@@ -3731,7 +3770,7 @@ function renderParaTools(paragraph, key, textValue) {
             title: '清除本段所有高亮与批注',
             onclick: (e) => {
               e.stopPropagation()
-              clearParagraphAnnotations(key)
+              clearParagraphAnnotations(key, paragraph)
             },
           },
           '清除标注',
@@ -3886,7 +3925,7 @@ function renderParagraph(paragraph) {
   if (kind === 'footnote' && origNode) {
     origNode.prepend(h('span', { class: 'footnote-tag' }, '注'))
   }
-  const origAnns = annotationsFor(key, 'orig')
+  const origAnns = annotationsFor(key, 'orig', paragraph)
   if (origNode && origAnns.length > 0) applyParagraphAnnotations(origNode, origAnns)
   const collapseId = key || id
   const isAllCollapsed = state.collapsed.all.has(collapseId)
@@ -3963,7 +4002,7 @@ function renderParagraph(paragraph) {
       para.append(renderParaCollapseBar(collapseId, 'zh', '译文', entry && entry.zh))
     }
     const zhWrap = h('div', { class: 'para-zh', 'data-zh': key }, ...zhContent(key, entry && entry.zh, state.streams.get(key)))
-    const zhAnns = entry && entry.zh ? annotationsFor(key, 'zh') : []
+    const zhAnns = entry && entry.zh ? annotationsFor(key, 'zh', paragraph) : []
     if (zhAnns.length > 0) {
       const box = zhWrap.querySelector ? zhWrap.querySelector('.zh-text') : null
       if (box) applyParagraphAnnotations(box, zhAnns)
@@ -4701,7 +4740,7 @@ function importDbSnapshot() {
 function jumpToAnnotationTarget(ann) {
   if (!ann) return
   if (ann.paragraphKey && state.doc && Array.isArray(state.doc.paragraphs)) {
-    const p = state.doc.paragraphs.find((item) => item.hash && String(item.hash).toLowerCase() === ann.paragraphKey)
+    const p = annotationParagraph(ann)
     if (p) {
       state.tab = 'compare'
       render(true)
@@ -4715,6 +4754,7 @@ function jumpToAnnotationTarget(ann) {
     }
   }
   jumpToPage(ann.page || 1)
+  toast('原文定位需复核，已返回保存时的页码')
 }
 
 function renderNotesPane() {
@@ -5028,7 +5068,7 @@ function renderChat() {
       state.chat.draft = event.target.value
     },
     onkeydown: (event) => {
-      if (event.key === 'Enter' && !event.shiftKey) {
+      if (isChatSubmitKey(event)) {
         event.preventDefault()
         sendChatDraft()
       }
@@ -6145,7 +6185,8 @@ function renderSettings() {
             try {
               await saveAiPatch(aiPatch)
             } catch (error) {
-              toast('AI 设置保存失败：' + error.message)
+              toast('普通设置已保存；AI 设置保存失败：' + error.message)
+              return
             }
             state.aiConfig = Object.assign({}, state.aiConfig, aiPatch)
             state.showSettings = false
@@ -6733,7 +6774,7 @@ function showFloating(x, y, text) {
           h('button', { type: 'button', onclick: () => { hideFloating(); createRichAnnotation('bold', 'yellow', '', rich) } }, '加粗'),
           h('button', { type: 'button', onclick: (event) => { event && event.stopPropagation && event.stopPropagation(); hideFloating(); openAnnotationPopover({ ...rich, kind: 'comment', color: 'yellow', note: '' }, rectHint) } }, '💬 批注'),
           h('button', { type: 'button', onclick: (event) => { event && event.stopPropagation && event.stopPropagation(); hideFloating(); openAnnotationPopover({ ...rich, kind: 'insert', color: 'purple', note: '' }, rectHint) } }, '‹+› 插入'),
-          annotationsFor(rich.paragraphKey).some((a) => (a.target || 'orig') === rich.target && !(a.endOffset <= rich.startOffset || a.startOffset >= rich.endOffset))
+          annotationsFor(rich.paragraphKey, rich.target, rich).some((a) => !(a.endOffset <= rich.startOffset || a.startOffset >= rich.endOffset))
             ? h('button', { type: 'button', onclick: () => { hideFloating(); clearParagraphAnnotations(rich.paragraphKey, rich) } }, '清除')
             : null,
         )
@@ -6969,11 +7010,12 @@ async function translateSelectionCard(text, fallbackHost = null, extra = {}) {
 }
 
 async function addHighlight(text, capturedPageRects = null) {
+  const liveRects = capturedPageRects || capturePageSelectionRects() || selectionMemory.pageRects
+  if (liveRects?.error) { toast(liveRects.error); return }
   const note = window.prompt('给这段高亮加个备注（可留空）：') || ''
   const notes = state.current.notes || { highlights: [] }
   let page = state.page
   let rects = []
-  const liveRects = capturePageSelectionRects() || capturedPageRects || selectionMemory.pageRects
   if (liveRects && Array.isArray(liveRects.rects) && liveRects.rects.length > 0) {
     page = liveRects.page || page
     rects = liveRects.rects
@@ -8637,7 +8679,7 @@ function renderSessionChat(aside) {
       state.chat.draft = event.target.value
     },
     onkeydown: (event) => {
-      if (event.key === 'Enter' && !event.shiftKey) {
+      if (isChatSubmitKey(event)) {
         event.preventDefault()
         const text = state.chat.draft
         state.chat.draft = ''

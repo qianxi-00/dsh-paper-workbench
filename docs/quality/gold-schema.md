@@ -6,6 +6,8 @@
 
 document保存doc_id、family_id、固定源版本、source_sha256、split及合成父文档。page保存page_id、0基物理页号、纸面页码标签、width_pt/height_pt、rotation、渲染器版本、渲染DPI和render_sha256。坐标统一为应用页面rotation之后、左上原点、pt；同时保存原PDF坐标到此坐标系的仿射变换。禁止把页面旋转前后的坐标混用。
 
+最小评测CLI要求gold与prediction每个已提供页的 `source_sha256` 是恰好64个ASCII十六进制字符（大小写均可）的字符串，评分前检查全部页；不裁剪空白、不转换大小写，沿用两边逐字相等的身份比较。格式合法不能认证源PDF字节或标注人员：CLI不读取PDF，实际来源与人工身份仍须外部审计。
+
 所有gold字段有标注规范版本。机器检测只能标 `draft`，真实人工核验后才可标 `independently_reviewed`。顶层冻结记录guideline_version、冻结时间、gold SHA-256。两名独立人员的annotator_id/reviewer_id必须不同；记录分歧和裁决，不用模型替代签名。
 
 ## Page、word与区域
