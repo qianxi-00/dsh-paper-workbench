@@ -143,12 +143,22 @@ export function acquireSession(dir, { sessionId, role, roundId, worktree = null,
   need(ROLES.includes(role), `Unknown role: ${role}`)
   need(typeof sessionId === 'string' && sessionId.trim(), 'sessionId required')
   need(typeof roundId === 'string' && roundId.trim(), 'roundId required')
+  need(Number.isSafeInteger(externalActive) && externalActive >= 0, 'externalActive must be a non-negative integer')
+  if (worktree !== null) {
+    need(typeof worktree === 'string' && path.isAbsolute(worktree), 'worktree must be an absolute directory path')
+    need(fs.statSync(worktree).isDirectory(), 'worktree must be a directory')
+    worktree = fs.realpathSync.native(worktree)
+  }
   const spec = launchSpec({ maxConcurrency })
   return withLock(dir, (state) => {
-    if (state.activeSessions[sessionId]) {
-      return { ok: true, idempotent: true, activeCount: Object.keys(state.activeSessions).length + externalActive, spec }
+    const current = Object.keys(state.activeSessions).length + externalActive
+    const existing = state.activeSessions[sessionId]
+    if (existing) {
+      need(existing.sessionId === sessionId && existing.role === role && existing.roundId === roundId, 'Guard session/role/round identity mismatch')
+      need(current <= maxConcurrency, `Concurrency cap reached (${current}/${maxConcurrency}); preserving existing guard`)
+      if (worktree !== null) existing.worktree = worktree
+      return { ok: true, idempotent: true, activeCount: current, spec }
     }
-    const current = Object.keys(state.activeSessions).length + Math.max(0, Number(externalActive) || 0)
     need(current < maxConcurrency, `Concurrency cap reached (${current}/${maxConcurrency}); deferring ${role} to protect upstream 10-session limit`)
     state.activeSessions[sessionId] = { sessionId, role, roundId, worktree, startedAt: new Date().toISOString() }
     return { ok: true, activeCount: current + 1, maxConcurrency, spec }
@@ -229,7 +239,9 @@ export function saveCheckpoint(dir, { key, issue = null, role, stage, branch = n
     state.checkpoints[key] = entry
     if (issue && state.claims[String(Number(issue))]) {
       state.claims[String(Number(issue))].stage = entry.stage
-      state.claims[String(Number(issue))].branch = branch || state.claims[String(Number(issue))].branch
+      // Independent QA has its own branch; it must not replace the developer's
+      // task identity that cleanup uses to prove the association.
+      if (role === 'close-dev' && branch) state.claims[String(Number(issue))].branch = branch
       state.claims[String(Number(issue))].updatedAt = entry.savedAt
     }
     return entry
@@ -597,7 +609,7 @@ export async function main(argv) {
   if (cmd === 'guard') {
     if (flags.release) return releaseSession(dir, { sessionId: flags.session })
     const live = flags.offline ? 0 : countLiveOrcaWorkers()
-    return acquireSession(dir, { sessionId: flags.session, role: flags.role, roundId: flags.round, worktree: flags.worktree || null, externalActive: live })
+    return acquireSession(dir, { sessionId: flags.session, role: flags.role, roundId: flags.round, worktree: flags.worktree ?? null, externalActive: live })
   }
   if (cmd === 'claim') return claimIssue(dir, { issue: flags.issue, roundId: flags.round, branch: flags.branch || null, worktree: flags.worktree || null, ownerSession: flags.session || null })
   if (cmd === 'unclaim') return releaseClaim(dir, { issue: flags.issue, status: flags.status || 'DONE', reason: flags.reason || '' })

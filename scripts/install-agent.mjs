@@ -520,23 +520,28 @@ async function syncWorkspaceSkillsFallback(targets, targetWorkspaceDir) {
   for (const item of targets) {
     if (item.kind === 'agents') {
       const body = (await fsp.readFile(item.src, 'utf8')).trim()
-      const block = `<!-- pb:skills:begin v1 -->\n${body}\n<!-- pb:skills:end -->\n`
       const current = existsSync(item.dst) ? await fsp.readFile(item.dst, 'utf8') : ''
-      let next = block
+      const eol = current.includes('\r\n') ? '\r\n' : '\n'
+      const block = `<!-- pb:skills:begin v1 -->\n${body}\n<!-- pb:skills:end -->`.replace(/\r\n?/g, '\n').replace(/\n/g, eol)
+      let next = block + eol
       if (current) {
+        next = null
         const beginRe = /<!--\s*pb:skills:begin(?:\s+v[0-9A-Za-z._-]+)?\s*-->/
         const endRe = /<!--\s*pb:skills:end\s*-->/
-        const b = beginRe.exec(current)
-        if (b) {
-          const rest = current.slice(b.index + b[0].length)
-          const e = endRe.exec(rest)
-          if (e) {
-            next = current.slice(0, b.index) + block.trimEnd() + rest.slice(e.index + e[0].length)
-          } else {
-            next = current.trimEnd() + '\n\n' + block
+        const markers = new RegExp(beginRe.source + '|' + endRe.source, 'g')
+        let beginMatch = null
+        for (const marker of current.matchAll(markers)) {
+          if (beginRe.test(marker[0])) {
+            // A later BEGIN supersedes an unclosed one, keeping malformed user text outside the block.
+            beginMatch = marker
+          } else if (beginMatch) {
+            next = current.slice(0, beginMatch.index) + block + current.slice(marker.index + marker[0].length)
+            break
           }
-        } else {
-          next = current.trimEnd() + '\n\n' + block
+        }
+        if (next === null) {
+          const separator = current.endsWith(eol + eol) ? '' : current.endsWith('\n') ? eol : eol + eol
+          next = current + separator + block + eol
         }
       }
       if (current !== next) {

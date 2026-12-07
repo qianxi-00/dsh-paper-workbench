@@ -52,6 +52,10 @@ python scripts/quality/test_cli.py
 
 `node scripts/quality/score-layout.mjs <paperId> [--data=<数据根>]` 用 PDF 文本层做参照，输出字符比、行覆盖率、重复率与质量状态；实测记录见 [BASELINE.md](BASELINE.md)。它只用于同一篇论文不同版本的相对比较，不能替代本页下面的人工 gold 评测。
 
+完整提取时退出码为 0，JSON 的 `extractionStatus` 为 `complete`，`scoredPageCount` 等于 `pageCount`，`failedPages` 为空，原有指标数值保持不变。任一页提取失败时仍检查其余页，退出码为 1，JSON 输出 `extractionStatus: "incomplete"`、所有失败页的 1-based 页码 `failedPages`、成功提取的页数 `scoredPageCount` 及原版面身份/页数/块数；省略字符数、比值、重复率等整篇指标与 `quality`，stderr 保留各页诊断。调用者必须先检查退出码及提取状态，再读取完整报告；失败后可解除故障并重跑。正常提取的无文本空页计入 `scoredPageCount`，没有文本且没有块时，四项零分母比值仍为 `null`，不会误标成提取失败。
+
+`npm test` 包含 `scripts/test-score-layout.py`：仅在随机临时目录合成 PDF，用真实本地 PyMuPDF 桥接检查正常/空页、单页及多页/全部失败、原桥接错误协议和重试恢复。单页故障仅在测试子进程的原生文本提取处注入，不调用云服务，也不改动共享 PDF 桥接。
+
 规则改进后可以用已归档的原始响应离线重建：`node scripts/quality/rebuild-layout.mjs <paperId>`（默认 dry-run；`--apply` 才发布为新 revision，不重新上传、不产生费用）。
 
 ## 人工采样与盲测
@@ -81,5 +85,7 @@ python scripts/quality/evaluate.py --gold C:/path/frozen-gold.json `
 最小gold结构（这里只是字段说明，不是gold）：顶层 `kind:independent_human_gold`、`status:frozen`、`guideline_version`、`pages`。每页必须有 `page_id`、`source_sha256`、`status:independently_reviewed`、不同的 `annotator_id`/`reviewer_id`、`text`。可选 `words:[{text,bbox:[x0,y0,x1,y1]}]`、`reading_order_edges`/`caption_edges`/`table_edges`/`formula_edges`，边为 `[from_id, relation, to_id]`。坐标为已旋转后的页面左上原点pt，预测与gold使用同一坐标系。
 
 prediction每页使用同样 `page_id`、`source_sha256`、`text`、words与关系数组。关系节点必须已独立映射到gold ID，并带 `alignment_reviewed_by`；不能仅把模型声称的对应关系当真值。文本CER不依赖节点ID。正文归一化仅NFC与CRLF→LF，公式符号不做NFKC折叠；词匹配要求归一化文字一致与IoU>=0.5，一对一最大匹配后多余同位预测计重复。相同文字但不同位置的合法实例不会被当重复。
+
+gold与prediction所有已提供页的 `source_sha256` 必须是恰好64个ASCII十六进制字符的字符串（`0-9`、`a-f`、`A-F`），缺失、空白及其他类型在评分前拒绝，exit 1、`status:error`，不输出metrics或page_scores。接受大写及混合大小写的格式，但不裁剪或转换字段；两边仍逐字比较，大小写不同也报source hash mismatch。缺预测页继续按空预测计分。CLI没有PDF输入；格式与相等检查不能证明摘要对应真实源字节，也不能认证人工标注或复核人的身份。
 
 自造fixture测试中的名字、文字与数值仅验证算法和失败分支，绝不计入真实人工页数或基准成绩。真实评测应按类别与原生/合成分别报告，再按论文family计算统计置信区间；目前工具只输出逐页与总体CER基础统计，不能冒称已完成整个评测协议。

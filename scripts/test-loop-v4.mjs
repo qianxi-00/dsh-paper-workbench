@@ -6,7 +6,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { test } from 'node:test'
+import childProcess from 'node:child_process'
+import { syncBuiltinESMExports } from 'node:module'
+import { test, mock } from 'node:test'
 import { EXECUTION_DEFAULTS } from './loop/protocol.mjs'
 import {
   acquireMergeLock,
@@ -26,6 +28,7 @@ import {
 } from './loop/v4.mjs'
 import { inspectGitRepo, isLoopBranch, planWorkspaceCleanup, runCleanup } from './loop/cleanup.mjs'
 import { buildCompareUrl, checkBruceEligibility, patchAwesomeYaml, resolveNpmCommand, shouldSubmitMarketPr } from './loop/market.mjs'
+import './fixtures/cleanup-regression.mjs'
 
 function mkTemp(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix)) }
 
@@ -63,6 +66,43 @@ test('concurrency guard enforces <= 6 sessions including external workers and su
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('guard reentry binds and updates its workspace without changing ownership or taking another slot', async () => {
+  const dir = mkTemp('loop-v4-bind-'), first = path.join(dir, 'first'), second = path.join(dir, 'second')
+  fs.mkdirSync(first); fs.mkdirSync(second)
+  try {
+    const owner = { sessionId: 'dev', role: 'close-dev', roundId: 'round' }
+    acquireSession(dir, owner)
+    const startedAt = readState(dir).activeSessions.dev.startedAt
+    const bound = await loopCli(['guard', '--dir', dir, '--offline', '--session', 'dev', '--role', 'close-dev', '--round', 'round', '--worktree', first])
+    assert.equal(bound.idempotent, true)
+    assert.equal(bound.activeCount, 1)
+    assert.equal(readState(dir).activeSessions.dev.worktree, fs.realpathSync.native(first))
+    acquireSession(dir, { ...owner, worktree: second, externalActive: 5 })
+    const saved = readState(dir).activeSessions.dev
+    assert.deepEqual(saved, { ...owner, worktree: fs.realpathSync.native(second), startedAt })
+    acquireSession(dir, owner)
+    assert.deepEqual(readState(dir).activeSessions.dev, saved, 'omitting worktree cannot clear the binding')
+    for (const invalid of [
+      { role: 'close-qa' }, { roundId: 'other' }, { externalActive: 6 },
+      { externalActive: -1 }, { externalActive: '1' }, { externalActive: NaN },
+      { worktree: '' }, { worktree: true }, { worktree: {} }, { worktree: 'relative' },
+      { worktree: path.join(dir, 'missing') }, { worktree: path.join(dir, 'state.json') },
+    ]) {
+      const before = fs.readFileSync(path.join(dir, 'state.json'), 'utf8')
+      assert.throws(() => acquireSession(dir, { ...owner, ...invalid }))
+      assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before)
+    }
+    assert.equal(Object.keys(readState(dir).activeSessions).length, 1)
+    await assert.rejects(loopCli(['guard', '--dir', dir, '--offline', '--session', 'dev', '--role', 'close-dev', '--round', 'round', '--worktree']), /absolute/)
+    const state = readState(dir)
+    state.activeSessions.dev.sessionId = 'other'
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state))
+    const before = fs.readFileSync(path.join(dir, 'state.json'), 'utf8')
+    assert.throws(() => acquireSession(dir, { ...owner, worktree: first }), /identity mismatch/)
+    assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('claim lock prevents duplicate issue ownership across rounds and checkpoint writes handoff file', () => {
   const dir = mkTemp('loop-v4-claim-')
   const wt = mkTemp('loop-v4-wt-')
@@ -90,6 +130,22 @@ test('claim lock prevents duplicate issue ownership across rounds and checkpoint
   }
 })
 
+test('an independent QA checkpoint keeps the development claim branch and ownership intact', () => {
+  const dir = mkTemp('loop-v4-qa-claim-'), wt = path.join(dir, 'qa')
+  fs.mkdirSync(wt)
+  try {
+    const { claim } = claimIssue(dir, { issue: 134, roundId: 'r', branch: 'agent/issue-134', worktree: dir, ownerSession: 'dev' })
+    saveCheckpoint(dir, { key: 'qa134', issue: 134, role: 'close-qa', stage: 'DONE', branch: 'agent/qa134', sha: 'a'.repeat(40), worktree: wt, summary: 'Independent QA terminal record', nextStep: 'Leader checks merge and cleanup eligibility' })
+    const state = readState(dir)
+    assert.equal(state.claims['134'].branch, claim.branch)
+    assert.equal(state.claims['134'].worktree, claim.worktree)
+    assert.equal(state.claims['134'].ownerSession, claim.ownerSession)
+    assert.equal(state.claims['134'].status, 'ACTIVE', 'QA terminal evidence cannot complete the development claim')
+    assert.equal(state.checkpoints.qa134.branch, 'agent/qa134')
+    assert.equal(JSON.parse(fs.readFileSync(path.join(wt, '.loop-checkpoint.json'), 'utf8')).issue, 134)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('open-dedupe rejects duplicate fingerprints case-insensitively and CLI status works offline', async () => {
   const dir = mkTemp('loop-v4-open-')
   try {
@@ -110,7 +166,7 @@ test('cleanup planner protects dirty tracked worktrees, unmerged branches, activ
     mainWorktreePath: '/repo/main',
     worktrees: [
       { path: '/repo/main', branch: 'dev', dirtyTracked: true },
-      { path: '/repo/wt-merged-clean', branch: 'agent/fix-1', dirtyTracked: false },
+      { path: '/repo/wt-merged-clean', branch: 'agent/fix-1', dirtyTracked: false, taskCompleted: true },
       { path: '/repo/wt-merged-dirty', branch: 'agent/fix-2', dirtyTracked: true },
       { path: '/repo/wt-unmerged', branch: 'agent/wip-3', dirtyTracked: false },
       { path: '/repo/wt-active', branch: 'agent/fix-4', dirtyTracked: false },
@@ -143,6 +199,12 @@ test('real temporary Git repo cleanup removes only merged clean Loop worktrees a
   const wtClean = path.join(base, 'wt-clean')
   const wtDirty = path.join(base, 'wt-dirty')
   const wtUnmerged = path.join(base, 'wt-unmerged')
+  const dir = path.join(base, 'loop')
+  const realSpawn = childProcess.spawnSync
+  const orcaMock = mock.method(childProcess, 'spawnSync', (cmd, args, opts) => String(cmd).toLowerCase().includes('orca')
+    ? { status: 0, stdout: JSON.stringify({ ok: true, result: { worktrees: [], truncated: false, hostScope: { omittedHostIds: [] } } }), stderr: '' }
+    : realSpawn(cmd, args, opts))
+  syncBuiltinESMExports()
   const git = (cwd, ...args) => {
     const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
     assert.equal(r.status, 0, `git ${args.join(' ')} failed: ${r.stderr}`)
@@ -155,6 +217,14 @@ test('real temporary Git repo cleanup removes only merged clean Loop worktrees a
     git(mainRepo, 'config', 'user.email', 'test@example.invalid')
     fs.writeFileSync(path.join(mainRepo, 'a.txt'), 'init\n')
     git(mainRepo, 'add', '.'); git(mainRepo, 'commit', '-m', 'init')
+    const remote = path.join(base, 'origin.git')
+    git(mainRepo, 'init', '--bare', remote); git(mainRepo, 'remote', 'add', 'origin', remote); git(mainRepo, 'push', '-u', 'origin', 'dev')
+    fs.mkdirSync(dir)
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ schemaVersion: 4, activeSessions: {}, checkpoints: {}, claims: {
+      '1': { issue: 1, branch: 'agent/merged-clean', worktree: wtClean, status: 'DONE' },
+      '2': { issue: 2, branch: 'agent/merged-dirty', worktree: wtDirty, status: 'DONE' },
+      '3': { issue: 3, branch: 'agent/unmerged-wip', worktree: wtUnmerged, status: 'ACTIVE' },
+    } }))
 
     // Merged & clean
     git(mainRepo, 'worktree', 'add', '-b', 'agent/merged-clean', wtClean, 'dev')
@@ -166,12 +236,12 @@ test('real temporary Git repo cleanup removes only merged clean Loop worktrees a
     fs.writeFileSync(path.join(wtUnmerged, 'b.txt'), 'wip\n')
     git(wtUnmerged, 'add', '.'); git(wtUnmerged, 'commit', '-m', 'wip')
 
-    const dry = runCleanup({ repoRoot: mainRepo, apply: false, deleteRemote: false })
+    const dry = runCleanup({ repoRoot: mainRepo, dir, apply: false, deleteRemote: false })
     assert.deepEqual(dry.plan.removeWorktrees.map(w => w.branch), ['agent/merged-clean'])
     assert.deepEqual(dry.plan.skippedDirty.map(s => s.branch), ['agent/merged-dirty'])
     assert.deepEqual(dry.plan.skippedUnmerged.map(s => s.branch), ['agent/unmerged-wip'])
 
-    const applied = runCleanup({ repoRoot: mainRepo, apply: true, deleteRemote: false })
+    const applied = runCleanup({ repoRoot: mainRepo, dir, apply: true, deleteRemote: false })
     assert.equal(applied.executed.removedWorktrees.length, 1)
     assert.deepEqual(applied.executed.removedLocalBranches, ['agent/merged-clean'])
     assert.equal(fs.existsSync(wtClean), false)
@@ -179,6 +249,7 @@ test('real temporary Git repo cleanup removes only merged clean Loop worktrees a
     assert.equal(fs.existsSync(wtUnmerged), true)
     assert.ok(inspectGitRepo(mainRepo).localBranches.includes('agent/merged-dirty'))
   } finally {
+    orcaMock.mock.restore(); syncBuiltinESMExports()
     fs.rmSync(base, { recursive: true, force: true })
   }
 })

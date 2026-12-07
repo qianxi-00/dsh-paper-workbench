@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { REPO, PROTOCOL, WORKFLOW, FRESH_SMOKE, canonical, digest, dispatchIdentity, envelopeDigest, packageIntegrity, parseVersion, signEnvelope, verifyEnvelope, createCandidate, appendEvidence, validateReleaseEnvelope, validateChecks, validatePromotion, validateTag, comparePayloads, publishPackage, publicCommandEnv } from './release-candidate.mjs'
+import { REPO, PROTOCOL, WORKFLOW, FRESH_SMOKE, MAIN_SYNC_BRANCH_RE, canonical, digest, dispatchIdentity, envelopeDigest, packageIntegrity, parseVersion, signEnvelope, verifyEnvelope, createCandidate, appendEvidence, validateReleaseEnvelope, validateChecks, validateMainTreeDiff, validatePromotion, validateTag, comparePayloads, publishPackage, publicCommandEnv } from './release-candidate.mjs'
 
 const need = (value, message) => { if (!value) throw new Error(message) }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -59,6 +59,12 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     throw new Error('GitHub pagination limit; refusing incomplete inventory')
   }
   const commit = sha => { need(/^[a-f0-9]{40}$/.test(sha || ''), 'native commit requires a full SHA'); return gh(`repos/${REPO}/git/commits/${sha}`) }
+  const treeEntries = treeSha => {
+    need(/^[a-f0-9]{40}$/.test(treeSha || ''), 'native tree requires a full SHA')
+    const tree = gh(`repos/${REPO}/git/trees/${treeSha}?recursive=1`)
+    need(tree?.sha === treeSha && tree.truncated === false && Array.isArray(tree.tree), 'complete non-truncated Git tree required')
+    return tree.tree
+  }
   function currentChecks(prodSha, tree) {
     const runs = pages(`repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${prodSha}`, 'workflow_runs').filter(r => r.head_sha === prodSha && r.head_branch === 'prod' && r.event === 'push')
     runs.sort((a, b) => b.id - a.id)
@@ -317,14 +323,44 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
       if (!projection.closeReady && !['unhealthy', 'gap'].includes(projection.health) && !(projection.health === 'unknown' && state.events.length)) need(p.canaryVersion === desired && p.prodSha === identity.prodSha, 'another pending candidate; test/prod promotion must queue')
     }
   }
-  function verifyAssets(p, release) {
+  const stableBody = p => `Stable from immutable candidate ${p.id}.\n\nInstall: see scripts/install.ps1, scripts/install.sh, scripts/install-agent.mjs and skills/install-dsh-paper-workbench/SKILL.md.\n\nOnly package.json.version differs from the canary payload.`
+  function stableIdentity(p, release) {
+    need(Number.isSafeInteger(release?.id) && release.id > 0 && release.tag_name === `v${p.formalVersion}` && typeof release.draft === 'boolean' && release.prerelease === false && release.body === stableBody(p), 'GitHub stable release identity conflict')
+    // Existing tags make target_commitish advisory. The immutable tag resolver
+    // proves prod identity; neither a matching tag name nor body alone does.
+    return release
+  }
+  function stableRelease(p, created) {
+    const tagged = optional(`repos/${REPO}/releases/tags/v${p.formalVersion}`)
+    // GitHub's tag endpoint hides drafts. Inspect the complete authenticated
+    // inventory, even on a tag hit, so a second candidate cannot be overlooked.
+    const found = releases().filter(r => r.tag_name === `v${p.formalVersion}`)
+    need(found.length <= 1, 'ambiguous GitHub stable release identity')
+    for (const value of [tagged, ...found, created].filter(Boolean)) stableIdentity(p, value)
+    const release = found[0] || tagged || created
+    if (!release) return null
+    need([tagged, created].filter(Boolean).every(r => r.id === release.id), 'GitHub stable release id conflict')
+    const actual = stableIdentity(p, gh(`repos/${REPO}/releases/${release.id}`))
+    need(actual.id === release.id, 'GitHub stable release id conflict')
+    return actual
+  }
+  function verifyAssets(p, release, { allowMissing = false, files } = {}) {
     const assets = pages(`repos/${REPO}/releases/${release.id}/assets`)
-    const tarball = assets.find(a => a.name === `dsh-paper-workbench-${p.formalVersion}.tgz`), sums = assets.find(a => a.name === 'SHA256SUMS.txt')
-    need(tarball && sums, 'stable release artifacts missing')
-    const downloaded = run('gh', ['api', `repos/${REPO}/releases/assets/${tarball.id}`, '-H', 'Accept: application/octet-stream'], { env, encoding: null })
-    need(downloaded.status === 0 && packageIntegrity(Buffer.from(downloaded.stdout)) === p.packageIntegrity.stable, 'stable GitHub tarball integrity mismatch')
-    const checksum = successful('gh', ['api', `repos/${REPO}/releases/assets/${sums.id}`, '-H', 'Accept: application/octet-stream'], { env })
-    need(checksum.trim() === `${digest(Buffer.from(downloaded.stdout))}  ${tarball.name}`, 'stable GitHub checksum mismatch')
+    const name = `dsh-paper-workbench-${p.formalVersion}.tgz`, names = [name, 'SHA256SUMS.txt']
+    need(assets.every(a => names.includes(a.name) && Number.isSafeInteger(a.id) && a.id > 0) && new Set(assets.map(a => a.name)).size === assets.length && new Set(assets.map(a => a.id)).size === assets.length, 'unknown/duplicate stable release asset')
+    const tarball = assets.find(a => a.name === name), sums = assets.find(a => a.name === 'SHA256SUMS.txt')
+    need(allowMissing || (tarball && sums), 'stable release artifacts missing')
+    let bytes
+    if (tarball) {
+      const downloaded = run('gh', ['api', `repos/${REPO}/releases/assets/${tarball.id}`, '-H', 'Accept: application/octet-stream'], { env, encoding: null })
+      need(!downloaded.error && downloaded.status === 0, 'stable GitHub tarball download failed')
+      bytes = Buffer.from(downloaded.stdout)
+      need(packageIntegrity(bytes) === p.packageIntegrity.stable && (!files || bytes.equals(readFileSync(files[0]))), 'stable GitHub tarball integrity mismatch')
+    }
+    if (sums) {
+      const checksum = successful('gh', ['api', `repos/${REPO}/releases/assets/${sums.id}`, '-H', 'Accept: application/octet-stream'], { env })
+      need(checksum.trim() === `${digest(bytes || readFileSync(files[0]))}  ${name}`, 'stable GitHub checksum mismatch')
+    }
     return release
   }
   function verifyRegistryAndRelease(p) {
@@ -333,19 +369,44 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     const tags = json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--prefer-online', '--registry', 'https://registry.npmjs.org'], { env })
     need(tags.latest === p.formalVersion, 'stable latest dist-tag mismatch')
     tag(p.formalVersion, p.prodSha)
-    const release = optional(`repos/${REPO}/releases/tags/v${p.formalVersion}`)
-    need(release?.tag_name === `v${p.formalVersion}` && release.draft === false && release.prerelease === false, 'stable GitHub release missing/mismatched')
+    const release = stableRelease(p)
+    need(release?.draft === false, 'stable GitHub release missing/mismatched')
     return verifyAssets(p, release)
   }
   function verifyMainSync(p, identity) {
     const main = gh(`repos/${REPO}/git/ref/heads/main`), mainSha = main.object.sha
     const mergeCommit = commit(mainSha)
-    need(mergeCommit.tree.sha === identity.testedTree, 'prod/main trees not synchronized')
     const prs = pages(`repos/${REPO}/commits/${mainSha}/pulls`).filter(pr => pr.base?.ref === 'main' && pr.merge_commit_sha === mainSha && pr.merged_at)
     need(prs.length === 1, 'main sync PR missing')
     const pr = gh(`repos/${REPO}/pulls/${prs[0].number}`)
     need(pr?.number === prs[0].number, 'main sync PR detail identity mismatch')
-    validatePromotion(pr, { base: 'main', head: 'prod', mergeSha: mainSha, headSha: p.prodSha, mergeCommit, headCommit: commit(p.prodSha), testedTree: identity.testedTree })
+    const headRef = pr.head?.ref || ''
+    need(headRef === 'prod' || MAIN_SYNC_BRANCH_RE.test(headRef), 'invalid PR promotion direction')
+    const headCommit = commit(pr.head?.sha)
+    const prodCommit = headRef === 'prod' ? headCommit : commit(p.prodSha)
+    let mainTreeDiff, controllerHotfixPaths = []
+    if (mergeCommit.tree?.sha !== identity.testedTree || headRef !== 'prod') {
+      const baseCommit = commit(pr.base?.sha)
+      mainTreeDiff = {
+        mainEntries: treeEntries(mergeCommit.tree?.sha),
+        prodEntries: treeEntries(identity.testedTree),
+        baseEntries: treeEntries(baseCommit.tree?.sha),
+      }
+      controllerHotfixPaths = validateMainTreeDiff(mainTreeDiff)
+    }
+    validatePromotion(pr, {
+      base: 'main',
+      head: headRef,
+      mergeSha: mainSha,
+      headSha: pr.head?.sha,
+      mergeCommit,
+      headCommit,
+      testedTree: identity.testedTree,
+      prodSha: p.prodSha,
+      prodCommit,
+      mainTreeDiff,
+    })
+    return { mainSha, mainTree: mergeCommit.tree.sha, controllerHotfixPaths }
   }
   function workflow({ phase, ref, candidate, qaRun, snapshot, canaryNumber, out }) {
     need(['qa', 'canary', 'probe', 'stable', 'verify-close', 'rollback'].includes(phase), 'explicit valid phase required')
@@ -425,22 +486,32 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
       if (phase === 'probe') return { state, projection: p }
     }
     if (phase === 'stable' && !p.stable) {
-      const checkStableTag = () => {
+      let githubEffect = false
+      const checkStableTag = (registryAbsent = false) => {
         const existing = optional(`repos/${REPO}/git/ref/tags/v${p.formalVersion}`)
         if (existing) resolveTag(existing, p.formalVersion, ref)
-        const published = optional(`repos/${REPO}/releases/tags/v${p.formalVersion}`)
-        need(!published || (existing && p.stableIntent && published.tag_name === `v${p.formalVersion}` && typeof published.draft === 'boolean' && published.prerelease === false && published.body?.includes(p.id)), 'stable GitHub tag/release conflict before npm latest')
+        const published = stableRelease(p)
+        need(!published || (existing && p.stableIntent), 'stable GitHub tag/release conflict before npm latest')
+        // A later absent read must not erase already verified side effects.
+        githubEffect ||= !!existing || !!published
+        need(!registryAbsent || !githubEffect, 'stable recovery registry/GitHub side effect conflict; original intent preserved')
+        return published
       }
-      checkStableTag()
+      const previousRelease = checkStableTag()
       const temp = mkdtempSync(path.join(os.tmpdir(), 'pb-stable-build-'))
       try {
         need(!p.aborted, 'stable intent aborted; new candidate required')
         const pack = packSnapshot(snapshot, identity, p.canaryVersion, temp)
         need(canonical(pack.packageIntegrity) === canonical(p.packageIntegrity) && pack.businessDigest === p.businessDigest, 'business content drift before stable')
+        const sums = path.join(temp, 'SHA256SUMS.txt')
+        writeFileSync(sums, `${digest(readFileSync(pack.files.stable))}  ${path.basename(pack.files.stable)}\n`)
+        const files = [pack.files.stable, sums]
+        if (previousRelease) verifyAssets(p, previousRelease, { allowMissing: previousRelease.draft, files })
         let present = registryStatus(p.formalVersion)
         const distTags = () => json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--prefer-online', '--registry', 'https://registry.npmjs.org'], { env: publicCommandEnv(env) })
         if (!p.stableIntent) {
           need(!present && distTags().latest === p.lastStable.version, 'stable version/latest conflict before authorization')
+          checkStableTag(true)
           const freshIdentity = production(ref)
           validateReleaseEnvelope(state, context(freshIdentity, 'stable'))
           state = persistEvent(release, state, 'stable-intent', { operationId: digest({ candidateId: p.id, phase: 'stable' }), registryBefore: { formalAbsent: true, latest: p.lastStable.version }, packageIntegrity: p.packageIntegrity.stable, prodSha: ref, testedTree: p.testedTree, checks: freshIdentity.checks }, freshIdentity, signer)
@@ -449,10 +520,12 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
         if (present) {
           need(present.dist.integrity === p.packageIntegrity.stable && distTags().latest === p.formalVersion, 'stable recovery registry/latest integrity conflict; never republish/retag')
         } else {
-          // Re-read immediately before npm latest. An expired intent without any
-          // registry side effect is durably aborted, never reused after an outage.
+          checkStableTag(true)
+          // Abort only after both services confirm no side effect; uncertainty
+          // or contradictory GitHub evidence preserves the original intent.
           if (clock() - p.stableIntent.observedAt > FRESH_SMOKE) {
             need(distTags().latest === p.lastStable.version && registryStatus(p.formalVersion) === null, 'expired intent has ambiguous registry effect')
+            checkStableTag(true)
             persistEvent(release, state, 'stable-aborted', { formalAbsent: true, latest: p.lastStable.version, intentDigest: p.stableIntent.envelopeDigest }, identity, signer)
             throw new Error('stable intent expired; no registry side effect, new canary version/clock required')
           }
@@ -463,7 +536,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
           need(clock() - p.stableIntent.observedAt <= FRESH_SMOKE, 'final fresh evidence expired before publish')
           publishPackage({ file: pack.files.stable, version: p.formalVersion, tag: 'latest', token: env.NPM_TOKEN, run, env, beforePublish: () => {
             const final = production(ref)
-            checkStableTag()
+            checkStableTag(true)
             validateReleaseEnvelope(state, context(final, 'stable'))
             need(distTags().latest === p.lastStable.version, 'latest changed during publish registry lookup')
             need(clock() - p.stableIntent.observedAt <= FRESH_SMOKE, 'final fresh evidence expired at npm publish boundary')
@@ -474,18 +547,19 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
         const probe = smoke(p.formalVersion, p.packageIntegrity.stable, { waitAfterPublish: true })
         tag(p.formalVersion, ref, true)
         const stableTag = `v${p.formalVersion}`
-        let published = optional(`repos/${REPO}/releases/tags/${stableTag}`)
+        let published = stableRelease(p)
         if (!published) {
-          try { gh(`repos/${REPO}/releases`, { method: 'POST', body: { tag_name: stableTag, target_commitish: ref, name: `dsh-paper-workbench ${stableTag}`, body: `Stable from immutable candidate ${p.id}.\n\nInstall: see scripts/install.ps1, scripts/install.sh, scripts/install-agent.mjs and skills/install-dsh-paper-workbench/SKILL.md.\n\nOnly package.json.version differs from the canary payload.`, draft: true, prerelease: false } }) } catch {}
-          published = optional(`repos/${REPO}/releases/tags/${stableTag}`)
+          let created
+          try { created = gh(`repos/${REPO}/releases`, { method: 'POST', body: { tag_name: stableTag, target_commitish: ref, name: `dsh-paper-workbench ${stableTag}`, body: stableBody(p), draft: true, prerelease: false } }) } catch { /* reconcile an uncertain POST; never blindly create again */ }
+          if (created) stableIdentity(p, created)
+          published = stableRelease(p, created)
         }
         // GitHub ignores target_commitish when the tag already exists. The exact
         // immutable Git ref/final commit is authoritative, including on recovery.
         tag(p.formalVersion, ref)
-        need(published?.tag_name === stableTag && typeof published.draft === 'boolean' && published.prerelease === false && published.body?.includes(p.id), 'GitHub stable release identity conflict')
-        const sums = path.join(temp, 'SHA256SUMS.txt')
-        writeFileSync(sums, `${digest(readFileSync(pack.files.stable))}  ${path.basename(pack.files.stable)}\n`)
-        for (const file of [pack.files.stable, sums]) {
+        stableIdentity(p, published)
+        verifyAssets(p, published, { allowMissing: published.draft, files })
+        for (const file of files) {
           const existing = pages(`repos/${REPO}/releases/${published.id}/assets`).find(a => a.name === path.basename(file))
           if (existing) {
             const downloaded = run('gh', ['api', `repos/${REPO}/releases/assets/${existing.id}`, '-H', 'Accept: application/octet-stream'], { env, encoding: null })
@@ -503,8 +577,15 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     if (phase === 'verify-close') {
       need(p.stable, 'stable evidence missing; close forbidden')
       verifyRegistryAndRelease(p)
-      verifyMainSync(p, identity)
-      if (!p.closeReady) state = persistEvent(release, state, 'close', { registryIntegrity: p.packageIntegrity.stable, tagSha: ref, githubRelease: true, prodSha: ref, mainTree: identity.testedTree, mainPrMerged: true }, identity, signer)
+      const sync = verifyMainSync(p, identity)
+      if (!p.closeReady) {
+        const closePayload = { registryIntegrity: p.packageIntegrity.stable, tagSha: ref, githubRelease: true, prodSha: ref, mainTree: sync.mainTree, mainPrMerged: true }
+        if (sync.controllerHotfixPaths.length) {
+          closePayload.testedTree = identity.testedTree
+          closePayload.controllerHotfixPaths = sync.controllerHotfixPaths
+        }
+        state = persistEvent(release, state, 'close', closePayload, identity, signer)
+      }
       return { state, projection: validateReleaseEnvelope(state, context(identity, 'close')) }
     }
     if (phase === 'rollback') {

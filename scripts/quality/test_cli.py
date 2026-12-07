@@ -1,10 +1,13 @@
 """CLI contract tests use invented data, never corpus gold or a live service."""
 import contextlib
+from argparse import Namespace
+import copy
 import hashlib
 import io
 import json
 from unittest.mock import patch
 import collect
+import evaluate
 from pathlib import Path
 import subprocess
 import sys
@@ -159,6 +162,81 @@ class QualityCLI(unittest.TestCase):
         self.assertEqual(output["page_scores"][0]["words"]["duplicates"], 1)
         self.assertAlmostEqual(output["page_scores"][0]["reading_order_edges"]["f1"], 2 / 3)
         self.assertEqual(output["page_scores"][0]["formula_edges"]["status"], "not_evaluated")
+
+    def test_malformed_source_hashes_rejected_before_scoring(self):
+        # Use the public CLI and its main validation entry, never a copy of the validator.
+        cases = {"short": "a" * 63, "long": "a" * 65, "nonhex": "g" * 64,
+                 "unicode": "\uff41" * 64, "empty": "", "blank": " " * 64,
+                 "leading_space": " " + "a" * 64, "trailing_space": "a" * 64 + " ",
+                 "newline": "a" * 64 + "\n", "number": 42, "boolean": True,
+                 "null": None, "array": ["a" * 64], "object": {"hash": "a" * 64},
+                 "missing": None}
+        for name, value in cases.items():
+            for side in ("gold", "prediction", "both"):
+                for index in (0, 1):
+                    with self.subTest(value=name, side=side, page=index):
+                        gold = self.gold_fixture()
+                        predicted = {"pages": copy.deepcopy(gold["pages"])}
+                        for target in ((gold,) if side == "gold" else
+                                       (predicted,) if side == "prediction" else (gold, predicted)):
+                            page = target["pages"][index]
+                            if name == "missing":
+                                del page["source_sha256"]
+                            else:
+                                page["source_sha256"] = value
+                        gold_path = self.write_json("gold.json", gold)
+                        prediction_path = self.write_json("prediction.json", predicted)
+                        originals = (gold_path.read_bytes(), prediction_path.read_bytes())
+                        code, output = self.run_cli("evaluate.py", "--gold", gold_path,
+                                                    "--predictions", prediction_path, "--require-gold")
+                        self.assertNotEqual(code, 0, output)
+                        self.assertEqual(output["status"], "error")
+                        self.assertIn("source_sha256", output["error"])
+                        self.assertIn(gold["pages"][index]["page_id"], output["error"])
+                        self.assertNotIn("metrics", output)
+                        self.assertNotIn("page_scores", output)
+                        with self.assertRaisesRegex(ValueError, "source_sha256"):
+                            evaluate.evaluate(Namespace(gold=gold_path, predictions=prediction_path,
+                                                        require_gold=True, max_page_chars=20000))
+                        self.assertEqual((gold_path.read_bytes(), prediction_path.read_bytes()), originals)
+
+    def test_all_source_hashes_validated_before_cer_work(self):
+        for side in ("gold", "prediction"):
+            with self.subTest(side=side):
+                gold = self.gold_fixture()
+                predicted = {"pages": copy.deepcopy(gold["pages"])}
+                target = gold if side == "gold" else predicted
+                target["pages"][1]["source_sha256"] = "not-a-sha256"
+                code, output = self.run_cli("evaluate.py", "--gold", self.write_json("gold.json", gold),
+                    "--predictions", self.write_json("prediction.json", predicted), "--max-page-chars", "1")
+                self.assertNotEqual(code, 0)
+                self.assertIn(side + " page source_sha256", output["error"])
+                self.assertIn("invented:p2", output["error"])
+                self.assertNotIn("metrics", output)
+                self.assertNotIn("page_scores", output)
+
+    def test_valid_source_hash_case_preserves_exact_identity(self):
+        for digest in ("0123456789abcdef" * 4, "0123456789ABCDEF" * 4,
+                       "0123456789aBcDeF" * 4):
+            for prediction_digest in (digest, digest.swapcase()):
+                with self.subTest(gold=digest, prediction=prediction_digest):
+                    gold = self.gold_fixture()
+                    for page in gold["pages"]:
+                        page["source_sha256"] = digest
+                    predicted = {"pages": copy.deepcopy(gold["pages"])}
+                    for page in predicted["pages"]:
+                        page["source_sha256"] = prediction_digest
+                    code, output = self.run_cli("evaluate.py", "--gold", self.write_json("gold.json", gold),
+                        "--predictions", self.write_json("prediction.json", predicted))
+                    if digest == prediction_digest:
+                        self.assertEqual((code, output["status"]), (0, "evaluated"))
+                        self.assertEqual(output["metrics"]["cer_micro"], 0)
+                        self.assertEqual(output["metrics"]["pages"], 2)
+                    else:
+                        self.assertNotEqual(code, 0)
+                        self.assertIn("source hash mismatch", output["error"])
+                        self.assertNotIn("metrics", output)
+                        self.assertNotIn("page_scores", output)
 
     def test_source_mismatch_and_duplicate_prediction_pages_rejected(self):
         gold = self.write_json("gold.json", self.gold_fixture())
