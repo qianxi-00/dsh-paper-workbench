@@ -41,6 +41,15 @@ dsh-paper-workbench 一键安装脚本 (macOS / Linux / Git Bash)
 EOF
 }
 
+require_option_value() {
+  case "$2" in
+    ''|-*)
+      echo "[error] $1 需要指定$3" >&2
+      exit 2
+      ;;
+  esac
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help)
@@ -54,7 +63,7 @@ while [ $# -gt 0 ]; do
       SKIP_PY_INSTALL=true
       ;;
     --version)
-      [ $# -ge 2 ] || { echo "[error] --version 需要指定版本号（如 v1.1.0）" >&2; exit 2; }
+      require_option_value "$1" "${2:-}" '版本号（如 v1.1.0）'
       VERSION_SPEC="$2"
       shift
       ;;
@@ -62,7 +71,7 @@ while [ $# -gt 0 ]; do
       VERSION_SPEC="${1#*=}"
       ;;
     --profile)
-      [ $# -ge 2 ] || { echo "[error] --profile 需要指定名称（auto / desktop / web）" >&2; exit 2; }
+      require_option_value "$1" "${2:-}" '名称（auto / desktop / web）'
       PROFILE_NAME="$2"
       shift
       ;;
@@ -70,7 +79,7 @@ while [ $# -gt 0 ]; do
       PROFILE_NAME="${1#*=}"
       ;;
     --dsh-home)
-      [ $# -ge 2 ] || { echo "[error] --dsh-home 需要指定目录路径" >&2; exit 2; }
+      require_option_value "$1" "${2:-}" '目录路径'
       EXPLICIT_DSH_HOME="$2"
       shift
       ;;
