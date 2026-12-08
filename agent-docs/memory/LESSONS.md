@@ -9,6 +9,13 @@
 
 ## 活跃教训记录
 
+### L-I151：对有界投影的复查不能覆盖生产者已经确认的质量失败
+- **Seen**：1（2026-12-06 #151；`lib/layout.js`、`scripts/fixtures/table-quality-reader.mjs`）
+- **现象**：HTML 构建器把 401 行/41 列表格截断至 400 行/40 列，并保留 `quality.ok=false` 与具体原因；附加层只复查已经变小的网格，仍将不完整可选结构投影到阅读器且没有原因警告。原 HTML、图像和纯文本证据并未丢失。
+- **规避做法**：共享消费门槛先尊重生产者的明确拒绝，再执行原结构检查；多个失败原因完整传给降级 warning，无原因时也保持拒绝。回归穿过原 `attachTables`、`buildLayoutDoc` 和完整未改阅读器 DOM，检查超限输入无结构网格而原 HTML、图片节点与纯文本 fallback 保留，同时保留正常边界、PDF 优先、真实跨度/表头/placeholder 与既有拒绝对照。专项在旧实现为 17 个独立场景、137 PASS /18 FAIL /0 fixtureErrors；默认表格入口只运行一次集成场景，重复轮次不累计覆盖。DOM/VM 与合成 PDF 边界不证明真实 DSH、图像像素、PDF 提取或系统剪贴板验收。
+
+2026-12-08 同步 `dev` 后重新验证生产者拒绝、完整阅读器投影与正常边界；旧 QA 仅绑定旧 tuple。合并教训冲突保留双方条目，同任务同步不重复累计 Seen。
+
 ### L-056：成功信封不能替代 HTTP 成功状态，诊断回归要执行真实 CLI
 - **Seen**：1（2026-12-06 #56；`scripts/test-smoke.mjs`）
 - **现象**：smoke RPC 只检查 JSON 的 `ok`，本地合成 HTTP 服务在首个 health 或后续 library.list 返回 503 成功信封时，真实 smoke CLI 仍输出 48 PASS / 0 FAIL 并 exit 0；302、400 也被接受。非 2xx 的畸形 JSON 则丢失方法名与状态诊断。这不证明真实 DSH 服务会产生不一致信封。
