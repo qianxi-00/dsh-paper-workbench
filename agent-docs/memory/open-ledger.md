@@ -1156,3 +1156,13 @@
 - **账本与守卫收口**：仅向固定 `agent/loop-memory` 追加本轮记录，保留历史前缀；最近每日账本为已开放的 [PR #173](https://github.com/qianxi-00/dsh-paper-workbench/pull/173)，复用该PR，不另建日更PR，新增head需由Close队列按独立QA、六项CI和 `merge-lock` 重新核验。A/B 的 `open93-a-0527b978` / `open93-b-0527b978` 均已精确释放并读回不存在；Leader在远端账本核验后释放自身guard，不触碰其他轮次的guard、claim、checkpoint、merge-lock或worktree。证据根为 `C:/Users/15146/loop/dsh-paper-workbench/open-20261207T233000Z/`。
 - **覆盖边界**：仅Windows/Node24合成目录及DOM/VM语义；A使用确定性400ms保存回调，B未验CSS颜色像素。未验真实浏览器/DSH、PDF/用户库、模型/OCR/Vault、外部数据库、快速连续保存、故障/崩溃或完整npm/CI。本轮结论不代表整个应用通过验收。
 - **轮末复核**：最新全状态快照77张Issue、39张CLOSED/fixed-in-dev、0 needs-human、109张PR/10张开放；含Open92新单#186。Leader独立逐文件复算A317份与B289份清单的长度/SHA256零差异，从原始断言复算132+39=171 PASS、0 FAIL、0 SKIP，10业务进程均exit0。两路贡献事项444/445均Done。
+
+<!-- loop-open:open-20261208T023018Z -->
+
+## 2026-12-08 10:30 +08 Open96 · DEFERRED_CAPACITY
+
+- **固定基线**：round open-20261208T023018Z，Leader chat 60b6ed2a-e0cb-460e-a26d-7233d429b85f，父事项457。固定 origin/dev@0527b97832f0be8dada6d0cf6f657f5900371625，tree 2b0ee8e035c5282fca5dfaca8c14b0d25e557d34；2026-12-08T02:37:15Z 完成远端事实快照。四份记忆文件来自该 dev 与 agent/loop-memory@8984e1ccedb13b639e04fbf94374d4eb2d9609a5。
+- **容量裁决**：Leader 入场及 02:40Z 复核均为5/6，仅余1槽，不足同时预留两路。本轮 open-a、open-b 均为 DEFERRED_CAPACITY，未启动新巡检、未提交候选或占位 fingerprint，新增 Issue 0；此结论不等于巡检无新增。Open94 B、Open95 A/B 与 Close97 QA 属既有任务，保留原槽和原协调者；不重复派工，不释放其他轮次槽位。
+- **全量去重范围**：全分页77张业务 Issue，其中30张OPEN、39张CLOSED且带fixed-in-dev、0 needs-human；10张开放PR，其中9张指向dev。已纳入开放 #78 七项、关闭 #87、近期修复及双分支 open-ledger.md / LESSONS.md。无本轮候选，不调用占位去重或凑单。两支 LESSONS 分别38/31条明确Seen记录，最高均为2，无Seen>=3晋升项。
+- **滚动账本**：仅向固定agent/loop-memory追加本轮记录，按最新远端文件blob SHA比较更新，保留全部历史字节并读回核验。最近每日账本 #158 于2026-12-06T10:28:00Z合入，已超过24h；已有唯一开放每日汇总 PR #173（https://github.com/qianxi-00/dsh-paper-workbench/pull/173），继续复用，不另建PR。新head需要由Close队列重新完成独立QA、六项CI与merge-lock；旧head结论不适用。
+- **边界与收口**：本轮只做状态、去重材料与账本管理，未执行产品测试，不作功能通过断言；没有业务源码、版本号或CHANGELOG修改。远端核验后仅释放本轮Leader guard，本轮未创建worker guard；其他claims/checkpoints/locks/workspaces不动。原始快照、容量证据及最终读回保存在 C:/Users/15146/loop/dsh-paper-workbench/open-20261208T023018Z/，最终回执挂父事项457。
