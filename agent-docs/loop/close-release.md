@@ -4,7 +4,7 @@
 - **发布列车规划与 `dev` 队头优先权**：
   - 仅在无在途 canary 且 `dev` 全绿时，由 `node scripts/loop/v4.mjs release-plan --current <X.Y.Z> ...` 决定本轮列车级别（`none` / `patch` / `minor`）；有未发布提交且未满足下述 Minor 条件时即触发 **Patch** 列车；
   - **`package.json` 版本号与 `CHANGELOG.md` 仅在发布列车调度时更新**，不在日常 Close PR 中修改；**发布准备 PR（`chore(release): prepare X.Y.Z` / `agent/release*`）享有 `dev` 队列最高插队优先权，走 `merge-lock` 直接在队头合入 `dev` 并推进后续晋升**；
-  - **最小 `needs_you`**：本角色完成当前阶段推进后直接把自身 item 标 `done` 回邮 Leader，不挂起 `needs_you`（除非缺失外部凭据/跨仓权限或需放宽安全门禁等真实阻塞）。
+  - **最小 `needs_you`**：本角色完成当前阶段推进后直接把自身 item 标 `done` 回邮 Leader；仅 [Leader 手册三类真阻塞白名单](leader.md#通用硬规则) 允许 `needs_you`，其中不可逆高风险或需放宽安全门禁的变更须保留授权边界。
 - **串行晋升链**：`dev → test`（独立 QA 复验）`→ prod`（6 矩阵 CI 全绿）`→ release.yml` `→ prod → main`。任一步出现冲突、`dev` 变红或新代码进入，旧 QA 失效必须重测。
 - **分级受控灰度门禁（保留签名与证据链）**：
   1. 仅通过 trusted `main` 上的显式 `workflow_dispatch` 触发 [.github/workflows/release.yml](../../.github/workflows/release.yml)，依次推进 `qa` → `canary`（`X.Y.Z-canary.N`）→ 由每小时 `:00` `loop-close` 轮次执行 `probe` → `stable`（`X.Y.Z`）→ `prod → main` PR 合并 → `verify-close`：

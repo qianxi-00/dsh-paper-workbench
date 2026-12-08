@@ -64,8 +64,10 @@ apply 在每次移除前重新核验。只对已登记工作区调用无 force �
 ## 4. 严格合并队列、合 dev 关单、最大自治、熔断与自动清理
 
 - **严格 `dev` 合并队列与发布优先权**：`dev` 分支保护开启 `strict: true`；普通 Close PR **严禁**修改 `package.json` 版本号或 `CHANGELOG.md`。合入 `dev` 前必须经 `v4.mjs merge-lock` 串行拿锁（30 分钟自动过期）：发布准备 PR（`chore(release): prepare X.Y.Z` / `agent/release*`）享有 `dev` 队头最高插队优先权，合入后直接推进 `dev → test → prod → release.yml`；文本冲突打回 `close`；无冲突同步 `origin/dev` 后必须重跑 6/6 CI 并由 `close-qa` 复验新 SHA；`driftCount >= 2` 授予 `priorityMerge` 防饿死优先权直至合入。
+- **先清积压再领新单**：除发布准备 PR 队头优先外，每轮 Close 先核查目标为 `dev` 的开放 PR；存在积压时，先把最老开放 PR 同步最新 `origin/dev`、解决冲突、复验精确新 SHA，等 6/6 CI 全绿及独立 `close-qa` 通过后，由 Leader 持锁合入 `dev` 并关单收口。清完旧 PR 积压前禁止认领新 Issue。
+- **唯一合入互斥与历史收口**：`dev` 串行合入唯一互斥机制是 `v4.mjs merge-lock`（30m TTL）；禁止 `WAIT_PRxxx_TERMINAL` / `WAIT_ISSUE_TERMINAL` / `SUCCESSOR_REGISTRATION` 跨 chat 前序等待回邮链，不得等待停滞旧 chat 接力。无新 PR 需合入的历史修复核验，独立 QA `PASS` 后当场贴 `fixed-in-dev`、执行 `gh issue close <N>`、`v4.mjs unclaim --issue <N> --status DONE` 并将 Orca item 标 `done`，不排队等其他 PR。
 - **合入 `dev` 直接关单 & `fixed-in-dev` 追踪**：PR 正文只写 `Refs #<N>`（禁止合入前用 `Fixes`/`Closes` 自动关单）；经独立 QA 与 6 矩阵 CI 合入 `dev` 后由 Leader 打 `fixed-in-dev` 标签并**立即执行 `gh issue close <N>` 关闭 Issue**（保留 `fixed-in-dev` 供发布列车生成 CHANGELOG，并在 `verify-close` 通过后补记正式发布版本）。Open 去重同时核查已关闭但带 `fixed-in-dev` 的近期 Issue。
-- **最大自治 & 最小 `needs_you`**：常规决策与内部交接由 Bot 自主决断并标 `done` 回邮（禁止用 `needs_you` 做内部交接）。遇临时报错或上游安全检查误拦时，改写纯中性工程表述在新会话自动重试最多 **3 次**，仍失败记 `DEFERRED`/`INCOMPLETE` 不打扰用户；仅缺失外部凭据/跨仓权限、需放宽安全门禁或 3 次重试后仍需本机 GUI 才允许 `needs_you`。
+- **最大自治 & 最小 `needs_you`**：常规决策与内部交接由 Bot 自主决断并标 `done` 回邮（禁止用 `needs_you` 做内部交接）。遇临时报错或上游安全检查误拦时，改写纯中性工程表述在新会话自动重试最多 **3 次**，仍失败记 `DEFERRED`/`INCOMPLETE` 不打扰用户；仅允许三类真阻塞触发 `needs_you`：(a) 缺失/过期外部凭据或跨仓权限；(b) 不可逆高风险或需放宽安全门禁的变更；(c) 经 3 次重试仍必须本机人工 GUI 交互的外部依赖。
 - **三类熔断红线**：
   1. 单 Issue 返工 `v4.mjs rework` 累计 **≥ 3** 次自动熔断、`claims[N]` 置 `BLOCKED`，打 `needs-human` 标签交人工；
   2. `dev` 基线变红时立即冻结普通合入，优先修复 `dev`；
