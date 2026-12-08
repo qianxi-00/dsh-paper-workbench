@@ -10,6 +10,7 @@ import childProcess from 'node:child_process'
 import { syncBuiltinESMExports } from 'node:module'
 import { test, mock } from 'node:test'
 import { EXECUTION_DEFAULTS } from './loop/protocol.mjs'
+import { LIBRARY } from './loop/env.mjs'
 import {
   acquireMergeLock,
   acquireSession,
@@ -166,7 +167,7 @@ test('cleanup planner protects dirty tracked worktrees, unmerged branches, activ
     mainWorktreePath: '/repo/main',
     worktrees: [
       { path: '/repo/main', branch: 'dev', dirtyTracked: true },
-      { path: '/repo/wt-merged-clean', branch: 'agent/fix-1', dirtyTracked: false, taskCompleted: true },
+      { path: '/repo/wt-merged-clean', branch: 'agent/fix-1', dirtyTracked: false, taskCompleted: true, ageMs: 31 * 60000 },
       { path: '/repo/wt-merged-dirty', branch: 'agent/fix-2', dirtyTracked: true },
       { path: '/repo/wt-unmerged', branch: 'agent/wip-3', dirtyTracked: false },
       { path: '/repo/wt-active', branch: 'agent/fix-4', dirtyTracked: false },
@@ -203,7 +204,14 @@ test('real temporary Git repo cleanup removes only merged clean Loop worktrees a
   const realSpawn = childProcess.spawnSync
   const orcaMock = mock.method(childProcess, 'spawnSync', (cmd, args, opts) => String(cmd).toLowerCase().includes('orca')
     ? { status: 0, stdout: JSON.stringify({ ok: true, result: { worktrees: [], truncated: false, hostScope: { omittedHostIds: [] } } }), stderr: '' }
+    : cmd === 'gh' ? { status: 0, stdout: '[[]]', stderr: '' }
     : realSpawn(cmd, args, opts))
+  const realRead = fs.readFileSync
+  const libraryMock = mock.method(fs, 'readFileSync', (file, ...args) => file === LIBRARY
+    ? JSON.stringify({ env: [{ name: 'GH_TOKEN', value: 'fixture-only-not-a-credential' }] })
+    : realRead(file, ...args))
+  const now = Date.now() + 31 * 60000
+  const clockMock = mock.method(Date, 'now', () => now)
   syncBuiltinESMExports()
   const git = (cwd, ...args) => {
     const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
@@ -249,7 +257,7 @@ test('real temporary Git repo cleanup removes only merged clean Loop worktrees a
     assert.equal(fs.existsSync(wtUnmerged), true)
     assert.ok(inspectGitRepo(mainRepo).localBranches.includes('agent/merged-dirty'))
   } finally {
-    orcaMock.mock.restore(); syncBuiltinESMExports()
+    orcaMock.mock.restore(); libraryMock.mock.restore(); clockMock.mock.restore(); syncBuiltinESMExports()
     fs.rmSync(base, { recursive: true, force: true })
   }
 })

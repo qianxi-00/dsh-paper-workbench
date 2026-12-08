@@ -684,7 +684,154 @@ const annA = annotation('ann-a', 'hash-one', 'First', 'A private note')
 const annB = annotation('ann-b', 'hash-b-unrelated', 'Unrelated', 'B original note')
 const ids = items => Array.from(items, item => item.id).sort()
 
+// Run the real standalone conversation controls and registry. The transport can
+// deliver a read already queued when abort fired, just as a buffered SSE chunk can.
+async function conversationFixture(count = 1, { failRemove = false } = {}) {
+  for (const conv of (await annotationApi['conv.list']()).items) await annotationApi['conv.remove']({ id: conv.id })
+  for (let i = 0; i < count; i++) await annotationApi['conv.create']({ title: 'Synthetic conversation ' + i, paperIds: [] })
+  const streams = [], calls = [], pending = new Set()
+  const f = await fixture('', async (url, init = {}) => {
+    if (url.startsWith('/paper-workbench/session/follow?')) {
+      const queue = [], readers = []
+      const deliver = packet => readers.length ? readers.shift()(packet) : queue.push(packet)
+      const stream = {
+        id: new URL(url, origin).searchParams.get('conv'), signal: init.signal,
+        event(event, data) { deliver({ value: { done: false, value: new TextEncoder().encode('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n') } }) },
+        frame(data) { this.event('frame', data) },
+        end() { deliver({ value: { done: true } }) },
+        fail() { deliver({ error: new Error('SYNTHETIC_LATE_READ_FAILURE') }) },
+      }
+      streams.push(stream)
+      return { ok: true, headers: { get: () => 'text/event-stream' }, body: { getReader: () => ({
+        read: async () => { const packet = queue.length ? queue.shift() : await new Promise(resolve => readers.push(resolve)); if (packet.error) throw packet.error; return packet.value },
+      }) } }
+    }
+    const method = url.split('/api/')[1], args = init.body ? JSON.parse(init.body) : {}
+    if (method?.startsWith('conv.') || method === 'session.cancel') {
+      calls.push({ method, args })
+      if (failRemove && method === 'conv.remove') return { ok: true, json: async () => ({ ok: false, error: 'SYNTHETIC_REMOVE_FAILURE' }) }
+      const request = annotationApi[method](args)
+      pending.add(request)
+      try { return response(await request) } finally { pending.delete(request) }
+    }
+  })
+  const settle = f.settle
+  f.settle = async () => { for (let i = 0; i < 5; i++) { await Promise.allSettled([...pending]); await settle() } }
+  await f.settle()
+  const menu = async () => { if (!f.document.querySelector('.conv-menu')) await f.document.querySelector('.conv-name').emit('click'); await f.settle() }
+  const click = async name => { await menu(); await f.button(name).emit('click'); await f.settle() }
+  return Object.assign(f, { streams, calls, menu, click, async dispose() { f.api.state.session.available = false; for (const stream of streams) stream.end(); await f.settle() } })
+}
+
 try {
+  for (const kind of ['snapshot', 'message', 'delta', 'error', 'done', 'transport-error', 'read-error', 'eof']) {
+    await check('last conversation deletion rejects queued ' + kind + ' and preserves empty controls', async () => {
+      const f = await conversationFixture(), old = f.streams.at(-1), seq = f.api.state.session.seq
+      try {
+        old.frame({ kind: 'snapshot', messages: [{ role: 'assistant', text: 'Original history' }] }); await f.settle()
+        assert.match(f.document.querySelector('.chat-messages').textContent, /Original history/)
+        await f.click('删除')
+        assert.equal((await annotationApi['conv.list']()).items.length, 0)
+        // Continue after recording abort state so the old implementation also
+        // proves whether queued callbacks can corrupt the empty screen.
+        const aborted = old.signal.aborted
+        if (kind === 'transport-error') old.event('error', { error: 'REMOVED_STREAM_ERROR' })
+        else if (kind === 'read-error') old.fail()
+        else if (kind === 'eof') old.end()
+        else old.frame({ kind, role: 'assistant', text: 'REMOVED_STREAM_TEXT', messages: [{ role: 'assistant', text: 'REMOVED_STREAM_SNAPSHOT' }] })
+        await f.settle()
+        assert.equal(f.api.state.session.frames.length, 0, 'queued frame must not refill deleted history')
+        assert.equal(f.api.state.session.error, '', 'queued error must not refill empty state')
+        assert.equal(f.document.querySelectorAll('.msg').length, 0)
+        assert.equal(f.document.querySelector('.conv-name-text').textContent, '新建对话')
+        assert.equal(f.api.state.session.started, '')
+        assert.equal(f.api.state.session.streaming, false)
+        assert.equal(f.api.state.session.abort, null)
+        assert.ok(f.api.state.session.seq > seq, 'stop must invalidate the old generation')
+        await f.menu()
+        assert.equal(f.button('删除').disabled, true)
+        assert.equal(f.button('改名').disabled, true)
+        assert.ok(!f.button('＋ 新建').disabled)
+        assert.equal(aborted, true, 'remove must unsubscribe the old observer')
+        assert.equal(f.calls.some(call => call.method === 'session.cancel'), false, 'view removal cannot cancel the Agent')
+      } finally { await f.dispose() }
+    })
+  }
+  for (const ending of ['eof', 'read-error']) {
+    await check('old ' + ending + ' cannot clear a new conversation stream busy state', async () => {
+      const f = await conversationFixture(), old = f.streams.at(-1)
+      try {
+        await f.click('删除'); await f.click('＋ 新建')
+        const current = f.streams.at(-1), selected = f.api.state.chats.activeId
+        assert.notEqual(current, old)
+        current.frame({ kind: 'message', role: 'assistant', text: 'Current conversation message' }); await f.settle()
+        if (ending === 'eof') old.end(); else old.fail()
+        await f.settle()
+        assert.equal(f.api.state.session.streaming, true, 'retired stream completion must not mark the current stream idle')
+        assert.equal(f.api.state.session.error, '')
+        assert.equal(f.api.state.session.abort.signal, current.signal)
+        assert.equal(current.signal.aborted, false)
+        assert.equal(f.api.state.chats.activeId, selected)
+        assert.match(f.document.querySelector('.chat-messages').textContent, /Current conversation message/)
+        current.end(); await f.settle()
+        assert.equal(f.api.state.session.streaming, false, 'current stream completion still marks itself idle')
+      } finally { await f.dispose() }
+    })
+  }
+  for (const mode of ['cancel', 'failure']) {
+    await check('last conversation remove ' + mode + ' preserves selection, history and live subscription', async () => {
+      const f = await conversationFixture(1, { failRemove: mode === 'failure' }), old = f.streams.at(-1)
+      try {
+        const before = await annotationApi['conv.list'](), seq = f.api.state.session.seq
+        if (mode === 'cancel') f.window.confirm = () => false
+        await f.click('删除')
+        assert.deepEqual(await annotationApi['conv.list'](), before)
+        assert.equal(f.api.state.chats.activeId, before.activeId)
+        assert.equal(f.api.state.session.seq, seq)
+        assert.equal(old.signal.aborted, false)
+        old.frame({ kind: 'message', role: 'assistant', text: 'Still valid history' }); await f.settle()
+        assert.match(f.document.querySelector('.chat-messages').textContent, /Still valid history/)
+        if (mode === 'failure') assert.equal(f.toast.textContent, '删除失败：SYNTHETIC_REMOVE_FAILURE')
+        else assert.equal(f.calls.some(call => call.method === 'conv.remove'), false)
+      } finally { await f.dispose() }
+    })
+  }
+  await check('delete one of two, reconnect, rename and switch retain only the selected subscription', async () => {
+    const f = await conversationFixture(2), old = f.streams.at(-1)
+    try {
+      const before = await annotationApi['conv.list'](), otherId = before.items.find(conv => conv.id !== before.activeId).id
+      await f.click('删除')
+      assert.equal(old.signal.aborted, true)
+      assert.equal(f.api.state.chats.activeId, otherId)
+      assert.equal((await annotationApi['conv.list']()).activeId, otherId)
+      const fallback = f.streams.at(-1)
+      assert.equal(fallback.id, otherId)
+      old.event('error', { error: 'OLD_ERROR' }); old.end(); await f.settle()
+      assert.equal(f.api.state.session.error, '')
+      assert.equal(f.api.state.session.streaming, true)
+      // The handler returns the subscription lifetime; observe its start without
+      // waiting for an intentionally still-open stream to finish.
+      void f.button('重连').emit('click'); await f.settle()
+      assert.equal(fallback.signal.aborted, true)
+      const reconnected = f.streams.at(-1)
+      fallback.frame({ kind: 'message', role: 'assistant', text: 'STALE_RECONNECT' }); fallback.end(); await f.settle()
+      assert.equal(f.api.state.session.streaming, true)
+      f.window.prompt = () => '  Renamed   control  '
+      await f.click('改名')
+      assert.equal(f.document.querySelector('.conv-name-text').textContent, 'Renamed control')
+      assert.equal((await annotationApi['conv.list']()).items[0].title, 'Renamed control')
+      await f.click('＋ 新建')
+      assert.equal(reconnected.signal.aborted, true)
+      await f.menu()
+      await f.document.querySelectorAll('.conv-item').find(node => node.textContent.startsWith('Renamed control')).emit('click'); await f.settle()
+      assert.equal(f.api.state.chats.activeId, otherId)
+      assert.equal(f.streams.at(-1).id, otherId)
+      f.streams.at(-1).event('error', { error: 'CURRENT_ERROR' }); await f.settle()
+      assert.equal(f.api.state.session.error, 'CURRENT_ERROR', 'current transport errors stay visible')
+      assert.doesNotMatch(f.document.querySelector('.chat-messages').textContent, /STALE_RECONNECT/)
+      assert.equal(f.calls.some(call => call.method === 'session.cancel'), false)
+    } finally { await f.dispose() }
+  })
   for (const meta of [paper, other]) await store.addPaper({ ...meta, srcPath: '' })
   // fingerprint: settings-ai-save-failure-overwritten-by-success
   for (const scenario of ['ai-failure-retry', 'ordinary-failure', 'nested', 'flat', 'legacy', 'min', 'max', 'clear-credentials']) {
