@@ -5233,6 +5233,8 @@ function buildDefaultTopicItems(subscribed = ['llm-agents', 'multimodal-ocr', 'e
 }
 
 function openSettings() {
+  state.ocrToken = ''
+  state.ocrClear = false
   state.showSettings = true
   state.dbTestResult = null
   state.netTestResult = null
@@ -5309,6 +5311,13 @@ function openSettings() {
       })
       .catch((error) => toast(error.message))
   })
+  render()
+}
+
+function closeSettings() {
+  state.ocrToken = ''
+  state.ocrClear = false
+  state.showSettings = false
   render()
 }
 
@@ -5605,7 +5614,7 @@ function renderSettings() {
   return h(
     'div',
     { class: 'modal settings-view' },
-    h('div', { class: 'modal-head' }, h('h3', {}, '设置'), h('span', { class: 'spacer' }), h('button', { id: 'settings-close', class: 'ghost', title: '关闭设置', onclick: () => { state.showSettings = false; render() } }, '✕')),
+    h('div', { class: 'modal-head' }, h('h3', {}, '设置'), h('span', { class: 'spacer' }), h('button', { id: 'settings-close', class: 'ghost', title: '关闭设置', onclick: closeSettings }, '✕')),
     h('div', { class: 'hint' }, '数据目录：' + (settings.dataRoot || '')),
     field('python', 'Python 路径（留空自动探测）', 'F:\\ProGramApp\\Anaconda\\python.exe'),
     h(
@@ -6092,6 +6101,7 @@ function renderSettings() {
       h('input', {
         type: 'password',
         autocomplete: 'off',
+        value: state.ocrToken,
         placeholder: (config.ocr && config.ocr.configured) ? '已配置，留空不修改' : '粘贴 API Key',
         oninput: (event) => {
           state.ocrToken = event.target.value
@@ -6128,6 +6138,7 @@ function renderSettings() {
           onclick: () => {
             state.ocrToken = ''
             state.ocrClear = true
+            render()
             toast('已标记为「清除」（保存后生效）')
           },
         },
@@ -6138,7 +6149,7 @@ function renderSettings() {
     h(
       'div',
       { class: 'foot' },
-      h('button', { onclick: () => { state.showSettings = false; render() } }, '取消'),
+      h('button', { onclick: closeSettings }, '取消'),
       h(
         'button',
         {
@@ -8091,8 +8102,7 @@ async function startSessionStream(force = false) {
   state.session.abort = controller
   // 代次令牌：连了两条流（发送后自动重连 + 面板重绘触发）时，旧流的帧不能再写进列表，
   // 否则一条提问会出现两个气泡、回答也会重复。
-  const seq = (state.session.seq || 0) + 1
-  state.session.seq = seq
+  const seq = state.session.seq
   render()
   try {
     await streamSseGet(
@@ -8125,6 +8135,7 @@ async function startSessionStream(force = false) {
           else if (frame && (frame.kind === 'message' || frame.kind === 'done' || frame.kind === 'error')) render()
         },
         error: (data) => {
+          if (state.session.seq !== seq) return
           state.session.error = (data && data.error) || '会话流出错'
           render()
         },
@@ -8132,13 +8143,16 @@ async function startSessionStream(force = false) {
       controller.signal,
     )
   } catch (error) {
-    if (!controller.signal.aborted) state.session.error = error.message
+    if (state.session.seq === seq && !controller.signal.aborted) state.session.error = error.message
   }
+  if (state.session.seq !== seq) return
   state.session.streaming = false
   render()
 }
 
 function stopSessionStream() {
+  // abort 不能撤回已经排队的 SSE 回调；先使旧代次失效，帧、错误和收尾都必须认领当前流。
+  state.session.seq = (state.session.seq || 0) + 1
   if (state.session.abort) {
     state.session.abort.abort()
     state.session.abort = null
@@ -8278,8 +8292,7 @@ async function removeConversation() {
     await rpc('conv.remove', { id: conv.id })
     await loadConversations()
     const next = activeConv()
-    if (next) switchConversationStream(next.id)
-    else state.session.frames = []
+    switchConversationStream(next ? next.id : '')
   } catch (error) {
     toast('删除失败：' + error.message)
   }
