@@ -1323,3 +1323,19 @@
 - **Leader去重与建单**：建单前全分页84张Issue（33 OPEN、43 CLOSED+fixed-in-dev、0 needs-human）、90条评论、开放dev PR #166/#169/#173，纳入#78全部七项、#87及dev/agent-loop-memory双支ledger/LESSONS。#183笔记迟到回包、#114B归档读取、#160B下载反馈、#190引用草稿/剪贴板交付均不同根因，本例同篇串行保存且数据完整。独立重算B的232/232源码blob、回读原始HTML/进程计数并核对契约；Leader未跑业务或完整测试。`v4 dedupe`返回duplicate=false后登记指纹；两次GraphQL建单EOF均先按指纹全量复查确认未落地，随后REST唯一创建[#197](https://github.com/qianxi-00/dsh-paper-workbench/issues/197)，按197点读核验指纹，未重复建单。
 - **账本与收口**：仅向固定 `agent/loop-memory` 追加本段，历史字节前缀保留；复用每日汇总PR [#173](https://github.com/qianxi-00/dsh-paper-workbench/pull/173)，不另建PR，不由Open合入dev。双支LESSONS最高Seen均2，本轮不修改、不触发晋升。旧A贡献500以INCOMPLETE关闭，Retry1贡献502与B贡献501均Done，各自守卫已释放；Leader守卫在最终远端核验后释放，保留其他轮次槽位。新head须经Close重新核验QA/六矩阵CI及merge-lock。
 - **证据与范围**：根 `C:/Users/15146/loop/dsh-paper-workbench/open106-20261208T2130Z`，复跑 `node a-retry1/probe.mjs`、`node b/probe.mjs`；报告与必要日志分别在a-retry1和b目录。限Windows/Node24.20.0、uv Python3.13.15、合成PDF及SQLite/JSON、完整应用DOM/VM；未验真实DSH/浏览器/用户文库/模型/OCR/Obsidian、同size保留mtime换源、在途并发/取消/故障恢复、外部DB、其他平台或完整npm/CI；不以本轮通过外推未测场景。
+
+<!-- loop-open:open-20261208T223007Z -->
+
+## Open107 — open-20261208T223007Z（2026-12-09 06:30 +08:00）
+
+| 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
+| --- | --- | --- | --- | --- |
+| `reader-search-escape-handler-bound-only-to-input` | OPEN / P2 | [#198](https://github.com/qianxi-00/dsh-paper-workbench/issues/198) | 文内搜索提示Esc关闭，但焦点到搜索/关闭按钮后Escape无效；完整原版应用DOM/VM复现，真实浏览器焦点与Tab顺序未验 | 2026-12-09 |
+
+- **固定基线与专属执行**：dev `acf98a5186cff68cf161cd7fed078109394e6bf6`，tree `2d0bf4b48508e61c804d0dc7733d197175f88525`，源码tar SHA256 `69e92d9d393d261376df58af929cba39bed28b58af56e96219089ee69d2f4989`。Leader chat `f1bdd3d8-a2d6-4bab-927f-00328be282ed`、父事项505；A新chat `bbf0c17b-7ba6-4073-a866-971fb8988b69`、贡献506；B新chat `bbe94b85-a58c-4718-a37f-b2762b12b970`、贡献507。两路预检及正式turn_context均独立读取为 `codex / xingchiapi/gpt-6.1-sol / xhigh`，无裸worker或嵌套代理，Leader观测的守卫峰值5/6。
+- **A — NO_NEW_FINDING**：`fingerprint=null`。原注册paper_library→createApi/store校验多语言书目、标签/分类增删和清空、后续页码补丁、重复同补丁、同篇独立补丁并发、跨篇更新和独立进程冷读；工具回包、详情/列表、meta/index文件及派生计数一致，串行阶段邻篇字节保持。`node a/probe.mjs run` 暖110 PASS/0 FAIL、冷18 PASS/0 FAIL，合计128 PASS/0 FAIL/0 SKIP/0 fixtureErrors；两业务进程与wrapper均exit0。近期Open99元信息故障恢复及Open90/96/100分类覆盖未重复计数。
+- **B — NEW_FINDING / P2**：原 `assets/app/app.js:7303` 明示“点条目跳转，Esc关闭”；`:7288-7294`只给输入框绑定Escape，`:7264-7276`浮层及`:8756-8771`document入口未提供搜索关闭兜底。完整未改应用从真实Ctrl+F入口→普通文本Enter搜索→按钮Escape，事件沿目标父链送达document而浮层仍开；输入框Escape、显式关闭、遮罩关闭及编辑控件默认快捷键正常。首个受守卫有效探针 `attempt2-run.log` 为11 PASS/3 FAIL/0 fixtureErrors、exit1，原 `node scripts/test-reader-bridge.mjs` 为139 PASS/0 FAIL、exit0。
+- **B附加证据与边界**：最终 `node b/probe.mjs --probe-only` 增补两按钮命中后检查及focus调用观测，为13 PASS/5 FAIL/0 SKIP/0 fixtureErrors、子进程及wrapper exit1；均为同一根因，不累加覆盖。最终日志明确 `replayAfterRelease=true`，该附加复跑未重新登记guard，是执行纪律偏差，不能宣称其受守卫；原受守卫记录已足以支持本项按钮Escape结论。Enter后旧输入节点移除、旧focus1/新focus0仅为DOM和调用观测；body合成Escape不证明真实浏览器落焦。首轮按钮文案预期错误保留日志，未计产品失败。
+- **Leader核验与去重**：独立重算A/B各232/232源码blob，均与固定SHA匹配、差异0；回读探针/原始输出/退出码，不重跑业务或完整测试。建单前85张全状态Issue（34 OPEN、43 CLOSED+fixed-in-dev、0 needs-human）、90条评论、开放dev PR #166/#169/#173及双支ledger/LESSONS，纳入#78七项/#87/#117/#121/#188/#197；#188为下一处active/计数不同根因，#121为回包时序，本项同篇串行且不调用下一处。`v4 dedupe`为duplicate=false后唯一创建并按号回读[#198](https://github.com/qianxi-00/dsh-paper-workbench/issues/198)、核指纹及bug标签；两支LESSONS最高Seen均2，未改教训。
+- **账本与事项收口**：仅追加固定`agent/loop-memory`的本文件，按旧Git blob保留全部历史字节前缀；复用每日汇总PR[#173](https://github.com/qianxi-00/dsh-paper-workbench/pull/173)，不另建PR或合入dev。A/B贡献506/507均Done，预留guard各自已释放并读回；Leader在推送及远端字节核验后释放自身，保留其他轮次。Close合入前须以新head重核独立QA/六矩阵CI及merge-lock，历史QA不可沿用。
+- **证据与未验范围**：根 `C:/Users/15146/loop/dsh-paper-workbench/open107-20261208T223007Z`，A/B各一个`probe.mjs`、≤40行`REPORT.md`和必要原始日志附各贡献事项；Leader身份回执`leader-source-check.json`。所有业务子进程经主仓env.mjs白名单环境，临时数据与正常合成样本；限Windows/Node24.20.0、真实工具/API/store与DOM/VM。未验真实DSH/浏览器焦点与Tab顺序、真实PDF/用户文库/模型/OCR/Obsidian、跨平台、外部DB、跨进程写竞争、崩溃/磁盘故障及完整npm/CI；本轮完成不表示#198已修复。
