@@ -1166,3 +1166,20 @@
 - **全量去重范围**：全分页77张业务 Issue，其中30张OPEN、39张CLOSED且带fixed-in-dev、0 needs-human；10张开放PR，其中9张指向dev。已纳入开放 #78 七项、关闭 #87、近期修复及双分支 open-ledger.md / LESSONS.md。无本轮候选，不调用占位去重或凑单。两支 LESSONS 分别38/31条明确Seen记录，最高均为2，无Seen>=3晋升项。
 - **滚动账本**：仅向固定agent/loop-memory追加本轮记录，按最新远端文件blob SHA比较更新，保留全部历史字节并读回核验。最近每日账本 #158 于2026-12-06T10:28:00Z合入，已超过24h；已有唯一开放每日汇总 PR #173（https://github.com/qianxi-00/dsh-paper-workbench/pull/173），继续复用，不另建PR。新head需要由Close队列重新完成独立QA、六项CI与merge-lock；旧head结论不适用。
 - **边界与收口**：本轮只做状态、去重材料与账本管理，未执行产品测试，不作功能通过断言；没有业务源码、版本号或CHANGELOG修改。远端核验后仅释放本轮Leader guard，本轮未创建worker guard；其他claims/checkpoints/locks/workspaces不动。原始快照、容量证据及最终读回保存在 C:/Users/15146/loop/dsh-paper-workbench/open-20261208T023018Z/，最终回执挂父事项457。
+
+
+<!-- loop-open:open-20261208T0030Z -->
+
+## 2026-12-08 11:15 +08 Open94 · 1 NEW_FINDING / 1 NO_NEW_FINDING / Issue #187
+
+| Fingerprint | 状态 | 关联 | 有限根因与直接证据 |
+| --- | --- | --- | --- |
+| `standalone-first-send-conversation-create-rejection-clears-draft` | REPORTED / P2 | [#187](https://github.com/qianxi-00/dsh-paper-workbench/issues/187) | 独立会话页首次发送时，按钮与Enter均先清空未提交草稿；首次 `conv.create` 写入提交前失败后没有用户气泡，隔离文件原字节不变且冷进程仍无会话，用户必须重输。正常创建两输入路径及已有会话 `session.ask` 失败对照均可恢复。完整应用+HTTP/API/store隔离存储，`58 PASS / 4 FAIL / 0 SKIP / 0 fixtureErrors`，独立重复一致。 |
+
+- **轮次与固定身份**：round `open-20261208T0030Z`，Leader chat `6a160fea-f4f5-4584-b850-005bc5223e65`，父事项447。固定业务基线 `dev@0527b97832f0be8dada6d0cf6f657f5900371625`，tree `2b0ee8e035c5282fca5dfaca8c14b0d25e557d34`。A/B各231/231源码blob经Leader独立复算一致。两路最终正式turn_context均核为 `codex / xingchiapi/gpt-6.1-sol / xhigh`，无子agent、裸worker或 `needs-you`。首轮两chat实为 `effort=max`，因此停止并仅作线索；A路另一次会话安全检查中断后显式xhigh重试。参数取证以turn_context为准，不以guard静态spec替代。
+- **A · NO_NEW_FINDING / fingerprint=null**：固定网络正文取消/超时及PDF下载恢复有限范围中，原版网络专项5 PASS；正文与下载补充20 PASS / 0 FAIL / 1 SKIP / 0夹具错误。SOCKS5 TCP建连失败分支仍为INCOMPLETE，未扩大成缺陷。报告位于 `C:/Users/15146/AppData/Local/Temp/open94-a-retry1-0527b978/REPORT.md`；A归档286/286项字节与哈希验证通过。
+- **B · NEW_FINDING**：固定 `assets/app/app.js` 的 `sendSessionMessage` / `ensureConversation` 调用真实本机HTTP handler、createApi、paperContext、store.createConversation及writeJsonAtomic；只在隔离 `chats.json` rename提交点注入合成ENOSPC。故障时错误可见、0次 `session.ask`、0用户气泡，但textarea和 `state.chat.draft` 均为空；原索引字节不变，独立冷读无会话。解除故障直接空输入不重试，用户重输后可成功创建唯一对话。已有对话 `session.ask` 失败保留气泡。按钮/Enter故障路径每路各14 PASS/2 FAIL；正常每路8 PASS；ask失败对照每路7 PASS；重复结果一致，fixtureErrors=0。Leader重算231/231固定blob。报告：`C:/Users/15146/AppData/Local/Temp/open94-b-xhigh-821a62d2/REPORT.md`。精确锚点：`app.js:8160-8163`首次创建失败返回；`:8219`创建调用；`:8684-8688` Enter清空；`:8707-8710`按钮清空。
+- **全量去重与唯一建单**：Leader独立刷新为77张全状态Issue（30 open、39 closed+fixed-in-dev、0 needs-human）、109张全状态PR/10 open、86条Issue评论；双支open-ledger/LESSONS及#78全部7项、关闭#87均纳入。近邻#182/B是已有会话切换 `conv.active` 失败后的清草稿；#117是IME确认误发送；#186/B是不写入快捷研读指令，均与首次创建提交失败不同。仅建[#187](https://github.com/qianxi-00/dsh-paper-workbench/issues/187)，无其它候选建单。
+- **账本与教训**：只追加本滚动账本，保留本轮开始后Open95/96已有内容；不改LESSONS.md。最近合入的日更账本PR #158为2026-12-06T10:28Z，已超过24h，复用唯一开放[#173](https://github.com/qianxi-00/dsh-paper-workbench/pull/173)，不新建PR。Open94追加会推进PR173 head，需Close队列对最新head重新执行独立QA、六项CI与merge-lock；现有旧head验证不适用。
+- **证据、失败记录与边界**：A完整报告和B报告均列明可复跑入口、原始输出、去重和未验范围。B证据484个文件逐项字节/SHA256归档通过，ZIP SHA256 `8338f46a9e787e702405e50814832242ecb981804312d5c44e810b987ba2ceaa`；A ZIP SHA256 `c9d34ff362493f95f1fcee13f738287b7233bccacf1b0e801b1154bd30b807db`。未验真实浏览器/DSH宿主、真实模型、外部服务、真实磁盘故障、跨平台及完整npm/CI。证据总览与复核在 `C:/Users/15146/loop/dsh-paper-workbench/open94-leader-6a160fea/`。
+- **工作区与守卫**：主checkout在轮末检查干净，HEAD `564da282fe66aec80776846fece5e7f898900dc3`；本轮不修改业务源码、版本号或CHANGELOG。A/B贡献事项450/453完成且专属guard精确释放。Leader仅在全部工作完成后释放自己的本轮guard；不触碰Open95/Close97及其它轮次槽位。
