@@ -18,7 +18,7 @@ const tmpRoot = ownTmp
 if (ownTmp) process.env.DSH_PAPER_WORKBENCH_DATA = tmpRoot
 
 const { createApi } = await import('../lib/index.js')
-const { createTools, parsePages } = await import('../lib/tools.js')
+const { createTools, parsePages, registerTools } = await import('../lib/tools.js')
 const { findPython } = await import('../lib/pdf.js')
 
 const api = createApi()
@@ -127,7 +127,72 @@ async function checkDocPageLimit() {
   check('paper_doc all 保留文档页数回退', all.isError === false && body(all).includes('STRUCTURE PAGE COUNT FALLBACK'))
 }
 
+async function checkNotesRequiredText() {
+  const store = await import('../lib/store.js')
+  const id = 'p-notes-required-text'
+  await store.addPaper({ id, title: 'Synthetic notes validation', pageCount: 2 })
+  const region = { page: 1, text: '', note: '区域批注', rects: [{ x: 10, y: 20, width: 30, height: 40 }], color: 'note' }
+  const seed = { highlights: [region], updatedAt: '2000-01-01T00:00:00.000Z' }
+  let saves = 0
+  const registered = new Map()
+  const disposers = registerTools({ tools: { register(tool) {
+    registered.set(tool.name, tool)
+    return () => registered.delete(tool.name)
+  } } }, { ...api, 'notes.save': async (args) => { saves++; return api['notes.save'](args) } })
+  const tool = registered.get('paper_notes')
+  const file = store.paperFile(id, 'notes.json')
+  try {
+    check('paper_notes 注册 schema 保留操作级可选 text', tool.parameters.required.join(',') === 'id' && tool.parameters.properties.text.type === 'string')
+    for (const [label, args] of [
+      ['漏传', {}], ['空串', { text: '' }], ['仅备注', { note: '不能替代正文' }],
+      ['undefined', { text: undefined }], ['null', { text: null }], ['零', { text: 0 }],
+      ['数字', { text: 42 }], ['布尔', { text: false }], ['对象', { text: {} }], ['数组', { text: ['quote'] }],
+    ]) {
+      await store.writeNotes(id, seed)
+      const before = await fsp.readFile(file)
+      const beforeStat = await fsp.stat(file, { bigint: true })
+      saves = 0
+      const result = await tool.execute({ id, action: 'add', ...args })
+      check('paper_notes add 拒绝' + label, result.isError === true && /add.*text/.test(body(result)), JSON.stringify(result))
+      check('paper_notes add ' + label + ' 不调用保存', saves === 0, 'saves=' + saves)
+      const after = await api['notes.get']({ id })
+      const afterStat = await fsp.stat(file, { bigint: true })
+      check('paper_notes add ' + label + ' 字节/内容/更新时间不变', before.equals(await fsp.readFile(file)) && JSON.stringify(after) === JSON.stringify(seed) && beforeStat.mtimeNs === afterStat.mtimeNs)
+    }
+    await store.writeNotes(id, seed)
+    for (const [label, text, note] of [
+      ['有效正文', '  中文摘录\n公式 x = y  ', '保留备注'],
+      ['省略备注', 'SECOND QUOTE', undefined],
+      ['空白串现行契约', ' \t\n', undefined],
+    ]) {
+      const before = await api['notes.get']({ id })
+      saves = 0
+      const result = await tool.execute({ id, action: 'add', text, page: 2, ...(note === undefined ? {} : { note }) })
+      const after = await api['notes.get']({ id })
+      const added = after.highlights.at(-1)
+      check('paper_notes add ' + label + ' 正常追加且保留原字面值', result.isError === false && saves === 1 && added.text === text && added.note === (note || '') && added.page === 2 && JSON.stringify(after.highlights.slice(0, -1)) === JSON.stringify(before.highlights))
+    }
+    const notes = await api['notes.get']({ id })
+    check('notes.save 仍允许无正文区域标注', JSON.stringify(notes.highlights[0]) === JSON.stringify(region))
+    for (const action of [undefined, 'list', 'list_annotations', 'list_study_notes']) {
+      const result = await tool.execute({ id, ...(action ? { action } : {}) })
+      check('paper_notes ' + (action || '默认 list') + ' 无需 text', result.isError === false)
+    }
+    const saved = await tool.execute({ id, action: 'save_study_note', title: '独立研读笔记', markdown: '- 无需 add 正文' })
+    const study = await api['studyNotes.list']({ id })
+    check('paper_notes save_study_note 无需 text', saved.isError === false && study.studyNotes.length === 1)
+    const deleted = await tool.execute({ id, action: 'delete_study_note', noteId: study.studyNotes[0].id })
+    check('paper_notes delete_study_note 无需 text', deleted.isError === false && (await api['studyNotes.list']({ id })).studyNotes.length === 0)
+    const missingId = await tool.execute({ id, action: 'delete_study_note' })
+    const unknown = await tool.execute({ id, action: 'unknown' })
+    check('paper_notes 保留其他 action 错误', missingId.isError === true && /noteId/.test(body(missingId)) && unknown.isError === true && /未知 action/.test(body(unknown)))
+  } finally {
+    for (const dispose of disposers) dispose()
+  }
+}
+
 async function main() {
+  await checkNotesRequiredText()
   await checkDocPageLimit()
   const sampleInfo = await resolveSamplePdf()
   const SAMPLE = sampleInfo.path

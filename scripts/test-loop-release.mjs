@@ -8,6 +8,8 @@ import { emptyState, recordCandidateGate } from './loop/v4.mjs'
 import { createReleaseClient, main as canonicalCli } from './release-candidate-cli.mjs'
 import * as rc from './release-candidate.mjs'
 
+// Native named lists declare their count; each row has a stable native ID.
+const nativeList = (field, rows) => ({ total_count: rows.length, [field]: rows.map((row, i) => ({ id: i + 1, ...row })) })
 const prodSha = 'a'.repeat(40), tree = 'b'.repeat(40), controller = 'c'.repeat(40)
 const start = Date.parse('2026-01-01T00:00:00Z'), end = start + 86400000
 const issuer = { repo: rc.REPO, workflow: rc.WORKFLOW, runId: 701, runAttempt: 1, sha: controller, operationKey: 'd'.repeat(64) }
@@ -59,8 +61,8 @@ function nativeFixture({ durable = mature, now = end, trustedKeys = trust, mutat
     }
     else if (/^commits\/[a-f0-9]{40}\/pulls\?/.test(route)) value = prs.filter(pr => pr.merge_commit_sha === route.split('/')[1])
     else if (/^pulls\/\d+$/.test(route)) value = prs.find(pr => pr.number === Number(route.split('/')[1]))
-    else if (route.startsWith('actions/workflows/ci.yml/runs?')) value = { workflow_runs: [{ id: 456, repository: { full_name: rc.REPO }, path: '.github/workflows/ci.yml', head_sha: prodSha, head_branch: 'prod', event: 'push', status: 'completed', conclusion: 'success' }] }
-    else if (route.startsWith('actions/runs/456/jobs?')) value = { jobs: checks.jobs.map(j => ({ ...j, head_sha: j.headSha })) }
+    else if (route.startsWith('actions/workflows/ci.yml/runs?')) value = nativeList('workflow_runs', [{ id: 456, repository: { full_name: rc.REPO }, path: '.github/workflows/ci.yml', head_sha: prodSha, head_branch: 'prod', event: 'push', status: 'completed', conclusion: 'success' }])
+    else if (route.startsWith('actions/runs/456/jobs?')) value = nativeList('jobs', checks.jobs.map(j => ({ ...j, head_sha: j.headSha })))
     else if (route.startsWith('git/ref/tags/v1.3.0-canary.1')) value = { ref: 'refs/tags/v1.3.0-canary.1', object: { type: 'commit', sha: prodSha } }
     else if (route.startsWith('releases?')) value = [stored]
     else if (route.startsWith('releases/77/assets?')) value = durable.events.map((event, i) => ({ id: i + 1, name: `e-${String(i + 1).padStart(6, '0')}-${rc.envelopeDigest(event)}.json`, size: Buffer.byteLength(JSON.stringify(event)) }))
@@ -117,8 +119,8 @@ test('canonical native seam refuses stale prod/tree, latest cancelled CI, incomp
   const mutations = [
     (route, value) => { if (route === 'git/ref/heads/prod') value.object.sha = '9'.repeat(40) },
     (route, value) => { if (route === `git/commits/${prodSha}`) value.tree.sha = '9'.repeat(40) },
-    (route, value) => { if (route.startsWith('actions/workflows/ci.yml/')) value.workflow_runs.push({ ...value.workflow_runs[0], id: 457, conclusion: 'cancelled' }) },
-    (route, value) => { if (route.startsWith('actions/runs/456/jobs?')) value.jobs.pop() },
+    (route, value) => { if (route.startsWith('actions/workflows/ci.yml/')) { value.workflow_runs.push({ ...value.workflow_runs[0], id: 457, conclusion: 'cancelled' }); value.total_count++ } },
+    (route, value) => { if (route.startsWith('actions/runs/456/jobs?')) { value.jobs.pop(); value.total_count-- } },
   ]
   for (const mutate of mutations) assert.throws(() => nativeFixture({ mutate }).client.verifyState(mature, 'stable'), /prod|tree|CI|success/)
   assert.throws(() => nativeFixture({ trustedKeys: {} }).client.verifyState(mature, 'stable'), /trust|可信/)
