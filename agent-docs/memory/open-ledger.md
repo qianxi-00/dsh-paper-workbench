@@ -1269,3 +1269,13 @@
 | 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
 | --- | --- | --- | --- | --- |
 | `search-online-tool-drops-provider-errors` | OPEN | [#193](https://github.com/qianxi-00/dsh-paper-workbench/issues/193) | 工具丢弃API来源诊断；全源不可用仍成功空数组，部分失败无提示；真实注册/API/渲染复现，真实DSH/公网未验 | 2026-12-09 |
+
+<!-- loop-open:open-20261209T0230Z -->
+
+## Open103 — open-20261209T0230Z（2026-12-09 02:30 +08:00）
+
+- **固定基线与专属执行**：`origin/dev@29e70b982cf63cf46f757c8ec183fe6c6d940950`，tree `fb421fbedca350e58f8949b1b2ed7e5dbd626c5d`。Leader chat `5ff4238d-5a37-4943-9105-cc4ff1cc634c`，父事项486；A新chat `799d70bd-be93-43cf-ab7c-6b64e8c32845`，B新chat `d1e54911-01c1-46c1-8104-39435b2e7422`。两路均按 `codex / xingchiapi/gpt-6.1-sol / xhigh` 启动，守卫峰值4/6，无嵌套代理；A/B guard均已释放并读回不存在。
+- **Open A — NO_NEW_FINDING**：`fingerprint=null`。核验检索分页及 arXiv Feed 的取消/超时边界：慢速合成 fetch 在 abort 后收到信号，聚合结果保留 cursor 并标记取消，但 HTTP 断连时服务端抑制该响应，前端按 AbortError 处理取消并丢弃旧响应，未发现用户可见的新问题。`node scripts/test-search-pagination.mjs` exit0；`node scripts/test-arxiv-feed.mjs` 35 PASS / 0 FAIL，exit0。固定源码副本232/232 Git blob与基线一致。未验证真实 DSH/浏览器、公网中断或其他子系统。
+- **Open B — NO_NEW_FINDING**：`fingerprint=null`。固定README仍将安装示例钉在 `dsh-paper-workbench@1.2.0`；精确查询解析为1.2.0，而当时 npm latest/GitHub正式版为1.3.1、源码package版本为1.3.2。按Open83既有结论，该示例是刻意固定版本，排除为重复。AI缺省模型提示与错误分支在固定副本验证，`node scripts/test-ai.mjs` 43 PASS / 0 FAIL，exit0。未调用真实模型或安装器。
+- **Leader去重与唯一建单**：全状态Issue 82张（31 OPEN、43 CLOSED带 `fixed-in-dev`、0 `needs-human`）；近期关闭修复、#78七项、#87、双分支ledger/LESSONS及指向dev的4个开放PR（#164/#166/#169/#173）均已核对。两路无独立候选，新增Issue 0、新fingerprint 0；LESSONS不变。
+- **滚动账本与边界**：仅向固定 `agent/loop-memory` 的本文件追加，保留原有内容；复用开放每日汇总PR [#173](https://github.com/qianxi-00/dsh-paper-workbench/pull/173)，不另建PR、不由Open合入dev。PR追加前head `5135e7a796804ac4f7040b2712a64e1eb92d0892` 的六项CI均成功；本轮新head须由Close队列重新核验QA/CI及merge-lock。结论仅覆盖Windows/Node24固定副本与隔离合成数据，不代表真实DSH、浏览器、模型或公网故障验收。
