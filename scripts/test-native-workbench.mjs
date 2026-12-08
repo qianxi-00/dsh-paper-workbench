@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
+import { SlotCore } from './fixtures/dsh-slot-core.mjs'
 
 const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
 const origin = 'http://paper.test'
@@ -8,6 +9,65 @@ const reader = { id: 'paper-a', title: 'Paper A', revision: 'r1', page: 1, secti
 const conversations = ['a', 'b'].map(id => ({ id, sessionId: 'session-' + id, title: id, paperIds: [reader.id] }))
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes }); return { promise, resolve } }
 const json = value => JSON.parse(JSON.stringify(value))
+
+// SlotRegistry.register owns each registration through the CALLER's effect;
+// inject nests a declaration effect. See official registry.ts:195-270,740-746
+// at the SHA pinned in dsh-slot-core.mjs. Only that Cordis ownership seam is modeled.
+function slotHost(mode) {
+  const core = new SlotCore(), top = [], stack = [], calls = [], failures = []
+  function effect(callback) {
+    const owned = []
+    let closed = false
+    const dispose = () => { if (closed) return; closed = true; for (const fn of [...owned].reverse()) fn() }
+    ;(stack.at(-1) || top).push(dispose)
+    stack.push(owned)
+    try { const result = callback(); if (typeof result === 'function') owned.push(result) }
+    catch (error) { dispose(); throw error }
+    finally { stack.pop() }
+    return dispose
+  }
+  const releaseShell = core.register({ name: 'root', children: {
+    main: { kind: 'keyed', scope: 'root' }, 'sidebar.panellist': { kind: 'list', scope: 'root' },
+  } }, function Shell() {})
+  let releaseCompetitor
+  const unsubscribe = core.subscribeDeclaration('paper-workbench.native', () => {
+    if (mode === 'occupied-native' && core.specDynamic('paper-workbench.native')) {
+      // A legitimate extension occupies the newly declared single slot. The
+      // subsequent collision is thrown by official SlotCore, never by this seam.
+      releaseCompetitor = core.register({ name: 'paper-workbench.native' }, function OtherExtension() {})
+    }
+  })
+  const slots = {
+    inject(key, callback) {
+      return effect(() => {
+        let active, epoch
+        const reconcile = () => {
+          const nextEpoch = core.declarationEpoch(key)
+          if (active && epoch === nextEpoch) return
+          active?.(); active = undefined
+          if (core.specDynamic(key)) { active = effect(callback); epoch = nextEpoch }
+        }
+        const unsubscribe = core.subscribeDeclaration(key, reconcile)
+        try { reconcile() } catch (error) { unsubscribe(); throw error }
+        return () => { unsubscribe(); active?.() }
+      })
+    },
+    register(spec, component) {
+      calls.push(spec.name + (spec.children ? '(children)' : ''))
+      // Separate compatibility control for an OLD host lacking children support.
+      if (mode === 'unsupported-children' && spec.children) throw new Error('Synthetic unsupported children')
+      try { return effect(() => core.register(spec, component)) }
+      catch (error) { failures.push(error.message); throw error }
+    },
+  }
+  return { core, calls, failures, slots, effect, dispose() {
+    for (const dispose of [...top].reverse()) dispose()
+    assert.equal(core.entriesOfSlot('main').length, 0)
+    assert.equal(core.entriesOfSlot('paper-workbench.native').length, 0)
+    assert.equal(core.entriesOfSlot('sidebar.panellist').length, 0)
+    unsubscribe(); releaseCompetitor?.(); releaseShell()
+  } }
+}
 
 // Execute the registered Workbench unchanged. Only hooks, DOM events, RPC and native Session bindings are doubled.
 async function fixture(options = {}) {
@@ -41,7 +101,7 @@ async function fixture(options = {}) {
     },
   }
   function SessionProvider() {}
-  const props = { SessionProvider, renderSlot() { return null } }
+  let props
   const list = json(conversations)
   let createdSeq = 0
   const scope = { available: true, reason: null }
@@ -118,10 +178,7 @@ async function fixture(options = {}) {
     uiWorkspace: { openSession(id) { openedSessions.push(id) } },
     ...(options.fileUpload ? { fileUpload: options.fileUpload(uploads) } : {}),
   }
-  const slots = {
-    inject(name, callback) { return callback() },
-    register(spec, component) { if (spec.name === 'main') Workbench = component; return () => {} },
-  }
+  const host = slotHost(options.slotMode)
   let exported
   const window = {
     location: { origin },
@@ -132,7 +189,12 @@ async function fixture(options = {}) {
     __ModuleLoader__: { load(definition) { exported = definition.factory(() => React) } },
   }
   vm.runInNewContext(source, { window, fetch, URL, File: globalThis.File, Blob: globalThis.Blob, btoa: globalThis.btoa, atob: globalThis.atob, console, ResizeObserver: class { observe() {} disconnect() {} } }, { filename: 'lib/client.js' })
-  exported.apply({ get: name => services[name], plugin: definition => definition.apply({ slots, effect: callback => callback() }) })
+  try { exported.apply({ get: name => services[name], plugin: definition => definition.apply(host) }) }
+  catch (error) { host.dispose(); throw error }
+  const main = host.core.entriesOfSlot('main')
+  assert.equal(main.length, 1, 'exactly one usable Workbench registration survives')
+  Workbench = main[0].component
+  props = main[0].children ? { SessionProvider, renderSlot() { return null } } : {}
   assert.equal(typeof Workbench, 'function', 'apply must register the real main Workbench')
   async function settle() {
     for (let turn = 0; turn < 24; turn++) {
@@ -168,10 +230,11 @@ async function fixture(options = {}) {
     if (disposed) return
     disposed = true
     for (const hook of hooks) hook?.cleanup?.()
+    host.dispose()
     await settle()
   }
   await settle()
-  return { messages, calls, references, prompts, submissions, inputState, draftWrites, openedSessions, uploads, SessionProvider, settle, receive, choose, ask, event, nodes, text, button, dispose,
+  return { host, messages, calls, references, prompts, submissions, inputState, draftWrites, openedSessions, uploads, SessionProvider, settle, receive, choose, ask, event, nodes, text, button, dispose,
     nativeState: () => messages.filter(item => item.data.type === 'native-state').at(-1)?.data,
     result: id => messages.findLast(item => item.data.type === 'paper-result' && item.data.requestId === id)?.data,
   }
@@ -181,8 +244,40 @@ let passed = 0
 async function check(name, run) { await run(); console.log('PASS  ' + name); passed++ }
 async function withFixture(options, run) { const f = await fixture(options); try { await run(f) } finally { await f.dispose() } }
 
+await check('occupied official native single slot preserves one reader and its precise diagnostic', async () => {
+  await withFixture({ slotMode: 'occupied-native' }, async f => {
+    assert.equal(f.host.failures.length, 1)
+    assert.match(f.host.failures[0], /single slot "paper-workbench.native" already has a registration/)
+    assert.deepEqual(f.host.calls, ['sidebar.panellist', 'main(children)', 'paper-workbench.native', 'main'])
+    assert.equal(f.nodes(node => node.type === 'iframe' && node.props.title === '论文工作台阅读器').length, 1)
+    assert.ok(f.text().includes(f.host.failures[0]), 'render the original native collision diagnostic')
+    assert.doesNotMatch(f.text(), /keyed slot "main"/)
+    assert.equal(f.nodes(node => node.type === f.SessionProvider).length, 0)
+    assert.equal(f.references.length, 0)
+    assert.equal(f.nativeState().available, false)
+    assert.equal(f.host.core.specDynamic('paper-workbench.native'), undefined)
+    assert.equal(f.host.core.entriesOfSlot('paper-workbench.native').length, 0)
+  })
+})
+
+await check('unsupported main children retain the existing reader fallback and report the actual guard', async () => {
+  await withFixture({ slotMode: 'unsupported-children' }, async f => {
+    assert.deepEqual(f.host.calls, ['sidebar.panellist', 'main(children)', 'main'])
+    assert.equal(f.nodes(node => node.type === 'iframe').length, 1)
+    assert.match(f.text(), /Synthetic unsupported children/)
+    assert.equal(f.references.length, 0)
+    assert.equal(f.nativeState().available, false)
+  })
+})
+
 await check('registered Workbench mounts the exact retained native SessionProvider', async () => {
   await withFixture({}, async f => {
+    assert.deepEqual(f.host.calls, ['sidebar.panellist', 'main(children)', 'paper-workbench.native'])
+    assert.equal(f.host.core.entriesOfSlot('paper-workbench.native').length, 1)
+    const native = f.host.core.entriesOfSlot('paper-workbench.native')[0].component
+    const nativeElement = native({ renderFactorySlot: (name, props) => ({ name, props }) })
+    assert.equal(nativeElement.name, 'conversation.content')
+    assert.equal(nativeElement.props.variant, 'embedded')
     assert.equal(f.references.length, 1)
     const provider = f.nodes(node => node.type === f.SessionProvider)[0]
     assert.ok(provider)

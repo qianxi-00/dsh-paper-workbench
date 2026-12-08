@@ -19,6 +19,7 @@ import {
   resolveSubscribedTopics,
   parseArxivAtom,
   searchArxiv,
+  searchOpenAlex,
   fetchArxivMeta,
   parseOpenAlexWorks,
   normalizeTitle,
@@ -183,6 +184,125 @@ await check('parseArxivAtom 与 parseOpenAlexWorks：保留精确日期、分类
   assert.equal(oaItems[0].venue, 'ICLR 2027')
   assert.equal(oaItems[1].arxivId, null)
   assert.equal(oaItems[1].abstract, 'KV cache compression.')
+})
+
+const openAlexMetadata = (item) => ({
+  title: item.title,
+  authors: item.authors,
+  venue: item.venue,
+  pdfUrl: item.pdfUrl,
+  url: item.url,
+})
+const malformedOpenAlexWork = (value) => ({
+  id: 'https://openalex.org/W99',
+  title: value,
+  display_name: value,
+  authorships: [{ author: { display_name: value } }],
+  primary_location: { source: { display_name: value }, pdf_url: value, landing_page_url: value },
+  host_venue: { display_name: value },
+  best_oa_location: { pdf_url: value, landing_page_url: value },
+})
+const emptyOpenAlexMetadata = {
+  title: null, authors: [], venue: null, pdfUrl: null, url: 'https://openalex.org/W99',
+}
+for (const [name, value] of [
+  ['对象', { unexpected: 'object' }], ['数组', ['unexpected']], ['数字', 42], ['布尔值', true],
+  ['null', null], ['缺失', undefined], ['空字符串', ''], ['空白字符串', ' \t '],
+]) {
+  await check('parseOpenAlexWorks：五个书目字段拒绝' + name, () => {
+    const work = malformedOpenAlexWork(value)
+    assert.deepEqual(openAlexMetadata(parseOpenAlexWorks({ results: [work] })[0]), emptyOpenAlexMetadata)
+    assert.deepEqual(openAlexMetadata(parseOpenAlexWorks(work)[0]), emptyOpenAlexMetadata)
+  })
+}
+
+await check('parseOpenAlexWorks：跳过畸形首选字段并保留合法备用来源与作者', () => {
+  const work = {
+    ...malformedOpenAlexWork({ unexpected: 'object' }),
+    display_name: '备用标题',
+    host_venue: { display_name: 'Legacy venue' },
+    primary_location: {
+      source: { display_name: {} },
+      pdf_url: 'https://example.invalid/primary.pdf',
+      landing_page_url: 'https://example.invalid/primary',
+    },
+    authorships: [null, {}, { author: null }, { author: { display_name: {} } },
+      { author: { display_name: '合法作者 α' } }, { author: { display_name: '' } }],
+  }
+  assert.deepEqual(openAlexMetadata(parseOpenAlexWorks(work)[0]), {
+    title: '备用标题', authors: ['合法作者 α'], venue: 'Legacy venue',
+    pdfUrl: 'https://example.invalid/primary.pdf', url: 'https://example.invalid/primary',
+  })
+})
+
+await check('parseOpenAlexWorks：合法文本与首选来源保持原值，URL逐级回退到DOI/ID', () => {
+  const work = {
+    id: 'https://openalex.org/W99', doi: 'https://doi.org/10.1000/control',
+    title: '  Legal title 中文 α  ', display_name: '备用标题',
+    authorships: [{ author: { display_name: '合法作者' } }],
+    host_venue: { display_name: 'Legacy venue' },
+    primary_location: {
+      source: { display_name: 'Primary venue' }, pdf_url: 'https://example.invalid/primary.pdf',
+      landing_page_url: 'https://example.invalid/primary',
+    },
+    best_oa_location: { pdf_url: 'https://example.invalid/best.pdf', landing_page_url: 'https://example.invalid/best' },
+  }
+  const [item] = parseOpenAlexWorks(work)
+  assert.deepEqual(openAlexMetadata(item), {
+    title: '  Legal title 中文 α  ', authors: ['合法作者'], venue: 'Primary venue',
+    pdfUrl: 'https://example.invalid/best.pdf', url: 'https://example.invalid/best',
+  })
+  assert.equal(item.id, 'W99')
+  assert.equal(item.doi, '10.1000/control')
+  delete work.best_oa_location
+  assert.equal(parseOpenAlexWorks(work)[0].pdfUrl, 'https://example.invalid/primary.pdf')
+  assert.equal(parseOpenAlexWorks(work)[0].url, 'https://example.invalid/primary')
+  delete work.primary_location
+  assert.equal(parseOpenAlexWorks(work)[0].pdfUrl, null)
+  assert.equal(parseOpenAlexWorks(work)[0].url, 'https://doi.org/10.1000/control')
+  work.doi = { unexpected: 'object' }
+  assert.equal(parseOpenAlexWorks(work)[0].url, 'https://openalex.org/W99')
+})
+
+await check('parseOpenAlexWorks：畸形envelope/identity不生成结果，合法标题不携带对象ID/DOI', () => {
+  for (const payload of [null, undefined, true, 42, 'work', [], {}, { results: null },
+    { results: {} }, { results: [null, true, [], {}, { id: {}, doi: {}, title: {} }] }]) {
+    assert.deepEqual(parseOpenAlexWorks(payload), [])
+  }
+  for (const value of [{ href: 'https://openalex.org/W99' }, ['W99'], 99, true]) {
+    const [item] = parseOpenAlexWorks({ id: value, doi: value, title: 'Legal title' })
+    assert.equal(item.id, null)
+    assert.equal(item.doi, null)
+    assert.deepEqual(openAlexMetadata(item), { title: 'Legal title', authors: [], venue: null, pdfUrl: null, url: null })
+  }
+  const [doiOnly] = parseOpenAlexWorks({ doi: 'https://doi.org/10.1000/control' })
+  assert.equal(doiOnly.doi, '10.1000/control')
+  assert.equal(doiOnly.title, null)
+})
+
+await check('parseOpenAlexWorks：缺失或非对象的可选容器保持空书目信息', () => {
+  for (const value of [undefined, null, 'unexpected', 42, true, [], {}]) {
+    const [item] = parseOpenAlexWorks({
+      id: 'https://openalex.org/W99', authorships: value,
+      primary_location: value, best_oa_location: value, host_venue: value,
+    })
+    assert.deepEqual(openAlexMetadata(item), emptyOpenAlexMetadata)
+  }
+})
+
+await check('OpenAlex在线搜索与latest feed共用类型归一化，同时保留合法结果', async () => {
+  const valid = { id: 'https://openalex.org/W100', title: '合法结果', publication_date: '2026-11-18' }
+  const fetchImpl = async () => new Response(JSON.stringify({ results: [malformedOpenAlexWork({}), valid] }), {
+    headers: { 'Content-Type': 'application/json' },
+  })
+  for (const result of [
+    await searchOpenAlex({ query: 'fixture', fetchImpl }),
+    await searchOpenAlexLatest({ keywords: 'fixture', now: '2026-11-19', fetchImpl }),
+  ]) {
+    assert.equal(result.items.length, 2)
+    assert.deepEqual(openAlexMetadata(result.items.find((item) => item.id === 'W99')), emptyOpenAlexMetadata)
+    assert.equal(result.items.find((item) => item.id === 'W100').title, '合法结果')
+  }
 })
 
 // 同一文本覆盖三条字段路径；预期值按 XML 文本/CDATA 规则手写，不复用解码器。

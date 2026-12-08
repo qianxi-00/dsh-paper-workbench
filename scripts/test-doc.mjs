@@ -2,7 +2,7 @@
  * lib/doc.js 自测：段落级文档模型。
  *
  * 全部跑在 os.tmpdir() 造的独立数据根下（DSH_PAPER_WORKBENCH_DATA），不写真实文献库；
- * 「真实库样例」只读复制 papers/<id>/ 的 text.json + meta.json 过来再跑 getDoc。
+ * 「真实库样例」只读复制 papers/<id>/ 的 text.json + meta.json 过来再跑 getDoc；强制合成时跳过。
  * 运行：node scripts/test-doc.mjs
  */
 import { execFileSync } from 'node:child_process'
@@ -559,10 +559,10 @@ async function main() {
   })
 
   // ============================================================== 9. 真实库样例
-  const REAL_ROOT = path.join(os.homedir(), '.dsh', 'paper-workbench', 'papers')
-  const samples = await findRealSamples(REAL_ROOT, 4)
+  const forceSynthSample = process.env.PB_FORCE_SYNTH_SAMPLE === '1'
+  const samples = forceSynthSample ? [] : await findRealSamples(path.join(os.homedir(), '.dsh', 'paper-workbench', 'papers'), 4)
   if (!samples.length) {
-    skip('真实库样例集成', '真实库里没有带 text.json 的论文，真实库不可用')
+    skip('真实库样例集成', forceSynthSample ? 'PB_FORCE_SYNTH_SAMPLE=1，跳过本机文库样例；合成 getDoc/PDF 断言继续执行' : '真实库里没有带 text.json 的论文，真实库不可用')
     skip('getDoc 缓存 / sha1 校验', '同上')
     skip('原生 TOC 的 section.page 与 outline.page', '同上')
   } else {
@@ -577,7 +577,7 @@ async function main() {
   await check('text.json 缺失时 getDoc 自己抽 PDF 文本层', async () => {
     const realPdf = 'G:\\笔记\\LLM知识体系论文\\加速训练\\FlashAttention.pdf'
     const copy = path.join(tmpRoot, 'autoextract.pdf')
-    let useSynth = process.env.PB_FORCE_SYNTH_SAMPLE === '1'
+    let useSynth = forceSynthSample
     if (!useSynth) {
       try {
         await fsp.access(realPdf)

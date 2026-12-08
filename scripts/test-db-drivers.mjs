@@ -24,8 +24,8 @@ process.env.DSH_PAPER_WORKBENCH_DATA = path.join(tmpRoot, 'data')
 process.env.PB_DB_PATH = path.join(tmpRoot, 'source.db')
 
 const dbMod = await import('../lib/db.js')
-const { createPgClient } = await import('../lib/db-pg.js')
-const { createMysqlClient } = await import('../lib/db-mysql.js')
+const { createPgClient, PgPool } = await import('../lib/db-pg.js')
+const { createMysqlClient, MysqlPool } = await import('../lib/db-mysql.js')
 const { createDbBackend, validateTablePrefix } = await import('../lib/db-backend.js')
 
 let passed = 0
@@ -1153,7 +1153,251 @@ function startMockMysqlServer({
 
 /* ================================================================== 测试套件 */
 
+function deferred() {
+  let resolve
+  const promise = new Promise((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+async function withFakePools(run) {
+  const pools = new Map()
+  const originals = []
+  const hooks = {}
+  for (const [Type, driver] of [[PgPool, 'postgres'], [MysqlPool, 'mysql']]) {
+    const state = (pool) => {
+      if (!pools.has(pool)) pools.set(pool, { driver, closeCalls: 0, ddlCalls: 0 })
+      return pools.get(pool)
+    }
+    const methods = {
+      async ping() { state(this); return { ok: true } },
+      async query() { state(this); return { rows: [{ n: 0 }] } },
+      async simpleQuery() {
+        const s = state(this)
+        s.ddlCalls += 1
+        await hooks.ddl?.(s)
+        return { rows: [] }
+      },
+      async close() {
+        const s = state(this)
+        s.closeCalls += 1
+        await hooks.close?.(s)
+        return true
+      },
+    }
+    for (const [name, method] of Object.entries(methods)) {
+      originals.push([Type.prototype, name, Type.prototype[name]])
+      Type.prototype[name] = method
+    }
+  }
+  try {
+    await run({ pools, hooks })
+  } finally {
+    for (const [proto, name, method] of originals) proto[name] = method
+  }
+}
+
+async function testAdapterLifecycle() {
+  for (const [from, to] of [['postgres', 'mysql'], ['mysql', 'postgres']]) {
+    for (const concurrent of [false, true]) {
+      await check(`${from} -> ${to} ${concurrent ? '并发' : '顺序'}切换：所有已使用池恰好关闭一次`, () => withFakePools(async ({ pools }) => {
+        let driver = from
+        const backend = createDbBackend({ getConfig: () => ({ database: { driver } }), sqliteModule: {} })
+        try {
+          ok((await backend.info()).healthy)
+          driver = to
+          const results = concurrent
+            ? await Promise.all([backend.info(), backend.info()])
+            : [await backend.info(), await backend.info()]
+          ok(results.every((r) => r.healthy && r.driver === to))
+          await backend.close()
+          eq([...pools.values()].map((p) => ({ driver: p.driver, closeCalls: p.closeCalls })), [
+            { driver: from, closeCalls: 1 }, { driver: to, closeCalls: 1 },
+          ])
+          eq(await backend.close(), false)
+        } finally {
+          await backend.close()
+        }
+      }))
+    }
+  }
+
+  await check('同配置并发冷初始化及驱动别名复用同一个池', () => withFakePools(async ({ pools }) => {
+    let driver = 'pg'
+    const backend = createDbBackend({ getConfig: () => ({ database: { driver } }) })
+    try {
+      const results = await Promise.all([backend.info(), backend.info(), backend.info()])
+      ok(results.every((r) => r.healthy && r.driver === 'postgres'))
+      driver = 'postgresql'
+      await backend.info()
+      eq(pools.size, 1)
+      await backend.close()
+      eq([...pools.values()][0].closeCalls, 1)
+    } finally { await backend.close() }
+  }))
+
+  await check('切换等待中保持目标配置身份，close 排在切换之后且不遗留池', () => withFakePools(async ({ pools, hooks }) => {
+    let cfg = { driver: 'postgres', database: 'source' }
+    const backend = createDbBackend({ getConfig: () => ({ database: cfg }) })
+    const entered = deferred()
+    const release = deferred()
+    try {
+      await backend.info()
+      hooks.close = async (s) => {
+        if (s.driver === 'postgres') { entered.resolve(); await release.promise }
+      }
+      cfg = { driver: 'mysql', database: 'first_target' }
+      const switching = backend.info()
+      await entered.promise
+      cfg = { driver: 'mysql', database: 'second_target' }
+      const next = backend.info()
+      const closing = backend.close()
+      release.resolve()
+      const results = await Promise.all([switching, next, closing])
+      eq(results[0].details.database, 'first_target')
+      eq(results[1].details.database, 'second_target')
+      eq([...pools.values()].map((s) => s.closeCalls), [1, 1, 1])
+      eq(await backend.close(), false)
+    } finally { release.resolve(); await backend.close() }
+  }))
+
+  await check('排队请求保留调用时的目标配置，配置拒绝不会成为未处理 rejection', () => withFakePools(async ({ pools, hooks }) => {
+    let cfg = { driver: 'postgres' }
+    let configError
+    const backend = createDbBackend({ getConfig: () => {
+      if (configError) return Promise.reject(configError)
+      return { database: cfg }
+    } })
+    const entered = deferred()
+    const release = deferred()
+    const unhandled = []
+    const record = (error) => unhandled.push(error)
+    process.on('unhandledRejection', record)
+    try {
+      await backend.info()
+      hooks.close = async (s) => {
+        if (s.driver === 'postgres') { entered.resolve(); await release.promise }
+      }
+      const closing = backend.close()
+      await entered.promise
+      cfg = { driver: 'mysql', database: 'queued_first' }
+      const first = backend.info()
+      configError = new Error('queued config rejection')
+      const bad = backend.info().then(() => null, (error) => error)
+      configError = null
+      cfg = { driver: 'mysql', database: 'queued_second' }
+      const second = backend.info()
+      await new Promise((done) => setImmediate(done))
+      eq(unhandled, [])
+      release.resolve()
+      await closing
+      eq((await first).details.database, 'queued_first')
+      eq((await bad).message, 'queued config rejection')
+      eq((await second).details.database, 'queued_second')
+      await backend.close()
+      eq([...pools.values()].map((s) => s.closeCalls), [1, 1, 1])
+    } finally {
+      release.resolve()
+      await backend.close()
+      process.off('unhandledRejection', record)
+    }
+  }))
+
+  await check('close 等待已入队的异步配置读取，关闭后仍可重新启用', () => withFakePools(async ({ pools }) => {
+    const entered = deferred()
+    const release = deferred()
+    const backend = createDbBackend({ getConfig: async () => {
+      entered.resolve()
+      await release.promise
+      return { database: { driver: 'postgres' } }
+    } })
+    try {
+      const pending = backend.info()
+      await entered.promise
+      const closing = backend.close()
+      release.resolve()
+      await Promise.all([pending, closing])
+      eq([...pools.values()].map((s) => s.closeCalls), [1])
+      ok((await backend.info()).healthy)
+      await backend.close()
+      eq([...pools.values()].map((s) => s.closeCalls), [1, 1])
+    } finally { release.resolve(); await backend.close() }
+  }))
+
+  await check('生命周期队列失败恢复：配置读取/非法配置/关闭失败原样拒绝并保留池所有权', () => withFakePools(async ({ pools, hooks }) => {
+    let cfg = { driver: 'postgres' }
+    let readError
+    const backend = createDbBackend({ getConfig: async () => {
+      if (readError) throw readError
+      return { database: cfg }
+    } })
+    async function rejectsWith(fn, expected) {
+      let caught
+      try { await fn() } catch (error) { caught = error }
+      ok(caught && (expected instanceof Error ? caught === expected : expected.test(caught.message)), '应保留原始错误')
+    }
+    try {
+      readError = new Error('fake config read failure')
+      await rejectsWith(() => backend.info(), readError)
+      readError = null
+      for (const bad of [{ driver: 'invalid' }, { driver: 'mysql', port: -1 }, { driver: 'mysql', tablePrefix: 'bad-prefix' }]) {
+        cfg = bad
+        await rejectsWith(() => backend.info(), /不支持|不合法/)
+        eq(pools.size, 0)
+      }
+      cfg = { driver: 'postgres' }
+      await backend.info()
+      const closeError = new Error('fake pool close failure')
+      hooks.close = async () => { throw closeError }
+      cfg = { driver: 'mysql' }
+      await rejectsWith(() => backend.info(), closeError)
+      eq(pools.size, 1, '关闭失败不能发布新池')
+      await rejectsWith(() => backend.close(), closeError)
+      hooks.close = null
+      await backend.info()
+      eq([...pools.values()].map((s) => s.closeCalls), [3, 0], '旧池在成功重试后才可丢弃')
+      await backend.close()
+      eq([...pools.values()].map((s) => s.closeCalls), [3, 1])
+    } finally { hooks.close = null; await backend.close() }
+  }))
+
+  for (const driver of ['postgres', 'mysql']) {
+    await check(`${driver} DDL 失败可重试并清理原池`, () => withFakePools(async ({ pools, hooks }) => {
+      const backend = createDbBackend({ getConfig: () => ({ database: { driver } }) })
+      const ddlError = new Error('fake DDL failure')
+      hooks.ddl = async () => { throw ddlError }
+      try {
+        let caught
+        try { await backend.ensureSchema() } catch (error) { caught = error }
+        ok(caught === ddlError)
+        hooks.ddl = null
+        await backend.ensureSchema()
+        eq(pools.size, 1)
+        ok([...pools.values()][0].ddlCalls > 1)
+        await backend.close()
+        eq([...pools.values()][0].closeCalls, 1)
+      } finally { await backend.close() }
+    }))
+  }
+
+  await check('fake SQLite 并发解析、关闭幂等与重新启用', async () => {
+    let closed = 0
+    const backend = createDbBackend({ sqliteModule: {
+      dbInfo: () => ({ engine: 'json', path: 'fake-only' }),
+      extendedCounts: () => ({}),
+      closeDb: () => { closed += 1; return true },
+    } })
+    const infos = await Promise.all([backend.info(), backend.info()])
+    ok(infos.every((r) => r.driver === 'sqlite' && r.healthy))
+    eq(await backend.close(), true)
+    eq(await backend.close(), false)
+    await backend.info()
+    await backend.close()
+    eq(closed, 2)
+  })
+}
+
 async function main() {
+  await testAdapterLifecycle()
   const pgSecret = 'pg_S3cr3t_P@ss!'
   const mySecret = 'my_S3cr3t_P@ss!'
 
