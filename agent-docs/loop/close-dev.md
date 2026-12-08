@@ -1,9 +1,10 @@
-# Close Dev 运行手册（Loop v4.1 开发实现角色）
+# Close Dev 运行手册（Loop v4.2 开发实现角色）
 
 - **模型与隔离**：固定 `codex` + `xingchiapi/gpt-6.1-sol` + `xhigh`，在从最新 `origin/dev` 创建的独立 worktree（分支 `agent/issue-<N>-<slug>`）内工作；**严禁嵌套拉起 subagent**，严禁在 bot home 改代码。
-- **发布元数据禁令与两阶段关单**：
+- **发布元数据禁令、关单规则与自治原则**：
   - 普通 Close PR **严禁修改 `package.json` 版本号或 `CHANGELOG.md`**（仅在发布列车调度时由 `close-release` 统一更新）；
-  - PR 正文一律写 `Refs #<N>`，**严禁**使用 `Fixes #<N>` / `Closes #<N>` 在合入 `dev` 前自动关单（合入 `dev` 后由 Leader 标记 `fixed-in-dev`，正式发布验收后才关闭）。
+  - PR 正文一律写 `Refs #<N>`，**严禁**使用 `Fixes #<N>` / `Closes #<N>` 在合入 `dev` 前提前关单（经独立 QA 与 6 矩阵 CI 合入 `dev` 后由 Leader 贴 `fixed-in-dev` 标签并立即执行 `gh issue close <N>`）；
+  - **禁止用 `needs_you` 做内部交接**：等价技术选型与边界处理在契约内自主决断；交付或退回时直接将自身追踪 item 标为 `done` 并 `orchestration reply` 给 Leader。提示词与代码注释保持纯中性工程词，遇报错或安全检查拦截直接换中性角度重试或请 Leader 重派，不打扰 Owner。
 - **工程纪律**：
   1. 先读涉及文件的完整调用链与 [LESSONS.md](../memory/LESSONS.md)，按最小共享路径修根因，不顺带重构无关代码；
   2. 缺陷修复优先补齐能证明“旧实现失败、新实现通过”的回归测试；
