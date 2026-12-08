@@ -1183,3 +1183,22 @@
 - **账本与教训**：只追加本滚动账本，保留本轮开始后Open95/96已有内容；不改LESSONS.md。最近合入的日更账本PR #158为2026-12-06T10:28Z，已超过24h，复用唯一开放[#173](https://github.com/qianxi-00/dsh-paper-workbench/pull/173)，不新建PR。Open94追加会推进PR173 head，需Close队列对最新head重新执行独立QA、六项CI与merge-lock；现有旧head验证不适用。
 - **证据、失败记录与边界**：A完整报告和B报告均列明可复跑入口、原始输出、去重和未验范围。B证据484个文件逐项字节/SHA256归档通过，ZIP SHA256 `8338f46a9e787e702405e50814832242ecb981804312d5c44e810b987ba2ceaa`；A ZIP SHA256 `c9d34ff362493f95f1fcee13f738287b7233bccacf1b0e801b1154bd30b807db`。未验真实浏览器/DSH宿主、真实模型、外部服务、真实磁盘故障、跨平台及完整npm/CI。证据总览与复核在 `C:/Users/15146/loop/dsh-paper-workbench/open94-leader-6a160fea/`。
 - **工作区与守卫**：主checkout在轮末检查干净，HEAD `564da282fe66aec80776846fece5e7f898900dc3`；本轮不修改业务源码、版本号或CHANGELOG。A/B贡献事项450/453完成且专属guard精确释放。Leader仅在全部工作完成后释放自己的本轮guard；不触碰Open95/Close97及其它轮次槽位。
+
+
+<!-- loop-open:open-20261208T0130Z -->
+
+## 2026-12-08 09:30 +08 Open95 · 1 NEW_FINDING / 1 NO_NEW_FINDING / Issue #188
+
+| Fingerprint | 状态 | 关联 | 直接证据与范围 |
+| --- | --- | --- | --- |
+| `reader-search-next-hit-leaves-overlay-active-row-stale` | REPORTED / P2 | [#188](https://github.com/qianxi-00/dsh-paper-workbench/issues/188) | 对照阅读视图点击文内搜索“下一处”后，内存 active=1、第二段已滚动定位，浮层仍高亮索引0并显示1/2。原 app.js + DOM/VM，2 PASS / 1 FAIL / 0 SKIP / 0最终fixtureErrors，exit1；唯一失败为产品行为。失败用合成命中列表进入原按钮链路，首次真实搜索响应、上一处和标题/原文页分支未动态验证。 |
+
+- **固定基线与身份**：round `open-20261208T0130Z`，Leader chat `86edc53f-8006-4283-a71c-cfae955cac62`，父事项452；两路使用唯一 `dev@0527b97832f0be8dada6d0cf6f657f5900371625`、tree `2b0ee8e035c5282fca5dfaca8c14b0d25e557d34` 的仓外归档。A chat `d016009c-a200-4a6c-8a12-c5d6f7ab9f0e`、正式 question `msg_142cf6558279`；B chat `7be7e7ad-bb1f-45ef-abd5-1688d45465ea`、正式 question `msg_4a7a5c8c06b7`。实际预检/正式 turn_context 为指定 `codex / xingchiapi/gpt-6.1-sol / xhigh`，A第6/23行、B第6/21行，取证在本轮 launch-proof.json 与 dispatch-proof.json。
+- **容量与恢复记录**：Leader初入5/6，快照期间其他轮次释放后复核3/6，A/B各预留一槽成功，派发5/6；因此初始容量延期判断被实时容量取代，两路实际均执行。Orca曾短暂 runtime_unavailable，并发出未回邮通知；运行时恢复后原生agent list/read仍确认原会话working，保留原执行者，在同chat补发完成交卷指令，不创建重复会话、不增加槽位或嵌套subagent。没有因此把未完成片段记为发现或通过。
+- **A · NO_NEW_FINDING / fingerprint=null**：真实固定 createApi→library.update/list→store.updateMeta/listPapers，对合成论文分类新增、并发移入/改名、单篇改名、清空派生计数及新Node进程冷读做有限核验。分类5 PASS，加原test-store 33 PASS，规范复跑合计38 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors；runner、暖进程、store进程与冷读均exit0。重跑只补齐stdout/stderr，不重复累计。没有验证独立分类实体CRUD，不将既有#103提交一致性或#179/B迟到列表回包换名再报。
+- **B · NEW_FINDING**：原 `assets/app/app.js:7303-7308` 按钮调用 `gotoSearchHit`，`:7230-7233` 更新active，`:7252-7257`仅滚动并flash正文节点；浮层active行和计数依赖renderSearchOverlay，导航未同步可见状态。`search-check.final.stdout` 直接观测stateActive=1、visibleActiveIndex=0、meta=1/2、secondParagraphScrolled=true；关闭、清空、重开、Ctrl+F/Escape对照通过。早期路径、跨VM数组比较和自动关闭预期错误均单列保留，不计为产品失败。动态失败只运行下一处；上一处共享代码是静态依据，真实search.doc响应链和其他分支在Issue中列为独立验收要求，未冒充完整验收。
+- **源码与证据核证**：Leader独立复算A的379份文件bytes/SHA256及231个固定blob，零差异；A清单SHA256为`90f4e1e9de9a4e9016ebbd06fc0d22da4482924ed122d493db26b6cbefb2cf6d`。B全部231个blob与固定Git树一致，8份Orca交付附件与原件逐字节一致；Bot的evidence-manifest.json是交付索引，Leader另封836份文件/24,267,047字节的SHA256清单，其SHA256为`5d57f78223ca4e3e42dfdbd001ed761de0a9e9314b9c2aecac44fb9cdaa4dfc0`。未由Leader代跑业务或完整测试。
+- **全量去重与唯一建单**：Leader刷新78张全状态业务Issue（30OPEN、40CLOSED/fixed-in-dev、0needs-human）、9张开放PR（8张指向dev）、87条Issue评论，读取开放PR正文和文件、固定/最新dev及最新agent/loop-memory账本与LESSONS，含#78七项、关闭#87、#121/#122、#126/#156/#170/#177及新增#187。#121/B是同篇查询旧回包覆盖，本项为顺序导航可见反馈，不同根因；唯一改app.js的开放PR163只改OCR设置草稿。仅建Issue188，正文含完整原探针、直接观测、去重边界与验收要求；精确URL、全文及bug标签读回一致，v4指纹已原子绑定188，不登记A的占位指纹。
+- **最新dev与教训**：收口远端dev已为`3276d4bb731405e1d21c5125a8d8df931af15019`，新增表格质量修复、相关夹具与LESSONS；app.js相对固定基线无差异，不将动态结论改绑新SHA。两分支LESSONS明确Seen记录分别39/31条，最高2，无Seen>=3晋升项；本轮不修改LESSONS、业务代码、版本号或CHANGELOG。主checkout始终干净，实际HEAD前移不作为本轮测试源码。
+- **账本、每日汇总与收口**：仅向固定`agent/loop-memory`追加本轮记录，以最新远端文件blob SHA比较更新并核验历史完整前缀和远端全文，保留Open94/Open96等并发追加。最近合入每日账本PR158为2026-12-06T10:28:00Z，超过24h；复用唯一开放每日PR173，不新建PR。新head须由Close按实时队列重新同步dev、独立QA、六项CI和merge-lock，旧head验证不适用，不建立跨chat前序等待链。A/B贡献455/454均Done，唯一A/B守卫各自精确释放；Leader在远端账本核验后仅释放本轮自身槽并完成父事项，不触碰其他guard/claim/checkpoint/锁或工作区。
+- **证据与未验范围**：完整报告/原脚本/原始结果分别位于`C:/Users/15146/loop/dsh-paper-workbench/open-20261208T0130Z/a/REPORT.md`、`b/REPORT.md`；Leader审计、Issue读回及账本同步证据在同轮根目录并附父事项452。A可复跑`a/run.mjs`，B完整`b/search-check.mjs`同时已放入Issue188。仅Windows/Node24与合成存储/DOM/VM；未验真实浏览器/DSH、真实用户库/PDF、实际视觉滚动、外部数据库、真实OS故障、强杀或跨进程同时写入、跨平台及完整npm/CI。Open95调研结束不代表Issue188已修复。
