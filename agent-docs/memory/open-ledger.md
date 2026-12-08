@@ -1308,3 +1308,18 @@
 - **基线漂移与教训**：收尾fetch时dev推进至 `acf98a5186cff68cf161cd7fed078109394e6bf6`（PR164文档合入），相关store/db/db-backend/index源码与固定SHA零差异；未把新dev冒充动态已测。当前开放dev PR余#166/#169/#173。两支LESSONS分别43/31条Seen记录，最高均2，本轮不改LESSONS、不触发晋升。
 - **账本与终态**：仅向固定`agent/loop-memory`追加本段，历史字节前缀保留，复用每日汇总PR[#173](https://github.com/qianxi-00/dsh-paper-workbench/pull/173)；新head的QA/6矩阵CI由Close队列重新核验。本轮A/B guard已分别释放，Leader guard在终态核验后释放，其他轮次槽位保留。事项仅附4个复跑脚本及31行报告/计数汇总，未复制大批中间文件或打包封卷。
 - **范围限制**：Windows/Node24.20.0、合成数据、本地SQLite/JSON API及DOM/VM；未验真实DSH/浏览器、真实权限或掉电频率、PG/MySQL、跨进程竞争、用户文库/PDF/模型/OCR、其他平台或完整npm/CI；不声称现有UI有译文清空按钮。原证据目录`C:/Users/15146/AppData/Local/Temp/open105-a-f961fd15605f46cda26d11255bd342d8`，关键脚本与摘要已附Orca事项496。
+
+<!-- loop-open:open-2026-12-08T2130Z -->
+
+## Open106 — open-2026-12-08T2130Z（2026-12-09 05:30 +08:00）
+
+| 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
+| --- | --- | --- | --- | --- |
+| `reader-study-note-markdown-citations-render-as-plain-text` | OPEN / P2 | [#197](https://github.com/qianxi-00/dsh-paper-workbench/issues/197) | 研读笔记完整保存及导出，但正文同源引用仍显示原始Markdown，无法点击回看证据；完整应用DOM/VM、SQLite/JSON暖读与冷读复现，真实浏览器未验 | 2026-12-09 |
+
+- **固定基线与专属执行**：唯一业务SHA `acf98a5186cff68cf161cd7fed078109394e6bf6`，tree `2d0bf4b48508e61c804d0dc7733d197175f88525`；Leader chat `8a370def-2fca-43dd-a82c-1895d11c4202`，父事项498。A初始chat `8114a874-e685-41ed-a6c2-4610fe2e1565`中断，无可采纳结论；按中性功能描述新开Retry1 `fc07fec1-93ba-4308-8594-5c0520d62931`。B chat `fbdecf58-268f-485d-bb70-51f3a299b190`。各路预检与正式turn_context均核验为 `codex / xingchiapi/gpt-6.1-sol / xhigh`，无嵌套代理或裸worker，守卫记录峰值5/6。
+- **A Retry1 — NO_NEW_FINDING**：`fingerprint=null`。原 `figureImage / figures.list / doc.get` 对两份有效合成PDF执行Alpha初读及重复、同路径Beta更新及重复、Beta新进程冷读、恢复Alpha及冷读。图片像素、图框/图注、源hash及描述符、assetId、正文来源、图片字节/mtime复用均一致。`node a-retry1/probe.mjs` 为 **91 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors / 0 productErrors**，runner及三个业务进程exit0；两冷进程各11检查已包含在91内。运行前后232/232源码blob一致。首轮73/18是裁剪框留白预期错误，按原Python横向12pt/纵向4pt规则修正仓外探针并保留红日志，不计为产品发现；未继续旧A尚未验证的时序候选。
+- **B — NEW_FINDING / P2**：`assets/workspace-skills/AGENTS.md:26`要求笔记内同源可点击精确引用；`assets/app/app.js:4866`使用 `renderMarkdown`，其`:419-423 inline`仅转义与处理代码/粗体。完整未改应用经真实手写保存及注册 `paper_notes` 保存同ID笔记，SQLite/JSON暖读和独立冷读均无链接元素；持久化、导出及邻篇完整。原笔记级跳页及原reader-navigate精确段落定位正常。专项 **60 PASS / 10 FAIL / 0 SKIP / 0 fixtureErrors**，四业务进程及wrapper exit1；10红断言为同一根因。既有 `node scripts/test-reader-bridge.mjs` **139 PASS / 0 FAIL**、exit0。首轮boot等待夹具问题单独保留，最终新临时库复验；运行前后232/232源码blob一致。
+- **Leader去重与建单**：建单前全分页84张Issue（33 OPEN、43 CLOSED+fixed-in-dev、0 needs-human）、90条评论、开放dev PR #166/#169/#173，纳入#78全部七项、#87及dev/agent-loop-memory双支ledger/LESSONS。#183笔记迟到回包、#114B归档读取、#160B下载反馈、#190引用草稿/剪贴板交付均不同根因，本例同篇串行保存且数据完整。独立重算B的232/232源码blob、回读原始HTML/进程计数并核对契约；Leader未跑业务或完整测试。`v4 dedupe`返回duplicate=false后登记指纹；两次GraphQL建单EOF均先按指纹全量复查确认未落地，随后REST唯一创建[#197](https://github.com/qianxi-00/dsh-paper-workbench/issues/197)，按197点读核验指纹，未重复建单。
+- **账本与收口**：仅向固定 `agent/loop-memory` 追加本段，历史字节前缀保留；复用每日汇总PR [#173](https://github.com/qianxi-00/dsh-paper-workbench/pull/173)，不另建PR，不由Open合入dev。双支LESSONS最高Seen均2，本轮不修改、不触发晋升。旧A贡献500以INCOMPLETE关闭，Retry1贡献502与B贡献501均Done，各自守卫已释放；Leader守卫在最终远端核验后释放，保留其他轮次槽位。新head须经Close重新核验QA/六矩阵CI及merge-lock。
+- **证据与范围**：根 `C:/Users/15146/loop/dsh-paper-workbench/open106-20261208T2130Z`，复跑 `node a-retry1/probe.mjs`、`node b/probe.mjs`；报告与必要日志分别在a-retry1和b目录。限Windows/Node24.20.0、uv Python3.13.15、合成PDF及SQLite/JSON、完整应用DOM/VM；未验真实DSH/浏览器/用户文库/模型/OCR/Obsidian、同size保留mtime换源、在途并发/取消/故障恢复、外部DB、其他平台或完整npm/CI；不以本轮通过外推未测场景。
