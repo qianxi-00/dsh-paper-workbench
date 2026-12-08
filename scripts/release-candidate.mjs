@@ -21,7 +21,10 @@ export const TRUSTED_MAIN_CONTROLLER_PATHS = Object.freeze([
   'scripts/release-candidate-cli.mjs',
   'scripts/test-release-safety.mjs',
 ])
-export const MAIN_SYNC_BRANCH_RE = /^agent\/release-main-sync-[a-z0-9._-]+$/
+// Existing lower-case suffixes stay valid. Historical basic ISO timestamps may
+// use one capital T, only between the date and UTC clock at the suffix's end.
+export const MAIN_SYNC_BRANCH_RE = /^agent\/release-main-sync-(?:[a-z0-9._-]+|[a-z0-9._-]*\d{8}T\d{4}(?:\d{2})?z)$/
+export const isMainSyncBranch = ref => typeof ref === 'string' && MAIN_SYNC_BRANCH_RE.test(ref)
 const sha = /^[a-f0-9]{40}$/
 const sri = /^sha512-[A-Za-z0-9+/]{86}==$/
 const fail = message => { throw new Error(message) }
@@ -39,7 +42,7 @@ export const packageIntegrity = data => 'sha512-' + createHash('sha512').update(
 // Runtime persists operationId and this entire request before dispatch. The
 // native run-name binds every input; it is reconciliation data, never authority.
 export function dispatchIdentity(input) {
-  const allowed = new Set(['schemaVersion', 'protocol', 'operationId', 'phase', 'ref', 'candidate', 'qaRun', 'canaryNumber', 'operationKey', 'marker'])
+  const allowed = new Set(['schemaVersion', 'protocol', 'operationId', 'phase', 'ref', 'candidate', 'qaRun', 'canaryNumber', 'operationKey', 'marker', 'recovery'])
   need(input && Object.keys(input).every(k => allowed.has(k)), 'unknown dispatch operation field')
   need(['operationId', 'phase', 'ref'].every(key => typeof input[key] === 'string') && ['candidate', 'qaRun', 'canaryNumber'].every(key => input[key] === undefined || typeof input[key] === 'string'), 'dispatch tuple fields must be strings')
   const tuple = { operationId: input.operationId, phase: input.phase, ref: input.ref, candidate: input.candidate || '', qaRun: input.qaRun || '', canaryNumber: input.canaryNumber || '' }
@@ -48,6 +51,15 @@ export function dispatchIdentity(input) {
   if (tuple.phase === 'qa') need(!tuple.candidate && !tuple.qaRun && !tuple.canaryNumber, 'QA dispatch inputs conflict')
   else if (tuple.phase === 'canary') need(!tuple.candidate && /^[1-9]\d*$/.test(tuple.qaRun) && /^(0|[1-9]\d*)$/.test(tuple.canaryNumber), 'canary dispatch inputs conflict')
   else need(/^\d+\.\d+\.\d+-canary\.(0|[1-9]\d*)$/.test(tuple.candidate) && !tuple.qaRun && !tuple.canaryNumber, 'candidate dispatch inputs conflict')
+  if (input.recovery !== undefined && input.recovery !== '') {
+    const recovery = typeof input.recovery === 'string' ? JSON.parse(input.recovery) : input.recovery
+    need(tuple.phase === 'verify-close' && recovery?.schemaVersion === 1 && sha.test(recovery.controllerSha || '') && /^[a-f0-9]{64}$/.test(recovery.failed?.requestDigest || '') && Number.isSafeInteger(recovery.failed?.runId) && Number.isSafeInteger(recovery.failed?.runAttempt) && recovery.failed.runId > 0 && recovery.failed.runAttempt > 0 && sha.test(recovery.failed?.workflowSha || '') && Number.isFinite(Date.parse(recovery.failed?.notBefore)), 'invalid explicit close recovery')
+    need(recovery.failed.request?.recovery === undefined && recovery.failed.request?.phase === 'verify-close', 'recovery must bind an original close request')
+    const old = dispatchIdentity(recovery.failed.request)
+    need(canonical(old) === canonical(recovery.failed.request) && old.operationId !== tuple.operationId && old.ref === tuple.ref && old.candidate === tuple.candidate && recovery.failed.workflowSha !== recovery.controllerSha, 'recovery old/new identity conflict')
+    need(recovery.frozen?.prodSha === tuple.ref && recovery.frozen?.canaryVersion === tuple.candidate && /^[a-f0-9]{64}$/.test(recovery.frozen?.candidateId || '') && sha.test(recovery.frozen?.testedTree || '') && Array.isArray(recovery.frozen?.eventDigests) && recovery.frozen.eventDigests.length > 0, 'recovery frozen candidate mismatch')
+    tuple.recovery = recovery
+  }
   const operationKey = digest({ protocol: PROTOCOL, ...tuple }), marker = `${PROTOCOL}:${operationKey}`
   need((input.schemaVersion === undefined || input.schemaVersion === 1) && (input.protocol === undefined || input.protocol === PROTOCOL) && (input.operationKey === undefined || input.operationKey === operationKey) && (input.marker === undefined || input.marker === marker), 'dispatch operation marker/input mismatch')
   return { schemaVersion: 1, protocol: PROTOCOL, ...tuple, operationKey, marker }
@@ -114,11 +126,12 @@ export function validateChecks(checks, prodSha, testedTree) {
 
 function indexTreeEntries(entries, label) {
   need(Array.isArray(entries), `${label} tree entries missing`)
-  const map = new Map()
+  const map = new Map(), seen = new Set()
   for (const entry of entries) {
-    if (entry?.type === 'tree') continue
-    need(entry && typeof entry.path === 'string' && entry.path && !entry.path.startsWith('/') && ['blob', 'commit'].includes(entry.type) && typeof entry.mode === 'string' && entry.mode && sha.test(entry.sha || ''), `invalid ${label} tree entry`)
-    need(!map.has(entry.path), `duplicate ${label} tree entry: ${entry.path}`)
+    need(entry && typeof entry.path === 'string' && entry.path && !/[\\\0]/.test(entry.path) && entry.path.split('/').every(p => p && p !== '.' && p !== '..') && sha.test(entry.sha || '') && (entry.type === 'tree' ? entry.mode === '040000' : entry.type === 'commit' ? entry.mode === '160000' : entry.type === 'blob' && ['100644', '100755', '120000'].includes(entry.mode)), `invalid ${label} tree entry`)
+    need(!seen.has(entry.path), `duplicate ${label} tree entry: ${entry.path}`)
+    seen.add(entry.path)
+    if (entry.type === 'tree') continue
     map.set(entry.path, `${entry.type}:${entry.mode}:${entry.sha}`)
   }
   return map
@@ -142,11 +155,26 @@ export function validateMainTreeDiff({ mainEntries, prodEntries, baseEntries } =
   return preserved.sort()
 }
 
+// A controller repair is allowed only on already present ordinary blobs. Check
+// each historical commit edge, so a business edit followed by a revert fails.
+export function validateControllerTreeDiff(beforeEntries, afterEntries) {
+  const before = indexTreeEntries(beforeEntries, 'controller base')
+  const after = indexTreeEntries(afterEntries, 'controller result')
+  const changed = []
+  for (const file of new Set([...before.keys(), ...after.keys()])) {
+    if (before.get(file) === after.get(file)) continue
+    need(TRUSTED_MAIN_CONTROLLER_PATHS.includes(file), `controller non-controller path drift: ${file}`)
+    need(before.get(file)?.startsWith('blob:100644:') && after.get(file)?.startsWith('blob:100644:'), `controller blob/mode/type mismatch: ${file}`)
+    changed.push(file)
+  }
+  return changed.sort()
+}
+
 export function validatePromotion(pr, { base, head, mergeSha, headSha, mergeCommit, headCommit, testedTree, prodSha, prodCommit, mainTreeDiff }) {
   const allowedHead = base === 'dev'
     ? /^(?:agent|feat|fix)\//.test(head)
     : base === 'main'
-      ? head === 'prod' || MAIN_SYNC_BRANCH_RE.test(head)
+      ? head === 'prod' || isMainSyncBranch(head)
       : head === ({ test: 'dev', prod: 'test' })[base]
   need(['dev', 'test', 'prod', 'main'].includes(base) && allowedHead, 'invalid PR promotion direction')
   need(pr?.merged === true && pr.base?.repo?.full_name === REPO && pr.head?.repo?.full_name === REPO && pr.base.ref === base && pr.head.ref === head && sha.test(pr.base.sha) && sha.test(headSha) && sha.test(mergeSha) && pr.head.sha === headSha && pr.merge_commit_sha === mergeSha, 'PR merge head/SHA mismatch')

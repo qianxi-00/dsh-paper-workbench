@@ -7,7 +7,7 @@ import os from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { CORE_BRANCHES, LOOP_BRANCH_PREFIXES, REPO_ID, ROLE_BOTS, need } from './protocol.mjs'
-import { ORCA, childEnvironment } from './env.mjs'
+import { ORCA, childEnvironment, loadLibrary } from './env.mjs'
 
 function norm(p) { return path.resolve(p).toLowerCase() }
 export function isLoopBranch(branch, prefixes = LOOP_BRANCH_PREFIXES) {
@@ -27,6 +27,7 @@ export function planWorkspaceCleanup({
   prefixes = LOOP_BRANCH_PREFIXES,
   safetyIssues = [],
   completedBranches = null,
+  protectedBranches = new Set(),
 }) {
   const localMerged = mergedLocalBranches instanceof Set ? mergedLocalBranches : mergedBranches
   const remoteMerged = mergedRemoteBranches instanceof Set ? mergedRemoteBranches : mergedBranches
@@ -73,8 +74,12 @@ export function planWorkspaceCleanup({
       skippedUnmerged.push({ path: wt.path, branch: wt.branch, reason: 'HEAD/branch not proven merged into refreshed origin/dev' })
       continue
     }
-    if (wt.taskCompleted !== true) {
+    if (protectedBranches.has(wt.branch) || wt.taskCompleted !== true) {
       skippedActive.push({ path: wt.path, branch: wt.branch, reason: 'Loop task incomplete or completion identity unknown' })
+      continue
+    }
+    if (!Number.isFinite(wt.ageMs) || wt.ageMs < 30 * 60 * 1000) {
+      skippedActive.push({ path: wt.path, branch: wt.branch, reason: 'workspace younger than 30 minutes or age unknown' })
       continue
     }
     if (!wt.branch && !isLoopBranch(wt.loopBranch, prefixes)) {
@@ -85,6 +90,7 @@ export function planWorkspaceCleanup({
   }
 
   const protectedBranchSet = new Set([
+    ...protectedBranches,
     ...worktrees.filter(w => !removeWorktrees.some(r => norm(r.path) === norm(w.path))).flatMap(w => [w.loopBranch, ...(w.checkpointBranches || [])]),
     ...skippedDirty.map(s => s.branch),
     ...skippedActive.map(s => s.branch),
@@ -169,6 +175,12 @@ export function inspectGitRepo(repoRoot, baseRefs = ['origin/dev']) {
     if (norm(wt.path) === norm(mainWorktreePath) || !fs.existsSync(wt.path)) continue
     const st = git(wt.path, ['status', '--porcelain', '--untracked-files=no'])
     wt.dirtyTracked = st.ok ? st.stdout.length > 0 : null
+    try {
+      const st = fs.statSync(wt.path)
+      const timestamp = Math.max(st.birthtimeMs, st.mtimeMs)
+      wt.ageMs = Number.isFinite(st.birthtimeMs) && st.birthtimeMs > 0
+        && Number.isFinite(st.mtimeMs) && st.mtimeMs > 0 ? Date.now() - timestamp : null
+    } catch { wt.ageMs = null }
   }
 
   const localBranches = git(mainWorktreePath, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).stdout.split(/\r?\n/).filter(Boolean)
@@ -202,6 +214,18 @@ function runtimeSnapshot() {
   return parsed.result.worktrees
 }
 
+function openPullRequestBranches() {
+  const res = spawnSync('gh', ['api', 'repos/qianxi-00/dsh-paper-workbench/pulls?state=open&per_page=100', '--paginate', '--slurp'], {
+    env: childEnvironment(loadLibrary(), ['GH_TOKEN']), encoding: 'utf8', timeout: 30000, shell: false, windowsHide: true,
+  })
+  need(res.status === 0, 'Open pull request query failed; preserving workspaces and branches')
+  const pages = JSON.parse(res.stdout)
+  need(Array.isArray(pages) && pages.length > 0 && pages.every(page => Array.isArray(page) && page.every(pr =>
+    pr?.state === 'open' && typeof pr.head?.ref === 'string' && pr.head.ref.length > 0 && /^[a-f0-9]{40}$/.test(pr.head.sha))),
+  'Open pull request snapshot incomplete; preserving workspaces and branches')
+  return new Set(pages.flat().map(pr => pr.head.ref))
+}
+
 function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
   const safetyIssues = []
   if (refresh && !git(repoRoot, ['fetch', '--prune', 'origin']).ok) safetyIssues.push('Cannot refresh origin refs; merge identity unknown')
@@ -213,12 +237,16 @@ function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
     need(parsed?.schemaVersion === 4 && ['activeSessions', 'claims', 'checkpoints'].every(k => parsed[k] && typeof parsed[k] === 'object' && !Array.isArray(parsed[k])), 'Invalid Loop state')
     need(['activeSessions', 'claims', 'checkpoints'].every(k => Object.values(parsed[k]).every(v => v && typeof v === 'object' && !Array.isArray(v))), 'Invalid Loop identity record')
     state = parsed
-  } catch { safetyIssues.push('Loop state missing/unreadable; task and guard identity unknown') }
+  } catch { safetyIssues.push('Loop state missing/unreadable; task and guard identity/role unknown') }
   try { runtime = runtimeSnapshot() } catch (err) { safetyIssues.push(err.message) }
+  let protectedBranches = new Set()
+  try { protectedBranches = openPullRequestBranches() } catch (err) { safetyIssues.push(`Open pull request protection unavailable: ${err.message}`) }
   const botNames = new Set(Object.values(ROLE_BOTS).map(b => b.name))
   const activePaths = new Map()
-  for (const guard of Object.values(state.activeSessions || {})) {
-    if (typeof guard?.worktree === 'string' && guard.worktree) activePaths.set(norm(guard.worktree), 'active v4 guard')
+  for (const [key, guard] of Object.entries(state.activeSessions || {})) {
+    if (!Object.hasOwn(ROLE_BOTS, guard?.role) || guard?.sessionId !== key) safetyIssues.push('Active v4 guard identity/role unknown; preserving all Loop workspaces')
+    if (guard?.nativeBinding) safetyIssues.push('Active v4 guard native caller ownership unverified; preserving all Loop workspaces')
+    if (typeof guard?.worktree === 'string' && path.isAbsolute(guard.worktree)) activePaths.set(norm(guard.worktree), 'active v4 guard')
     else safetyIssues.push('Active v4 guard has no worktree mapping; preserving all Loop workspaces')
   }
   for (const row of runtime) {
@@ -245,7 +273,8 @@ function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
       && /^[a-f0-9]{40}$/.test(cp.sha || '') && isLoopBranch(cp.branch)
       && claim?.status === 'DONE' && typeof claim.worktree === 'string' && path.isAbsolute(claim.worktree) && branchMerged(claim.branch)
   }
-  const qaBranch = branch => /^agent\/qa(?:-|\d|$)/.test(branch || '') || checkpoints.some(c => c.role === 'close-qa' && c.branch === branch)
+  const qaName = /^agent\/qa(?:-?(\d+)|-|$)/
+  const qaBranch = branch => qaName.test(branch || '') || checkpoints.some(c => c.role === 'close-qa' && c.branch === branch)
   const relatedCheckpoints = cp => checkpoints.filter(c => c.branch === cp.branch
     || (typeof c.worktree === 'string' && cp.worktree && norm(c.worktree) === norm(cp.worktree)))
   const completedBranches = new Set()
@@ -279,6 +308,17 @@ function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
       for (const branch of [c.branch, knownClaim(c)?.branch]) completedBranches.delete(branch)
     }
   }
+  // Guard/checkpoint references protect orphan refs too, after registration is gone.
+  for (const cp of checkpoints) {
+    if (!terminal(cp) || (cp.worktree && activePaths.has(norm(cp.worktree)))) {
+      for (const branch of [cp.branch, knownClaim(cp)?.branch]) if (branch) protectedBranches.add(branch)
+    }
+  }
+  for (const claim of claims) {
+    if (claim.status === 'ACTIVE' || (claim.worktree && activePaths.has(norm(claim.worktree)))) {
+      if (claim.branch) protectedBranches.add(claim.branch)
+    }
+  }
   for (const wt of inspected.worktrees) {
     wt.activeReason = activePaths.get(norm(wt.path))
     const cps = checkpoints.filter(c => c.worktree && norm(c.worktree) === norm(wt.path))
@@ -290,13 +330,24 @@ function cleanupInspection(repoRoot, dir, explicitBranches, refresh) {
       wt.taskCompleted = cps.length > 0 && cps.every(c => verifiedQa.has(c) && c.sha === wt.head && (!wt.branch || c.branch === wt.branch))
         && matching.every(completedClaim)
     }
+    // Branch issue hints can only withhold authority, never replace association proof.
+    const hintedIssue = qaName.exec(wt.branch || '')?.[1]
+    const hintedClaim = hintedIssue && state.claims[String(Number(hintedIssue))]
+    if (wt.branch && !matching.length && !cps.length && !checkpoints.some(cp => cp.branch === wt.branch) && !hintedClaim
+      && !fs.existsSync(path.join(wt.path, '.loop-checkpoint.json'))) wt.taskCompleted = true
     if (!wt.branch) {
       const cp = cps.find(c => c.sha === wt.head && terminal(c) && isLoopBranch(c.branch))
       wt.loopBranch = cp?.branch
       wt.taskCompleted = wt.taskCompleted && Boolean(cp) && matching.every(c => c.branch === cp.branch)
     }
   }
-  return { inspected, runtime, plan: planWorkspaceCleanup({ ...inspected, safetyIssues, completedBranches, explicitBranches: new Set(explicitBranches) }) }
+  const plan = planWorkspaceCleanup({ ...inspected, safetyIssues, completedBranches, protectedBranches, explicitBranches: new Set(explicitBranches) })
+  // QA reclamation still needs the associated development refs as merge proof.
+  // Remove dependent QA refs first; every individual deletion is freshly checked.
+  const qaFirst = (a, b) => Number(qaBranch(b)) - Number(qaBranch(a))
+  plan.removeLocalBranches.sort(qaFirst)
+  plan.removeRemoteBranches.sort(qaFirst)
+  return { inspected, runtime, plan }
 }
 
 export function runCleanup({ repoRoot, dir = path.join(os.homedir(), 'loop/dsh-paper-workbench/v4'), apply = false, deleteRemote = true, explicitBranches = [] }) {
@@ -334,19 +385,21 @@ export function runCleanup({ repoRoot, dir = path.join(os.homedir(), 'loop/dsh-p
     }
     // No prune, force, or fallback after a failed removal: it can already have side effects.
     if (executed.errors.length) return { mode: 'apply', plan, executed }
-    const freshPlan = cleanupInspection(repoRoot, dir, explicitBranches, true).plan
     for (const b of plan.removeLocalBranches) {
+      const freshPlan = cleanupInspection(repoRoot, dir, explicitBranches, true).plan
       if (!freshPlan.removeLocalBranches.includes(b)) continue
       const g = git(inspected.mainWorktreePath, ['branch', '-d', b])
       if (g.ok) executed.removedLocalBranches.push(b)
-      else executed.errors.push(`local branch ${b}: ${g.stderr}`)
+      else { executed.errors.push(`local branch ${b}: ${g.stderr}`); break }
     }
+    if (executed.errors.length) return { mode: 'apply', plan, executed }
     if (deleteRemote) {
       for (const b of plan.removeRemoteBranches) {
+        const freshPlan = cleanupInspection(repoRoot, dir, explicitBranches, true).plan
         if (!freshPlan.removeRemoteBranches.includes(b)) continue
         const g = git(inspected.mainWorktreePath, ['push', 'origin', '--delete', b])
         if (g.ok) executed.removedRemoteBranches.push(b)
-        else executed.errors.push(`remote branch ${b}: ${g.stderr}`)
+        else { executed.errors.push(`remote branch ${b}: ${g.stderr}`); break }
       }
     }
   }
