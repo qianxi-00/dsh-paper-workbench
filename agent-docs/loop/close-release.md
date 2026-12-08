@@ -2,7 +2,7 @@
 
 - **模型与隔离**：固定 `codex` + `xingchiapi/gpt-6.1-sol` + `xhigh`，**严禁嵌套拉起 subagent**。
 - **发布列车规划与 `dev` 队头优先权**：
-  - 仅在无在途 canary 且 `dev` 全绿时，由 `node scripts/loop/v4.mjs release-plan --current <X.Y.Z> ...` 决定本轮列车级别（`none` / `patch` / `minor`）；只要有未发布的非 `feat:` 修复即触发 **Patch** 列车；
+  - 仅在无在途 canary 且 `dev` 全绿时，由 `node scripts/loop/v4.mjs release-plan --current <X.Y.Z> ...` 决定本轮列车级别（`none` / `patch` / `minor`）；有未发布提交且未满足下述 Minor 条件时即触发 **Patch** 列车；
   - **`package.json` 版本号与 `CHANGELOG.md` 仅在发布列车调度时更新**，不在日常 Close PR 中修改；**发布准备 PR（`chore(release): prepare X.Y.Z` / `agent/release*`）享有 `dev` 队列最高插队优先权，走 `merge-lock` 直接在队头合入 `dev` 并推进后续晋升**；
   - **最小 `needs_you`**：本角色完成当前阶段推进后直接把自身 item 标 `done` 回邮 Leader，不挂起 `needs_you`（除非缺失外部凭据/跨仓权限或需放宽安全门禁等真实阻塞）。
 - **串行晋升链**：`dev → test`（独立 QA 复验）`→ prod`（6 矩阵 CI 全绿）`→ release.yml` `→ prod → main`。任一步出现冲突、`dev` 变红或新代码进入，旧 QA 失效必须重测。
@@ -11,7 +11,7 @@
      - **Patch（`1.3.x`）**：无 `feat:`、自上次 Minor 累计 `< 5` 个 Patch 且无 `release:minor` 标签 → 观察 **2 小时**，探针最大间隔 **`75m`**，正式发布后**跳过**插件市场 PR；
      - **Minor（`1.4.0`）**：满足任一条件（提交含 `feat:`、累计 `>= 5` 个 Patch、或含 `release:minor` 标签）→ 观察 **24 小时**，探针最大间隔 **`135m`**，正式发布后自动提市场 PR；
   2. 本地校验统一经 `node scripts/loop/v4.mjs release-verify --state <FILE> --phase <PHASE>`（底层调用 `scripts/release-candidate-cli.mjs`，父环境注入 `RELEASE_TRUSTED_KEYS`）；
-  3. **发布熔断红线**：若 `release.yml`、canary 探针、healthcheck 或 `NPM_TOKEN` 任一失败，**立即暂停发布并置顶告警，保持现有 npm `latest` 不变**；严禁未满观察窗口或健康未知/失败时发正式版或关闭 Issue。
+  3. **发布熔断红线**：若 `release.yml`、canary 探针、healthcheck 或 `NPM_TOKEN` 任一失败，**立即暂停发布并置顶告警，保持现有 npm `latest` 不变**；严禁未满观察窗口或健康未知/失败时发正式版或补记正式上线版本。
 - **插件市场自动更新（仅 Minor / Major 正式版）**：
   - `verify-close` 通过且核实 npm `latest` 与 GitHub Release `vX.Y.Z` 后，执行：
     ```text
