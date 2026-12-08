@@ -1279,3 +1279,16 @@
 - **Open B — NO_NEW_FINDING**：`fingerprint=null`。固定README仍将安装示例钉在 `dsh-paper-workbench@1.2.0`；精确查询解析为1.2.0，而当时 npm latest/GitHub正式版为1.3.1、源码package版本为1.3.2。按Open83既有结论，该示例是刻意固定版本，排除为重复。AI缺省模型提示与错误分支在固定副本验证，`node scripts/test-ai.mjs` 43 PASS / 0 FAIL，exit0。未调用真实模型或安装器。
 - **Leader去重与唯一建单**：全状态Issue 82张（31 OPEN、43 CLOSED带 `fixed-in-dev`、0 `needs-human`）；近期关闭修复、#78七项、#87、双分支ledger/LESSONS及指向dev的4个开放PR（#164/#166/#169/#173）均已核对。两路无独立候选，新增Issue 0、新fingerprint 0；LESSONS不变。
 - **滚动账本与边界**：仅向固定 `agent/loop-memory` 的本文件追加，保留原有内容；复用开放每日汇总PR [#173](https://github.com/qianxi-00/dsh-paper-workbench/pull/173)，不另建PR、不由Open合入dev。PR追加前head `5135e7a796804ac4f7040b2712a64e1eb92d0892` 的六项CI均成功；本轮新head须由Close队列重新核验QA/CI及merge-lock。结论仅覆盖Windows/Node24固定副本与隔离合成数据，不代表真实DSH、浏览器、模型或公网故障验收。
+
+| `reader-page-load-stale-response-overwrites-current-page-context` | OPEN | [#195](https://github.com/qianxi-00/dsh-paper-workbench/issues/195) | 第2页 `pdf.text` 迟到覆盖当前第3页 `pageInfo/pageDims/blocks`；DOM/VM探针3 PASS/3 FAIL；真实浏览器与标注落盘未验 | 2026-12-09 |
+| `translate-job-checkpoint-write-failure-still-starts-and-loses-resume-state` | OPEN | [#195](https://github.com/qianxi-00/dsh-paper-workbench/issues/195) | 任务checkpoint EACCES被吞且仍启动；冷进程无法恢复，缓存译文仍在；18断言通过，真实宿主/权限故障未验 | 2026-12-09 |
+
+<!-- loop-open:open-20261209T0330Z -->
+
+## Open104 — open-20261209T0330Z
+
+- **固定基线与专属执行**：`origin/dev@29e70b982cf63cf46f757c8ec183fe6c6d940950`，tree `fb421fbedca350e58f8949b1b2ed7e5dbd626c5d`。父事项492。A新chat `596141ad-188d-48bb-bd5c-ef90b4e70c15`，B新chat `7ffc5af3-46e1-4cf3-a3bb-bc028179b3fa`；启动参数显式为 `codex / xingchiapi/gpt-6.1-sol / xhigh`。两路只读，无代码/Issue操作、无嵌套代理；入场并发4/6，预留两槽后6/6，峰值未越限。
+- **Open A — NEW_FINDING / P2**：fingerprint `translate-job-checkpoint-write-failure-still-starts-and-loses-resume-state`。`lib/translate-jobs.js:267-276` 吞掉断点写入错误，`:817-820` 仍启动并返回running，冷进程无法恢复失败组；合成 EACCES 探针18断言通过，正常组可恢复，SQLite已有译文保留。最终完整报告从该会话 transcript 核读；问答回邮未到达，故未将早先中断状态记作无新增，也未重复派发。
+- **Open B — NEW_FINDING / P2**：fingerprint `reader-page-load-stale-response-overwrites-current-page-context`。`assets/app/app.js:2049,2053,2057-2059` 未隔离单页请求代次，迟到页回包按可变 `state.page` 覆盖当前页块/尺寸；固定DOM/VM探针正常2/0、迟到1/3，合计3 PASS/3 FAIL，真实浏览器时序及标注落盘未验。Leader回读临时探针stdout并确认源码blob与基线一致。
+- **去重与唯一建单**：建单前收口全状态Issue 82张（31 OPEN、51 CLOSED；43带 `fixed-in-dev`、0 `needs-human`），开放 `-> dev` PR #164/#166/#169/#173；#78 OPEN、#87 CLOSED/fixed-in-dev。排除#170按钮边界、#128跨页标注、#177目录章节身份、#114重译缓存、#137父子暂停和#182章节漏译等近邻。两候选各自 `v4 dedupe` 首次 `duplicate=false`，Leader创建唯一合并Issue [#195](https://github.com/qianxi-00/dsh-paper-workbench/issues/195)，标签 `bug`，正文含双fingerprint、复现、验收和边界；建单后回读为83张（32 OPEN、51 CLOSED；43 `fixed-in-dev`、0 `needs-human`）。随后 `dedupe --issue 195` 对既有记录返回 `duplicate=true`，未更新其 `issue:null` 字段；Issue/账本保留正确关联。
+- **滚动账本与收口**：未修改 `LESSONS.md`；固定 `origin/dev` 与 `origin/agent/loop-memory` 两支内容有差异（rolling 分支相对 dev 少72行），分别核对 Seen 后最高均为2，未触发晋升；本轮只读且未据此声称一致。只追加本文件，复用每日PR #173（原head `6a4e94e14d8cfacf2accef4422b21522629a5fbb`），不新建PR、不合入dev。A/B预留槽已释放；Open104 Leader槽于本次终态收口时释放。其他Close轮次守卫保留。此次验证仅Windows/Node v24.20.0、固定源码及隔离合成/DOM-VM；未运行完整npm测试或CI，PR173继续等待既有Close队列按最新head验收。
