@@ -53,6 +53,8 @@ cleanup 的 dry-run 也会刷新 `origin` 引用；fetch 失败或缺少 `origin
 
 同 session guard 重入仅允许原 role/round 一致的更新；提供已有绝对目录时绑定其真实路径，不增加槽位且仍检查并发上限，省略 `--worktree` 保留已有映射。非法路径、身份不一致或不合法外部并发数在写状态前拒绝。该绑定仅为显式映射，不能替未知执行角色证明全部访问路径；本轮未解决无路径 botHome 的全局保留。
 
+guard 默认以 60 分钟 TTL 标记待核查记录，重入刷新心跳。回收还要求按精确原生 chat ID 查询得到 `done`；仍在运行、查询失败、身份不符、时间字段无效或无法映射的旧记录均继续占槽。在线 guard 将同仓工作区和专属 Bot home 中未登记的运行/未知 chat 与本地记录按 ID 去重计数，再计入外部 worker，硬顶仍为 6；活动快照不完整则拒绝新增。`status` 只读，`expiredSessionsCount` 是时间已过的数量，`reclaimableSessionsCount` 才是已确认空闲且可回收的数量。`--offline` 保留全部未知记录。cleanup 继续保护磁盘中尚未回收的 guard，并独立核查运行态和原有清理条件。
+
 同仓库 Orca 行即使空闲，也必须具备绝对 path 映射；缺失时保留全部 Loop 清理目标。保留工作区时，同路径 checkpoint 及其按 issue 关联的开发 claim 所知 Loop 分支一并保留，未终态或陈旧 SHA 不能削弱引用保护；这些关联信息不放宽上述删除资格。未跟踪用户文件仍由普通 worktree 移除拒绝保护；不会 force 删除或清理失败后回退。
 
 apply 在每次移除前重新核验。只对已登记工作区调用无 force 的 `orca worktree rm`，其失败后不再尝试 Git 删除或 prune。`executed.worktreeResults` 记录命令及执行前后目录、`.git`、Git 和 Orca 登记状态；查询失败或快照 path 映射不完整以 `null` 表示未知。出现部分失败即停止后续分支删除，CLI 返回非零；目录残留和 `Permission denied` 均不能证明“没有影响”。
