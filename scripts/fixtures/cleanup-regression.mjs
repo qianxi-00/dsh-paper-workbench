@@ -146,6 +146,19 @@ function nativeFixture(mode = '', role = 'leader') {
   return { ...f, binding, nativeId }
 }
 
+test('expired guard with unknown activity still protects cleanup workspaces and refs', () => {
+  const f = fixture()
+  try {
+    f.guard()
+    Object.assign(f.state.activeSessions.guard, { roundId: 'old', startedAt: '2000-01-01T00:00:00Z', expiresAt: '2000-01-01T01:00:00Z' })
+    const result = f.run(true, true)
+    assert.equal(result.plan.removeWorktrees.length, 0)
+    assert.equal(result.plan.removeLocalBranches.length, 0)
+    assert.equal(result.plan.removeRemoteBranches.length, 0)
+    f.remains()
+  } finally { f.close() }
+})
+
 for (const mode of ['missing-host', 'missing-home-path', 'cross-repo', 'missing-owner', 'lost-session', 'unknown-agent', 'omitted-host', 'wrong-bot-id', 'no-membership', 'forged-role', 'same-bot']) {
   test(`cleanup #134 native: ${mode} withholds deletion authority`, () => {
     const f = nativeFixture(mode)
