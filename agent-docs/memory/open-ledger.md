@@ -1549,3 +1549,21 @@
 - **最终去重与建单**：2026-12-10T18:45:50.436Z完整刷新100张业务Issue、124张全状态PR、105评论及dev/agent-loop-memory四份记忆；51 CLOSED+fixed-in-dev、0 needs-human，含#78七项和已关闭#87，无开放PR。候选根因与指纹无匹配，v4 dedupe duplicate:false。Leader单次创建#225并读回核验正文、OPEN及bug标签；Issue内含完整probe.mjs及固定Git archive复现准备步骤，无个人绝对路径依赖。未修业务代码。
 - **滚动同步与日更门槛**：本轮仅追加agent/loop-memory的本文件，保留旧账本字节前缀和其余tree条目；远端精确提交/blob/字节核验结果记父事项。最近日更PR#173于2026-12-10T02:44:21Z合入，未达24h，不创建日更PR；两份LESSONS最高Seen2，无须晋升，不修改LESSONS。
 - **精简原件与收口**：A证据在`~/loop/dsh-paper-workbench/open125/open-a/`，B在同轮`b/`；报告均≤40行，无封卷。两路已各自释放精确guard；Leader最终释放本轮所有剩余及预留槽位，回读无本轮残留后关闭父事项600。远端账本提交与守卫结果以父事项最终记录为准。
+
+
+## Open126 — open-20261210T193007Z（2026-12-11 03:30 +08:00）
+
+| 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
+| --- | --- | --- | --- | --- |
+| `clip-markdown-export-keeps-host-only-image-url` | OPEN / P2 | [#227](https://github.com/qianxi-00/dsh-paper-workbench/issues/227) | 截图笔记导出仅交付 Markdown，附图保留插件服务地址，独立目录无法解析而仍报归档成功；原 app 按钮、真实 API/PyMuPDF/HTTP 及合成库复现，真实浏览器/Obsidian 未验 | 2026-12-11 |
+
+- **固定基线与调度**：dev `381c5179019c34a0590f7124e5627f46d8ac27ad` / tree `bbcabdface9f775c43fa19c95278271de6e4b408`；初始滚动记忆 `a679a5fc1574c7f1582d6371d2f4c736a98abbff`。父事项607，Leader chat `3bbfabae-8002-4bc9-a3d8-b192529d63da`；A chat `ea1b3bb1-469e-4dca-ab38-c9ee21f74b17`，B chat `6912b955-e370-49bb-9feb-67f984f79d7c`。两个专属 Bot 均显式新 chat，实际 turn_context 为 codex / xingchiapi/gpt-6.1-sol / xhigh，无裸 worker/subagent；本轮 Leader 派发时守卫峰值4/6。
+- **A · NO_NEW_FINDING**：真实 library.list/update → store 的文库索引恢复；首次空库、完整索引、列表/详情/专题统计、索引缺失与写入前缀恢复、DOI 去重、标题/专题/标签更新、不同论文并发修改及独立冷进程保持一致。`node open-a/probe.mjs` 为 **69 PASS / 0 FAIL / 0 fixtureErrors / 0 SKIP**：暖21项、六次冷读42项、退出码检查6项，全部进程exit0，真实网络0，40个导出源码文件运行前后与固定 blob 相符。未将 #103 元信息提交、#171 回收站提交或 #223 批注索引重报，贡献609 Done。
+- **B · NEW_FINDING / P2**：`clip-markdown-export-keeps-host-only-image-url` → 本轮唯一新单 #227。clips.save 生成 `/paper-workbench/api/clip?...` 并存入笔记，paper.exportMarkdown 原样拼接，原笔记按钮下载单一文本 Blob，没有携带图片/改写引用。独立目录解析为不存在的 file URL，仍提示“已导出研读归档”。定位 `lib/clips.js:4,81-82,151`、`lib/index.js:2858,2901`、`assets/app/app.js:5066,5148`。区别 #78/G 全库备份范围、#114/B 读取失败、#160/B 下载降级、#197 引用渲染及 #214/PR219 功能交付。
+- **B 证据与对照**：`node open-b/probe.mjs <仓库路径>` 为 **12 PASS / 3 FAIL / 0 fixtureErrors**，exit1；三红仅为同一附图资源/路径/反馈根因。完整未改 app 与原 DOM/VM、真实 createApi/store/PyMuPDF 合成 PDF；图片 HTTP 正常对照返回200 image/png并与原PNG相符，纯文本完整，源图前后保留。准备期路由夹具漏prefix/appDir已纠正，不计产品失败。43个源码blob运行前后相符，Leader另独立核对43/43、零差异，贡献608 Done。
+- **最终去重与建单**：Leader于 `2026-12-10T19:41:32.984Z` 刷新101张全状态业务Issue、125张全状态PR、106条完整分页评论，含52张CLOSED+fixed-in-dev、0 needs-human；1个开放PR #226 属发布main同步，不与本候选重叠。读取dev与agent/loop-memory四份记忆，核对#78七项、已关闭#87、#218及#222–#225；v4 dedupe duplicate:false。仅创建 #227，按返回URL精确点读确认OPEN/bug，11953字符正文换行归一化相符；正文内含可直接保存的完整复现探针与验收清单，不依赖个人目录。
+- **账本与日更**：本轮只追加固定滚动分支agent/loop-memory的本文件，保留旧字节前缀及其他tree条目；远端提交/blob/字节身份以父事项最终核验记录为准。最近日更PR #173 于 `2026-12-10T02:44:21Z` 合入，本轮约17小时，未满24小时，不创建日更PR；两分支LESSONS严格Seen最高2，无晋升项。
+- **精简证据与边界**：原件在 `~/loop/dsh-paper-workbench/open-20261210T193007Z/` 的open-a、open-b及leader-source-check.json，报告/探针附各贡献事项，未封卷。限Windows/Node24、离线合成库及本地HTTP；未验真实DSH/浏览器下载/图片绘制、Obsidian/Vault、真实用户库/PDF、外部DB、其他OS、真实系统故障/多进程写或完整npm/CI；不推断源图丢失。Leader仅核证据、去重建单与记忆同步，未写业务代码或代跑测试。
+- **收口**：A/B分别精确释放各自guard并Done；Leader最终释放本轮自身guard、回读本轮无残留后关闭父事项607，不触碰其他Close/Release会话槽位。
+
+<!-- loop-v4-open:open-20261210T193007Z fingerprint:clip-markdown-export-keeps-host-only-image-url -->
