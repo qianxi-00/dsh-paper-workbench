@@ -2,6 +2,14 @@
 
 本文件是并行开发的唯一接口约定。**谁写哪个文件**见 §7，越界改动一律回退。
 
+## 目录批量导入的扫描范围
+
+`library.importDir({ dir, recursive = true, topic?, storage? })` 保留目录校验、隐藏项和符号链接排除、路径/内容去重及每次最多 500 份 PDF 的保护。起点为第 0 层，递归最多进入 4 层子目录；`recursive: false` 只处理起点的普通 PDF 文件。
+
+返回 `{ dir, scanned, imported, skipped, scan }`。原有统计含义不变；`scan` 为 `{ recursive, maxDepth: 4, maxFiles: 500, complete, unscanned }`。`complete` 只表示请求范围内的扫描已完成，不表示每份 PDF 都入库；递归关闭时不因未访问子目录而置为 false，正常策略排除的隐藏项和符号链接也不算截断。
+
+`unscanned` 是 `{ path, reason }` 数组：`path` 相对于起点，`.` 表示起点；`reason` 为 `max-depth`（整个子树未访问）、`max-files`（该目录剩余文件/子树未处理）或 `read-error`（目录读取失败）。路径可能重叠，不是未扫描 PDF 清单，不提供未知的遗漏文件数。读取失败仍保留原有 `skipped` 诊断；达到 500 份但没有剩余扫描候选时，`complete` 仍为 true。原按钮以此显示扫描不完整和补导办法。
+
 ## 0. 共同约定
 
 - 纯 ESM，`import ... from './x.js'`；不新增任何 npm 依赖；不联网（测试除外）。
