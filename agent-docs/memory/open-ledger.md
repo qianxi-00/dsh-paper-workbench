@@ -1601,3 +1601,20 @@
 - **全量防重**：Leader最终全分页刷新103业务Issue、127 PR、110评论，含53 CLOSED/fixed-in-dev、0 needs-human、#78七项与#87；两分支ledger/LESSONS均核验。指纹不在GitHub、四份记忆或本地openDedupe；建单后`v4.mjs dedupe --issue 231`返回duplicate=false。PR219为后端clear/idle修正，本项后端清除正常而前端在途状态可回写；不同于#224引用格式/范围、#160B降级交付、#126偏好来源与#98正文缓存身份。
 - **账本日更**：只追加固定`agent/loop-memory`，保留原Git blob全部字节前缀；最近每日汇总PR173 mergedAt=`2026-12-10T02:44:21Z`，当前未满24h，不新开账本PR。无待合入的旧账本PR，后续轮次达门槛再汇总。
 - **证据与边界**：根`C:/Users/15146/loop/dsh-paper-workbench/open-20261210T213009Z/`；A `open-a/probe.mjs run`及必要暖冷日志，B `b/probe.mjs`/`probe.log`，≤40行终报附贡献事项。使用白名单子进程、隔离随机数据、正常合成PDF，未读写用户文库或调用真实模型/外置DB。未测真实DSH/浏览器/PDF视觉、真实网络延迟、PDF生成排版、interleaved生成、其他OS、跨进程写竞争/断电/真实满盘及完整npm/CI；本轮不表示#231已修复。B收尾清理命令审查拒绝后已改为保留临时目录并单独成功完成事项和释放守卫，不构成交付阻塞。
+
+| `rag-rebuild-source-read-failure-publishes-incomplete-index` | OPEN | [#233](https://github.com/qianxi-00/dsh-paper-workbench/issues/233) | 显式重建把已有正文读取失败当空内容发布完整成功，SQLite/JSON及新PID持续漏检；不是#223删除后缺同步 | 2026-12-11 |
+| `academic-export-study-notes-unconditionally-labelled-r0` | OPEN | [#233](https://github.com/qianxi-00/dsh-paper-workbench/issues/233) | 原新建R2笔记在审稿/Rebuttal/PPT中无条件加R0；页码定位被当证据认证；双后端暖冷读复现 | 2026-12-11 |
+
+<!-- loop-open:open-20261210T223009Z -->
+
+## Open129 — open-20261210T223009Z（2026-12-11 06:30 +08:00）
+
+- **固定基线与执行**：唯一SHA `f7d9c25a58dd5977f291fb3b8a4a5708b26a8b80`，tree `6294908285d9a2973852861360fb9e9ede776816`。Leader chat `35129631-5e74-44bf-88ad-816b9ef37fed`、事项626；A新chat `1aca5d66-3c88-4e08-b005-4eacc7d8406d`、贡献627；B新chat `0ce30a0e-949e-4123-90ba-fa14a5340dd1`、贡献628。均显式启动 `codex / xingchiapi/gpt-6.1-sol / xhigh`，预检与正式turn_context已核，无嵌套代理/裸worker；守卫观测峰值4/6。A/B已done并释放本chat守卫。
+- **唯一建单**：两项独立P2合并为 [#233](https://github.com/qianxi-00/dsh-paper-workbench/issues/233)；指纹如上。仅登记问题，未改业务代码或修复。Leader逐一重算A 41/41、B 248/248 Git blob，均匹配固定SHA、差异0；未运行完整测试或重跑业务探针。
+- **A证据**：正常两篇正文加一条笔记，重建2篇/3段；已有doc.json的fsp.stat一次EIO后，原library.reindex与按钮仍成功提示2篇/2段，正文查询total 1→0，错误解除及新PID仍漏检；无故障手动重建才恢复。SQLite FTS5/BM25与JSON BM25、暖/冷/恢复后冷读共58 PASS / 8 FAIL / 0 fixtureErrors / 0 SKIP；六业务PID退出1/1/0、1/1/0，wrapper exit1。8红为同一根因；源文件/笔记哈希不变，邻篇及笔记检索正常；首跑52P/8F不与最终计数累计。命令 `node a/probe.mjs run`。
+- **A根因与验收**：`lib/store.js:813,823–827`普通readDoc吞非ENOENT读取错误，`lib/rag.js:282,297`非strict收集并吞错，`:774,787,802`覆盖完整索引，`:836`只在索引缺失时自动重建；UI `assets/app/app.js:11177–11184`发布完成。验收传播实际来源错误、保护旧完整索引或明确不完整，覆盖EIO/EACCES/解析失败、全库/单篇、首次/已有索引、双后端及失败重试/新PID，保持正常缺失与摘要回退、他篇和所有其他来源。
+- **B证据**：原“＋ 新建笔记”存入page=1、正文明确[R2]的外推；原审稿/Rebuttal/PPT预览及下载均额外附[R0 p.1]，同条笔记等级冲突。SQLite/JSON暖各17P/3F、冷各5P/3F，共44 PASS / 12 FAIL / 0 fixtureErrors，四业务PID与wrapper exit1；12红为同根因。原正文摘录R0、笔记排除开关、保存/冷读及下载预览字节对照通过。命令 `node b/probe.mjs run <固定源码导出目录>`；相关原专项 `node scripts/test-rag-and-graph.mjs` 10 PASS / 0 FAIL / 0 SKIP、exit0，分列不累加。
+- **B根因与验收**：`lib/explain.js:1811–1816`按page无条件生成R0，`:1870,1921,1969,2024`三模板共享；原笔记保存/导出入口 `app.js:5180–5198`、`lib/index.js:2676,2719`、`app.js:11598,11680,11691`。`lib/prompts.js:23–27`明确R0/R1/R2。应区分页码引用与证据认证，R1/R2/无分级笔记不可自动升级R0，真实正文引用保留R0；覆盖三模板、混合等级/无anchorQuote、下载预览、笔记开关与双后端冷读。首轮夹具sourcePath/srcPath偏差已修正，历史失败单列不算产品问题。
+- **全量防重**：最终核对104业务Issue（43 OPEN/61 CLOSED，53 CLOSED fixed-in-dev、0 needs-human）、128PR、110条Issue/PR评论、#78七项/#87、两分支ledger/LESSONS和本地openDedupe。建单前两指纹均不存在，建单后各 `v4.mjs dedupe --issue 233` 返回duplicate=false。A不同于#223删除后未触发索引同步、#98正文身份、#114导出完整性及#45讲解材料；B的#216/PR219是功能交付，不同于#197链接渲染、#222/#224书目输入与引用旧结果及#227附图归档。
+- **滚动账本**：仅追加固定 `agent/loop-memory` 本文件，保持原Git blob所有字节前缀。上次日更PR173 mergedAt=`2026-12-10T02:44:21Z`，本轮距其约20h，未满24h，不另开账本PR；无开放旧账本PR，未合入dev。两支LESSONS最高Seen均2，本轮无晋升条目。
+- **证据与边界**：证据按轮次 `open-20261210T223009Z/` 最小保留：A probe.mjs/source-blobs.txt/final.log；B probe.mjs/probe.log/probe-initial.log/suite.log/REPORT.md/dedupe.json。白名单子进程、随机合成数据、真实本地SQLite/JSON、原完整app的DOM/VM平台夹具及真实API，A无公网调用，B networkAttempts/subprocessAttempts均0；未触真实用户库/模型/付费服务。未测真实DSH/浏览器视觉、真实系统I/O故障、外置数据库、其他OS、跨进程竞争/断电或完整npm/CI。
