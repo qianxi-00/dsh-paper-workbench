@@ -3,7 +3,7 @@
 """DSH 论文工作台 · Python 侧 PDF 工具（单文件）。
 宿主以子进程调用（python assets/pdf_tool.py <command>，参数走 stdin JSON），
 stdout 只写一行 JSON；失败也尽量 exit 0。输入 PDF 只读，依赖标准库 + PyMuPDF。"""
-import contextlib, difflib, json, os, queue, re, statistics, sys, tempfile, threading, time, traceback
+import contextlib, difflib, hashlib, json, os, queue, re, statistics, sys, tempfile, threading, time, traceback
 from collections import OrderedDict
 from pathlib import Path
 try:
@@ -58,7 +58,7 @@ def read_args():
 
 _DOC_CACHE_MAX = 8
 _DOC_CACHE_MAX_BYTES = 64 * 1024 * 1024  # 单文件超过 64MB 不进内存 LRU，避免大扫描书占满内存或锁文件
-_DOC_CACHE = OrderedDict()  # (realpath, mtime_ns, size) -> fitz.Document
+_DOC_CACHE = OrderedDict()  # (realpath, mtime_ns, size, blake2b_16) -> fitz.Document
 _WORKER_MODE = False
 
 
@@ -144,7 +144,12 @@ def use_doc(args, *, writable=False):
         finally:
             _close_doc_quietly(doc)
         return
-    key = (real, st.st_mtime_ns, st.st_size)
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise ArgsError(f"打开 PDF 失败：{exc}") from exc
+    digest = hashlib.blake2b(data, digest_size=16).digest()
+    key = (real, st.st_mtime_ns, st.st_size, digest)
     doc = _DOC_CACHE.get(key)
     if doc is not None and not getattr(doc, "is_closed", False):
         _DOC_CACHE.move_to_end(key)
@@ -153,7 +158,6 @@ def use_doc(args, *, writable=False):
             _DOC_CACHE.pop(key, None)
         _evict_cached_path(real)
         try:
-            data = path.read_bytes()
             doc = fitz.open(stream=data, filetype="pdf")
         except Exception as exc:
             raise ArgsError(f"打开 PDF 失败：{exc}") from exc
@@ -1897,6 +1901,21 @@ def _run_self_test(base, started):
                 pass
         if len(_DOC_CACHE) != _DOC_CACHE_MAX or not getattr(oldest_doc, "is_closed", False):
             return fail(f"LRU 淘汰检查失败：len={len(_DOC_CACHE)} closed={getattr(oldest_doc, 'is_closed', False)}")
+        # 同 size + 同 mtime 覆盖内容时，内容摘要必须触发失效并关闭旧句柄
+        same_stat = base / "pb-selftest-same-stat.pdf"
+        raw_a = sample.read_bytes()
+        same_stat.write_bytes(raw_a)
+        st_a = same_stat.stat()
+        with use_doc({"path": str(same_stat)}) as da:
+            pass
+        # 构造等长不同内容（替换等长 ASCII 文本）并还原原 mtime
+        patched = raw_a.replace(b"Self Test Title", b"Same Stat Title", 1)
+        if len(patched) == len(raw_a) and patched != raw_a:
+            same_stat.write_bytes(patched)
+            os.utime(same_stat, ns=(st_a.st_atime_ns, st_a.st_mtime_ns))
+            with use_doc({"path": str(same_stat)}) as db:
+                if db is da or not getattr(da, "is_closed", False):
+                    return fail("LRU 同 size/mtime 替换未失效旧句柄")
         # 缓存中的文件在 Windows 下仍可立即删除（不锁句柄）
         extra_paths[-1].unlink()
     finally:
