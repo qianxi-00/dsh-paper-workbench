@@ -818,10 +818,10 @@ function mysqlEof(seqId) {
   return mysqlFrame(Buffer.from([0xfe, 0x00, 0x00, 0x02, 0x00]), seqId)
 }
 
-function mysqlColDef(name, typeCode, seqId) {
+function mysqlColDef(name, typeCode, seqId, charset = 45) {
   const fixed = Buffer.allocUnsafe(13)
   fixed[0] = 0x0c
-  fixed.writeUInt16LE(45, 1) // utf8mb4
+  fixed.writeUInt16LE(charset, 1)
   fixed.writeUInt32LE(255, 3)
   fixed[7] = typeCode
   fixed.writeUInt16LE(0, 8)
@@ -853,6 +853,7 @@ function startMockMysqlServer({
   authPlugin = 'caching_sha2_password', // 'mysql_native_password' | 'caching_sha2_password'
   cachingSha2Mode = 'full', // 'fast' | 'full'
   allowCreateTable = true,
+  commandReply,
 } = {}) {
   const engine = new InMemorySqlEngine({ allowCreateTable })
   const rsa = crypto.generateKeyPairSync('rsa', {
@@ -861,8 +862,10 @@ function startMockMysqlServer({
     privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
   })
   const sockets = new Set()
+  let connectionCount = 0
 
   const server = net.createServer((socket) => {
+    const connectionId = ++connectionCount
     sockets.add(socket)
     socket.on('error', () => {})
     socket.on('close', () => sockets.delete(socket))
@@ -874,7 +877,7 @@ function startMockMysqlServer({
     const hsHead = Buffer.from([10])
     const hsVer = Buffer.from('8.0.36-mock\0', 'utf8')
     const hsMid = Buffer.alloc(18)
-    hsMid.writeUInt32LE(1, 0)
+    hsMid.writeUInt32LE(connectionId, 0)
     part1.copy(hsMid, 4)
     hsMid[12] = 0
     hsMid.writeUInt16LE(caps & 0xffff, 13)
@@ -1044,6 +1047,11 @@ function startMockMysqlServer({
 
         // Ready state commands
         const cmd = payload[0]
+        const reply = commandReply?.(payload, connectionId)
+        if (reply) {
+          socket.write(reply)
+          continue
+        }
         if (cmd === 0x01) { // COM_QUIT
           socket.end()
           return
@@ -1142,6 +1150,7 @@ function startMockMysqlServer({
       const addr = server.address()
       resolve({
         port: addr.port,
+        get connectionCount() { return connectionCount },
         engine,
         async close() {
           for (const s of sockets) s.destroy()
@@ -1397,7 +1406,130 @@ async function testAdapterLifecycle() {
   })
 }
 
+async function testMysqlResponseRecovery() {
+  const result = (row, type = 0xfd) => Buffer.concat([
+    mysqlFrame(Buffer.from([1]), 1), mysqlColDef('value', type, 2), mysqlEof(3),
+    mysqlFrame(row, 4), mysqlEof(5),
+  ])
+  for (const mode of ['text-row', 'column', 'prepare', 'binary-row', 'short-err']) {
+    for (const queued of [false, true]) {
+      await check(`MySQL ${mode} parse failure discards stream (${queued ? 'waiting' : 'next'} query)`, async () => {
+        let signal
+        const received = new Promise((resolve) => { signal = resolve })
+        const queries = []
+        const server = await startMockMysqlServer({ password: 'loopback-fixture', commandReply(payload, id) {
+          const cmd = payload[0]
+          const sql = payload.subarray(1).toString('utf8')
+          if (cmd === 3) queries.push({ id, sql })
+          if ((cmd === 3 || cmd === 0x16) && sql === 'SELECT response_failure ?') {
+            signal()
+            if (mode === 'prepare') return Buffer.concat([mysqlFrame(Buffer.from([0]), 1), mysqlEof(2)])
+            if (cmd === 0x16) return // normal prepare; fail on execute below
+            if (mode === 'column') return Buffer.concat([
+              mysqlFrame(Buffer.from([1]), 1), mysqlFrame(Buffer.from([0xfc, 0xfb]), 2), mysqlEof(3), mysqlEof(4),
+            ])
+            if (mode === 'short-err') return Buffer.concat([mysqlFrame(Buffer.from([0xff]), 1), mysqlEof(2)])
+            return result(Buffer.from([0xfc, 0xfb]))
+          }
+          if (cmd === 0x17 && mode === 'binary-row') return result(Buffer.from([0, 0, 1]), 0x08)
+        } })
+        const pool = new MysqlPool({ host: '127.0.0.1', port: server.port, password: 'loopback-fixture', maxPoolSize: 1 })
+        try {
+          const first = (['prepare', 'binary-row'].includes(mode)
+            ? pool.query('SELECT response_failure ?', [1])
+            : pool.simpleQuery('SELECT response_failure ?')).then(() => null, (error) => error)
+          await received
+          // Start while the first borrower still owns the only slot, or after it has released it.
+          if (!queued) {
+            const failure = await first
+            ok(failure instanceof Error, 'response parsing must reject')
+          }
+          const next = pool.simpleQuery('SELECT 1')
+          const [failure, recovered] = await Promise.all([first, next])
+          ok(failure instanceof Error, 'response parsing must reject')
+          eq(recovered.rows, [{ ok: 1 }], 'next query must read its own response')
+          eq(server.connectionCount, 2, 'a new socket must replace the failed response stream')
+          eq(queries.filter((q) => q.sql === 'SELECT 1').map((q) => q.id), [2])
+          eq((await pool.simpleQuery('SELECT 1')).rows, [{ ok: 1 }])
+          eq(server.connectionCount, 2, 'replacement socket must remain reusable')
+        } finally { await pool.close(); await server.close() }
+      })
+    }
+  }
+
+  await check('MySQL direct client rejects queued work after response parsing fails', async () => {
+    const server = await startMockMysqlServer({ password: 'loopback-fixture', commandReply(payload) {
+      if (payload[0] === 3) return result(Buffer.from([0xfc, 0xfb]))
+    } })
+    const client = createMysqlClient({ port: server.port, password: 'loopback-fixture' })
+    try {
+      const outcomes = await Promise.allSettled([client.simpleQuery('SELECT first'), client.simpleQuery('SELECT second')])
+      eq(outcomes.map((r) => r.status), ['rejected', 'rejected'])
+      ok(!client.connected, 'direct client must be unusable before queued work resumes')
+      ok(/已关闭/.test(outcomes[1].reason.message), 'queued query must not consume leftover packets')
+    } finally { await client.close(); await server.close() }
+  })
+
+  await check('MySQL valid text/prepared length boundaries and ERR keep one reusable socket', async () => {
+    const text = 'x'.repeat(251)
+    const blob = Buffer.from(Array.from({ length: 260 }, (_, i) => i % 256))
+    const max = 9223372036854775807n
+    const ids = []
+    const preparedSql = new Map()
+    const server = await startMockMysqlServer({ password: 'loopback-fixture', commandReply(payload, id) {
+      if (payload[0] === 3) {
+        ids.push(id)
+        const sql = payload.subarray(1).toString('utf8')
+        if (sql === 'SELECT boundary') return result(mysqlLenEncStr(text))
+        if (sql === 'SELECT server_error') return mysqlErr(1064, '42000', 'fixture query rejected')
+      }
+      if (payload[0] === 0x16) {
+        ids.push(id)
+        preparedSql.set(id, payload.subarray(1).toString('utf8'))
+        if (preparedSql.get(id) === 'SELECT prepare_error ?') return mysqlErr(1064, '42000', 'fixture prepare rejected')
+      }
+      if (payload[0] === 0x17 && preparedSql.get(id) === 'SELECT ?, ?, ?, ?') {
+        // Check the actual encoded parameters before echoing their wire bytes as a binary row.
+        eq(payload[10] & 1, 1, 'first input is NULL')
+        eq([...payload.subarray(12, 20)], [6, 0, 0xfb, 0, 8, 0, 0xfd, 0])
+        let pos = 20
+        const size = readMysqlLenInt(payload, pos)
+        eq(size.v, 260); pos = size.next
+        eq(payload.subarray(pos, pos + 260), blob); pos += 260
+        eq(payload.readBigInt64LE(pos), max); pos += 8
+        const str = readMysqlLenInt(payload, pos)
+        eq(str.v, 251)
+        eq(payload.subarray(str.next).toString('utf8'), text)
+        return Buffer.concat([
+          mysqlFrame(Buffer.from([4]), 1),
+          mysqlColDef('nil', 6, 2), mysqlColDef('blob', 0xfb, 3, 63),
+          mysqlColDef('max', 8, 4), mysqlColDef('text', 0xfd, 5), mysqlEof(6),
+          mysqlFrame(Buffer.concat([Buffer.from([0, 4]), payload.subarray(20)]), 7), mysqlEof(8),
+        ])
+      }
+    } })
+    const pool = new MysqlPool({ port: server.port, password: 'loopback-fixture', maxPoolSize: 1 })
+    try {
+      eq((await pool.simpleQuery('SELECT boundary')).rows, [{ value: text }])
+      eq((await pool.query('SELECT ?, ?, ?, ?', [null, blob, max, text])).rows,
+        [{ nil: null, blob, max: max.toString(), text }])
+      for (const phase of ['query', 'prepare', 'execute']) {
+        let failure
+        try {
+          if (phase === 'query') await pool.simpleQuery('SELECT server_error')
+          else await pool.query(phase === 'prepare' ? 'SELECT prepare_error ?' : 'SELECT missing_table WHERE id = ?', [1])
+        } catch (error) { failure = error }
+        ok(failure?.errno > 0, 'well-formed ERR must retain its server identity')
+        eq((await pool.simpleQuery('SELECT 1')).rows, [{ ok: 1 }])
+      }
+      eq(server.connectionCount, 1, 'valid boundaries and server ERR must not discard the connection')
+      ok(ids.every((id) => id === 1))
+    } finally { await pool.close(); await server.close() }
+  })
+}
+
 async function main() {
+  await testMysqlResponseRecovery()
   await testAdapterLifecycle()
   const pgSecret = 'pg_S3cr3t_P@ss!'
   const mySecret = 'my_S3cr3t_P@ss!'
