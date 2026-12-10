@@ -2309,13 +2309,15 @@ async function loadChat(id, seq) {
 }
 
 async function saveNotes(highlights) {
-  if (!state.current) return
+  if (!state.current) return false
   try {
     await rpc('notes.save', { id: state.current.meta.id, highlights })
     state.current.notes = { highlights }
     render()
+    return true
   } catch (error) {
     toast('保存笔记失败：' + error.message)
+    return false
   }
 }
 
@@ -8428,8 +8430,7 @@ async function addHighlight(text, capturedPageRects = null) {
     }
   }
   const highlights = (notes.highlights || []).concat([{ page, text, note, rects, color: 'yellow', at: new Date().toISOString() }])
-  await saveNotes(highlights)
-  toast('已保存高亮')
+  if (await saveNotes(highlights)) toast('已保存高亮')
 }
 
 // ---------------------------------------------------------------- 会话注入（次要通道）

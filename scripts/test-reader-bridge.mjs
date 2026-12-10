@@ -1127,18 +1127,23 @@ try {
     })
   }
   // fingerprint: reader-pdf-cross-page-highlight-normalized-to-start-page
-  for (const scenario of ['forward', 'backward', 'collapsed-forward', 'collapsed-backward', 'changed-selection', 'single', 'bottom', 'tiny-edge', 'outside']) {
+  for (const scenario of ['forward', 'backward', 'collapsed-forward', 'collapsed-backward', 'changed-selection', 'single', 'save-failure', 'bottom', 'tiny-edge', 'outside']) {
     await check(`original-page highlight geometry and real persistence: ${scenario}`, async () => {
       const existing = { page: 2, text: 'Existing highlight', note: 'Keep this note', color: 'yellow', rects: [{ x: .2, y: .2, w: .3, h: .02 }] }
       await annotationApi['notes.save']({ id: paper.id, highlights: [existing] })
       const before = JSON.stringify(await annotationApi['notes.get']({ id: paper.id }))
-      const cross = !['single', 'bottom', 'tiny-edge', 'outside'].includes(scenario)
+      const saveFailure = scenario === 'save-failure'
+      const cross = !['single', 'save-failure', 'bottom', 'tiny-edge', 'outside'].includes(scenario)
       let writes = 0, prompts = 0
       const pendingSaves = []
       const f = await fixture(undefined, async (url, init = {}) => {
         const method = String(url).split('/api/')[1], args = init.body ? JSON.parse(init.body) : {}
         if (method === 'library.get') return response({ meta: { ...paper, hasText: true }, notes: await annotationApi['notes.get']({ id: args.id }) })
-        if (method === 'notes.save') { writes++; const pending = annotationApi[method](args); pendingSaves.push(pending); return response(await pending) }
+        if (method === 'notes.save') {
+          writes++
+          if (saveFailure) return { ok: true, json: async () => ({ ok: false, error: 'SYNTHETIC_NOTES_SAVE_FAILURE' }) }
+          const pending = annotationApi[method](args); pendingSaves.push(pending); return response(await pending)
+        }
       })
       f.window.prompt = () => { prompts++; return 'New selection note' }
       await f.open()
@@ -1180,14 +1185,22 @@ try {
         assert.equal(JSON.stringify(saved), before, 'rejection leaves existing notes byte-equivalent')
       } else {
         assert.equal(writes, 1); assert.equal(prompts, 1)
-        assert.equal(f.requests.findLast(r => r.url.endsWith('/notes.save')).args.highlights.length, 2, 'UI submits old and new highlights')
-        assert.equal(saved.highlights.length, 2)
-        assert.equal(saved.highlights[1].text, text)
-        assert.equal(saved.highlights[1].note, 'New selection note')
-        assert.equal(saved.highlights[1].page, 1)
-        assert.equal(saved.highlights[1].rects[0].y, (top - 100) / 800)
-        assert.match(f.toast.textContent, /已保存高亮/)
-        assert.equal(f.document.querySelector('.page-wrap[data-page="1"]').querySelectorAll('.hl').length, 1)
+        const submitted = f.requests.findLast(r => r.url.endsWith('/notes.save')).args.highlights
+        assert.equal(submitted.length, 2, 'UI submits old and new highlights')
+        assert.equal(submitted[1].text, text)
+        assert.equal(submitted[1].note, 'New selection note')
+        assert.equal(submitted[1].page, 1)
+        assert.equal(submitted[1].rects[0].y, (top - 100) / 800)
+        if (saveFailure) {
+          assert.match(f.toast.textContent, /保存笔记失败.*SYNTHETIC_NOTES_SAVE_FAILURE/)
+          assert.doesNotMatch(f.toast.textContent, /已保存高亮/)
+          assert.deepEqual(JSON.parse(JSON.stringify(f.api.state.current.notes.highlights)), [existing], 'failed highlight is not published locally')
+        } else {
+          assert.equal(saved.highlights.length, 2)
+          assert.deepEqual(saved.highlights[1], submitted[1])
+          assert.match(f.toast.textContent, /已保存高亮/)
+        }
+        assert.equal(f.document.querySelector('.page-wrap[data-page="1"]').querySelectorAll('.hl').length, saveFailure ? 0 : 1)
       }
       assert.deepEqual(saved.highlights[0], existing)
       assert.ok(saved.highlights.every(h => h.rects.every(r => Number.isFinite(r.x + r.y + r.w + r.h) && r.x >= 0 && r.y >= 0 && r.x < 1 && r.y < 1 && r.w > 0 && r.h > 0 && r.x + r.w <= 1 && r.y + r.h <= 1)))
@@ -1201,7 +1214,7 @@ try {
       assert.deepEqual(JSON.parse(restart.stdout), saved)
       await f.open(); await f.document.querySelector('[data-tab="page"]').emit('click'); await f.settle()
       assert.equal(f.document.querySelector('.page-wrap[data-page="2"]').querySelectorAll('.hl').length, 1, 'existing highlighter survives reopen')
-      assert.equal(f.document.querySelector('.page-wrap[data-page="1"]').querySelectorAll('.hl').length, cross || scenario === 'outside' ? 0 : 1)
+      assert.equal(f.document.querySelector('.page-wrap[data-page="1"]').querySelectorAll('.hl').length, cross || scenario === 'outside' || saveFailure ? 0 : 1)
     })
   }
   // fingerprint: reader-annotation-content-hash-conflates-distinct-occurrences
