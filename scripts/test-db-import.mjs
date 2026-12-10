@@ -14,7 +14,7 @@ if (!process.argv.includes('--engine') && !process.argv.includes('--read')) {
     const root = await mkdtemp(path.join(os.tmpdir(), 'pb-import-'))
     try {
       const run = spawnSync(process.execPath, [script, '--engine'], {
-        env: { ...process.env, DSH_PAPER_WORKBENCH_DATA: root, PB_DB_ENGINE: engine },
+        env: { ...process.env, DSH_PAPER_WORKBENCH_DATA: root, PB_DB_PATH: path.join(root, 'workbench.db'), PB_DB_ENGINE: engine },
         encoding: 'utf8', timeout: 120000, windowsHide: true,
       })
       process.stdout.write(run.stdout || '')
