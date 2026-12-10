@@ -1488,3 +1488,19 @@
 - **日更与守卫收尾**：日更PR #173于 `2026-12-10T02:44:21Z` 合入，未满24小时，本轮仅滚动更新，不提日更PR。A释放时报告Loop守卫同步prune已过期且Orca状态`done`的Close session `6c0356cf-2d48-41dc-a45e-09b981be685e`（近期完成PR221）；未重建或操作该会话。其余Close/Release工作与守卫未更动。
 
 <!-- loop-v4-open:open-20261210T143000Z fingerprint:citations-import-discards-bibliographic-fields -->
+
+## 2026-12-10 Open122 · open-20261210T153005Z
+
+- **固定基线**：`dev@9c8dc72535e1701d257caa1b7c1539f9b19d7f17`，tree `e907db8f96094d784d2703af938fc2859d37b4b3`；两路使用 codex / xingchiapi/gpt-6.1-sol / xhigh 新 chat，无嵌套 subagent，守卫观测峰值 6/6。
+- **本轮唯一新单**：[#223](https://github.com/qianxi-00/dsh-paper-workbench/issues/223)，OPEN + `bug`，Leader 已回读正文与原稿一致；合并下列两项独立 P2，均尚未修复。
+- **Open A · NEW_FINDING / done**：`rag-annotation-mutations-not-synchronized` → #223 / A。`annotations.delete/clear` 成功提交后未同步已有 RAG 索引，权威列表和 notes 镜像为空，但 SQLite/JSON、FTS5/BM25、Agent 全库检索及独立冷进程仍返回已删除备注；手动重建恢复。根因 `lib/index.js:2657,2663` 缺少已有 `syncRagBestEffort`，`lib/rag.js:836` 仅在索引缺失时重建。
+- **A 证据与验收**：最终 `node open122-a-probe.mjs` 72 PASS / 20 FAIL / 0 fixtureErrors，exit1；失败全部为同一旧命中未清除根因。SQLite 暖19/6、冷7/6、重建13/0；JSON 暖15/4、冷7/4、重建11/0（PASS/FAIL）；studyNotes 保存/删除正常对照通过，原 `node scripts/test-rag-and-graph.mjs` 10 PASS/0 FAIL、exit0，业务网络0；源码248/248原blob一致。验收覆盖两种删除、两后端/两搜索引擎、同次/冷进程/Agent结果以及保存编辑同步；保留其他论文及材料。
+- **Open B · NEW_FINDING / done**：`citation-graph-unmatched-title-fallback-publishes-unrelated-root` → #223 / B。目标没有 DOI 或 DOI 查询404，题名不精确匹配时 `lib/graph.js:312` 的 `exact || results[0]` 把 W910 其他论文当作当前论文图谱中心并缓存24h；暖读零fetch及独立冷进程均复用错误图谱。`lib/index.js:2815` 与 `assets/app/app.js:11327-11328` 将结果绑定当前论文并自动选中错误根节点。
+- **B 证据与验收**：`node open122-b-repro.mjs` 修正夹具隔离后两次独立运行各19 PASS/11 FAIL、exit1；失败是同一根因的多个观测。精确题名在第二条、精确DOI、空结果明确报错、强制刷新恢复及文库不变等对照通过，导出83/83原blob一致。未确认候选不得发布为已确认根节点或写入该缓存；诊断应可重试或明确选择，覆盖正确匹配、缓存及独立冷读。
+- **终态全量去重**：Leader 刷新98张业务Issue、124张全状态PR，含49张CLOSED+fixed-in-dev、0 needs-human；读取dev和agent/loop-memory四份ledger/LESSONS。两指纹首次v4登记均duplicate=false。#216/PR219为功能需求/实现；#78、#87、#103C、#183、#196、#218、#222均不同根因；开放PR220/221未覆盖。本轮仅建1张Issue，不另建重复单。
+- **边界**：真实API/store/RAG/tools与临时合成文档、离线OpenAlex；B仅轻量执行源码UI函数。未验真实DSH/浏览器、实时OpenAlex、真实PDF/用户库、外置DB、其他OS/Node与完整npm test。Leader仅审阅证据、去重/建单及同步账本，未跑业务测试、未改业务代码。
+- **调度与日更**：A chat `9530f1fb-3357-4b30-80ff-16b0414cb0d4`、B chat `e9bdac57-40c8-44f4-87e2-65c5d17314d7` 明确终态并分别释放精确guard；Leader末尾释放本chat guard并读回。最近账本PR173于`2026-12-10T02:44:21Z`合入，未满24h，本轮仅追加滚动分支，无日更PR；LESSONS最高Seen=2，无须晋升AGENTS。
+- **证据索引**：Orca父事项582；A贡献事项583。原始探针/JSON/完整性和去重记录位于本轮chat scratch的`open122-a-probe.mjs`、`open122-a-evidence/`、`open122-b-repro.mjs`、`open122-b-result.json`与`open122-b-source-verify.json`；GitHub单内保留不依赖本机路径的复现步骤、永久源码链接和验收标准。
+
+<!-- loop-v4-open:open-20261210T153005Z fingerprint:rag-annotation-mutations-not-synchronized -->
+<!-- loop-v4-open:open-20261210T153005Z fingerprint:citation-graph-unmatched-title-fallback-publishes-unrelated-root -->
