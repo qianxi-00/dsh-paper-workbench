@@ -40,6 +40,7 @@ const state = {
   filter: '',
   picked: new Set(),
   categoryEditor: null,
+  importDirReport: null,
   expanded: loadTree(), // 已展开的专题（默认空 = 全部收起）
   tempCollapsed: new Set(), // 搜索期间的临时收起，不写 localStorage
   current: null, // library.get: { meta, outline, notes, zhChars, ocr }
@@ -2391,7 +2392,7 @@ function renderSide() {
         obsidianEnabled()
           ? h('button', { onclick: importFromVault, title: '扫描 Obsidian 卡片里记录的原始 PDF 并入库' }, '从笔记库导入')
           : null,
-        h('button', { onclick: importFromDir, title: '扫描本地目录（及子文件夹）里的全部 PDF 批量入库' }, '批量导入目录'),
+        h('button', { onclick: importFromDir, title: '批量导入本地 PDF；子目录最多扫描 4 层、每次最多 500 份，未扫描范围会在结果中说明' }, '批量导入目录'),
         h('button', { onclick: () => toggleOnline() }, state.tab === 'online' ? '返回阅读' : '在线检索'),
         state.picked.size > 0
           ? h('button', { class: 'primary', onclick: comparePicked, title: '让 agent 对比这些论文并写一篇方向综述' }, '对比综述 (' + state.picked.size + ')')
@@ -2554,6 +2555,19 @@ function renderCategoryEditor() {
         h('button', { id: 'paper-category-clear', disabled: editor.busy, onclick: () => save('') }, '移至未分类'))))
 }
 
+function renderImportDirReport() {
+  const { scan, summary } = state.importDirReport
+  const reasons = { 'max-depth': '超出 ' + scan.maxDepth + ' 层扫描深度', 'max-files': '达到每次 ' + scan.maxFiles + ' 份 PDF 上限', 'read-error': '目录读取失败' }
+  const close = () => { state.importDirReport = null; render() }
+  return h('div', { class: 'overlay' },
+    h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '目录导入扫描范围' },
+      h('div', { class: 'modal-head' }, h('strong', {}, '目录扫描不完整'), h('span', { class: 'spacer' }), h('button', { onclick: close }, '关闭')),
+      h('p', {}, summary + '。统计仅包含已扫描到的 PDF，不代表目录内的全部文件。'),
+      h('p', {}, '从所选目录（第 0 层）起最多扫描 ' + scan.maxDepth + ' 层子目录，每次最多 ' + scan.maxFiles + ' 份 PDF；隐藏项与符号链接不扫描。'),
+      h('p', {}, '以下路径相对于所选目录，未扫描范围内的 PDF 数量未知。请改选下列目录作为起点补导；达到文件数上限时请选择更小的子目录或分批整理，读取失败时检查目录权限后重试。已入库论文会自动跳过。'),
+      h('ul', {}, scan.unscanned.map(item => h('li', {}, h('code', {}, item.path), '：' + (reasons[item.reason] || item.reason))))))
+}
+
 function toggleGroup(topic, searching) {
   if (searching) {
     if (state.tempCollapsed.has(topic)) state.tempCollapsed.delete(topic)
@@ -2599,6 +2613,7 @@ function renderMain() {
   if (state.convPicker.open) overlays.push(renderConvPicker())
   if (state.layoutReport) overlays.push(renderLayoutReport())
   if (state.categoryEditor) overlays.push(renderCategoryEditor())
+  if (state.importDirReport) overlays.push(renderImportDirReport())
   if (state.showSettings) return h('section', { class: 'main' }, renderTopbar(), h('div', { class: 'content' }, renderSettings()), ...overlays)
   const isOnline = state.tab === 'online' || (!state.current && state.online.items.length > 0)
   const content = isOnline ? renderOnline() : !state.current ? renderEmpty() : renderReader()
@@ -6698,12 +6713,15 @@ function uploadPdf() {
 }
 
 async function importFromDir() {
-  const dir = window.prompt('输入本地论文文件夹的绝对路径（会递归扫描子文件夹里的 .pdf 并以文件夹名作分组）：')
+  const dir = window.prompt('输入本地论文文件夹的绝对路径（子目录最多扫描 4 层，每次最多 500 份 PDF；以文件夹名作分组，未扫描范围会在结果中说明）：')
   if (!dir || !dir.trim()) return
   toast('正在批量扫描目录导入 PDF…')
   try {
     const value = await rpc('library.importDir', { dir: dir.trim(), recursive: true })
-    toast('扫描 ' + value.scanned + ' 份 PDF，新入库 ' + value.imported.length + ' 篇，跳过 ' + value.skipped.length + ' 篇')
+    const summary = '扫描 ' + value.scanned + ' 份 PDF，新入库 ' + value.imported.length + ' 篇，跳过 ' + value.skipped.length + ' 篇'
+    const incomplete = value.scan && !value.scan.complete
+    state.importDirReport = incomplete ? { scan: value.scan, summary } : null
+    toast((incomplete ? '扫描不完整：' : '') + summary)
     await loadLibrary()
     render()
   } catch (error) {
