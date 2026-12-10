@@ -9,8 +9,10 @@ import { spawnSync } from 'node:child_process'
 import childProcess from 'node:child_process'
 import { syncBuiltinESMExports } from 'node:module'
 import { test, mock } from 'node:test'
-import { EXECUTION_DEFAULTS } from './loop/protocol.mjs'
+import { EXECUTION_DEFAULTS, REPO_ID } from './loop/protocol.mjs'
+import { LIBRARY } from './loop/env.mjs'
 import {
+  SESSION_TTL_MS,
   acquireMergeLock,
   acquireSession,
   claimIssue,
@@ -79,9 +81,12 @@ test('guard reentry binds and updates its workspace without changing ownership o
     assert.equal(readState(dir).activeSessions.dev.worktree, fs.realpathSync.native(first))
     acquireSession(dir, { ...owner, worktree: second, externalActive: 5 })
     const saved = readState(dir).activeSessions.dev
-    assert.deepEqual(saved, { ...owner, worktree: fs.realpathSync.native(second), startedAt })
+    assert.deepEqual(saved, { ...owner, worktree: fs.realpathSync.native(second), startedAt, updatedAt: saved.updatedAt, expiresAt: saved.expiresAt })
+    assert.ok(Date.parse(saved.expiresAt) > Date.parse(saved.updatedAt))
     acquireSession(dir, owner)
-    assert.deepEqual(readState(dir).activeSessions.dev, saved, 'omitting worktree cannot clear the binding')
+    const afterOmit = readState(dir).activeSessions.dev
+    assert.deepEqual(afterOmit, { ...owner, worktree: fs.realpathSync.native(second), startedAt, updatedAt: afterOmit.updatedAt, expiresAt: afterOmit.expiresAt }, 'omitting worktree cannot clear the binding')
+    assert.ok(Date.parse(afterOmit.expiresAt) >= Date.parse(saved.expiresAt))
     for (const invalid of [
       { role: 'close-qa' }, { roundId: 'other' }, { externalActive: 6 },
       { externalActive: -1 }, { externalActive: '1' }, { externalActive: NaN },
@@ -166,7 +171,7 @@ test('cleanup planner protects dirty tracked worktrees, unmerged branches, activ
     mainWorktreePath: '/repo/main',
     worktrees: [
       { path: '/repo/main', branch: 'dev', dirtyTracked: true },
-      { path: '/repo/wt-merged-clean', branch: 'agent/fix-1', dirtyTracked: false, taskCompleted: true },
+      { path: '/repo/wt-merged-clean', branch: 'agent/fix-1', dirtyTracked: false, taskCompleted: true, ageMs: 31 * 60000 },
       { path: '/repo/wt-merged-dirty', branch: 'agent/fix-2', dirtyTracked: true },
       { path: '/repo/wt-unmerged', branch: 'agent/wip-3', dirtyTracked: false },
       { path: '/repo/wt-active', branch: 'agent/fix-4', dirtyTracked: false },
@@ -203,7 +208,14 @@ test('real temporary Git repo cleanup removes only merged clean Loop worktrees a
   const realSpawn = childProcess.spawnSync
   const orcaMock = mock.method(childProcess, 'spawnSync', (cmd, args, opts) => String(cmd).toLowerCase().includes('orca')
     ? { status: 0, stdout: JSON.stringify({ ok: true, result: { worktrees: [], truncated: false, hostScope: { omittedHostIds: [] } } }), stderr: '' }
+    : cmd === 'gh' ? { status: 0, stdout: '[[]]', stderr: '' }
     : realSpawn(cmd, args, opts))
+  const realRead = fs.readFileSync
+  const libraryMock = mock.method(fs, 'readFileSync', (file, ...args) => file === LIBRARY
+    ? JSON.stringify({ env: [{ name: 'GH_TOKEN', value: 'fixture-only-not-a-credential' }] })
+    : realRead(file, ...args))
+  const now = Date.now() + 31 * 60000
+  const clockMock = mock.method(Date, 'now', () => now)
   syncBuiltinESMExports()
   const git = (cwd, ...args) => {
     const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
@@ -249,7 +261,7 @@ test('real temporary Git repo cleanup removes only merged clean Loop worktrees a
     assert.equal(fs.existsSync(wtUnmerged), true)
     assert.ok(inspectGitRepo(mainRepo).localBranches.includes('agent/merged-dirty'))
   } finally {
-    orcaMock.mock.restore(); syncBuiltinESMExports()
+    orcaMock.mock.restore(); libraryMock.mock.restore(); clockMock.mock.restore(); syncBuiltinESMExports()
     fs.rmSync(base, { recursive: true, force: true })
   }
 })
@@ -488,4 +500,147 @@ test('legacy v4 state.json remains backward compatible and status exposes v4.1 f
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('expired guards keep working/unknown sessions and reject a seventh slot without writing', async () => {
+  const dir = mkTemp('loop-v4-expiry-safety-')
+  const expired = new Date(Date.now() - SESSION_TTL_MS - 1000).toISOString()
+  try {
+    for (let i = 0; i < 6; i++) acquireSession(dir, { sessionId: `s${i}`, role: 'leader', roundId: 'r' })
+    const state = readState(dir)
+    for (const guard of Object.values(state.activeSessions)) { guard.startedAt = expired; guard.updatedAt = expired; guard.expiresAt = expired }
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state))
+    const before = fs.readFileSync(path.join(dir, 'state.json'), 'utf8')
+    const status = await loopCli(['status', '--dir', dir, '--offline'])
+    assert.equal(status.activeSessions.length, 6, 'TTL is not evidence that execution stopped')
+    assert.throws(() => acquireSession(dir, { sessionId: 'seventh', role: 'close-dev', roundId: 'r' }), /Concurrency cap/)
+    assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before)
+    assert.throws(() => acquireSession(dir, { sessionId: 's0', role: 'close-qa', roundId: 'other' }), /identity mismatch/)
+    assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('TTL reclamation requires exact native idle evidence; heartbeat and release preserve other ownership', async () => {
+  const dir = mkTemp('loop-v4-native-ttl-'), t0 = Date.now(), expired = new Date(t0 - SESSION_TTL_MS - 1).toISOString()
+  const ids = Array.from({ length: 9 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
+  let calls = 0
+  const realSpawn = childProcess.spawnSync
+  const patch = mock.method(childProcess, 'spawnSync', (cmd, args, options) => {
+    if (!String(cmd).toLowerCase().includes('orca')) return realSpawn(cmd, args, options)
+    assert.deepEqual(args.slice(0, 2), ['agent', 'read'])
+    calls++
+    const id = args[2].slice('orca_session_id:'.length), i = ids.indexOf(id)
+    if (i === 3) return { status: 1, stdout: '' }
+    if (i === 4) return { status: 0, stdout: '{' }
+    return { status: 0, stdout: JSON.stringify({ ok: true, result: { kind: 'chat', orcaSessionId: i === 5 ? ids[0] : id, state: i === 1 ? 'working' : i === 2 ? 'unknown' : 'done' } }) }
+  })
+  syncBuiltinESMExports()
+  try {
+    acquireSession(dir, { sessionId: 'seed', role: 'leader', roundId: 'r' })
+    const state = readState(dir)
+    state.activeSessions = Object.fromEntries(ids.map(id => [id, { sessionId: id, role: 'leader', roundId: 'r', worktree: dir, startedAt: expired }]))
+    state.activeSessions[ids[6]].expiresAt = 'unavailable'
+    state.activeSessions[ids[1]].expiresAt = expired
+    delete state.activeSessions[ids[7]].startedAt
+    state.activeSessions[ids[8]].expiresAt = new Date(t0 + SESSION_TTL_MS).toISOString()
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state))
+    const raw = fs.readFileSync(path.join(dir, 'state.json'), 'utf8')
+    const status = await loopCli(['status', '--dir', dir, '--offline'])
+    assert.equal(status.activeSessions.length, 9, 'offline status cannot prove any session idle')
+    assert.equal(calls, 0)
+    const offlineRelease = await loopCli(['guard', '--dir', dir, '--offline', '--release', '--session', 'missing'])
+    assert.equal(offlineRelease.activeCount, 9)
+    assert.equal(calls, 0, 'offline release never probes Orca')
+    // Status stays read-only even when its online projection can exclude an idle expired record.
+    const rel = releaseSession(dir, { sessionId: 'missing', nowMs: t0 })
+    assert.deepEqual(rel.pruned, [ids[0]])
+    assert.equal(rel.activeCount, 8)
+    assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8') === raw, false)
+    assert.deepEqual(Object.keys(readState(dir).activeSessions), ids.slice(1))
+
+    const saved = readState(dir)
+    saved.activeSessions = { [ids[0]]: state.activeSessions[ids[0]], [ids[1]]: state.activeSessions[ids[1]] }
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(saved))
+    const before = fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), beforeCalls = calls
+    assert.throws(() => acquireSession(dir, { sessionId: ids[0], role: 'close-qa', roundId: 'other', nowMs: t0 }), /identity mismatch/)
+    assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before)
+    assert.equal(calls, beforeCalls, 'identity check precedes reclamation')
+    assert.throws(() => acquireSession(dir, { sessionId: 'new', role: 'open-a', roundId: 'new', nowMs: t0, externalActive: 6 }), /Concurrency cap/)
+    assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before, 'failed admission cannot persist reclamation')
+    const renewed = acquireSession(dir, { sessionId: ids[0], role: 'leader', roundId: 'r', nowMs: t0, externalActive: 4 })
+    assert.equal(renewed.idempotent, true)
+    assert.equal(renewed.activeCount, 6)
+    assert.deepEqual(renewed.pruned, [])
+    const guard = readState(dir).activeSessions[ids[0]]
+    assert.equal(guard.startedAt, expired)
+    assert.equal(guard.worktree, dir)
+    assert.equal(guard.updatedAt, new Date(t0).toISOString())
+    assert.equal(guard.expiresAt, new Date(t0 + SESSION_TTL_MS).toISOString())
+    const nowRaw = fs.readFileSync(path.join(dir, 'state.json'), 'utf8')
+    for (const bad of [{ ttlMs: 0 }, { ttlMs: -1 }, { ttlMs: NaN }, { ttlMs: '60000' }, { nowMs: -1 }, { nowMs: NaN }]) {
+      assert.throws(() => acquireSession(dir, { sessionId: ids[0], role: 'leader', roundId: 'r', ...bad }), /ttlMs|nowMs/)
+      assert.throws(() => releaseSession(dir, { sessionId: 'missing', ...bad }), /ttlMs|nowMs/)
+      assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), nowRaw)
+    }
+    releaseSession(dir, { sessionId: ids[0] })
+    assert.deepEqual(Object.keys(readState(dir).activeSessions), [ids[1]])
+  } finally { patch.mock.restore(); syncBuiltinESMExports(); fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('native CLI counts untracked chats once, reclaims idle expiry, and fails closed on incomplete activity', async () => {
+  const dir = mkTemp('loop-v4-native-cap-'), id = '00000000-0000-4000-8000-000000000000'
+  let mode = 'idle', workerFailure = false
+  const expired = new Date(Date.now() - SESSION_TTL_MS - 1).toISOString(), realSpawn = childProcess.spawnSync
+  const patch = mock.method(childProcess, 'spawnSync', (cmd, args, options) => {
+    if (!String(cmd).toLowerCase().includes('orca')) return realSpawn(cmd, args, options)
+    const result = value => ({ status: 0, stdout: JSON.stringify({ ok: true, result: value }) })
+    if (args.includes('worker-list')) return workerFailure ? { status: 1, stdout: '' } : result({ workers: [] })
+    if (args[0] === 'agent') return result({ kind: 'chat', orcaSessionId: id, state: 'done' })
+    assert.deepEqual(args, ['worktree', 'ps', '--json'])
+    if (mode === 'failure') return { status: 1, stdout: '' }
+    return result({ truncated: mode === 'truncated', hostScope: { omittedHostIds: mode === 'omitted' ? ['remote'] : [] }, worktrees: [
+      { repoId: REPO_ID, agents: mode === 'unknown-id' ? [{ state: 'unknown' }] : [] },
+      { botHome: true, bot: 'leader', agents: Array.from({ length: mode === 'full' ? 6 : 1 }, (_, i) => ({ orcaSessionId: `live-${i}`, state: i ? 'unknown' : 'working' })) },
+      { botHome: true, bot: 'close', agents: [{ orcaSessionId: 'live-0', state: 'working' }] },
+    ] })
+  })
+  syncBuiltinESMExports()
+  try {
+    acquireSession(dir, { sessionId: id, role: 'leader', roundId: 'old' })
+    const state = readState(dir)
+    state.activeSessions[id] = { sessionId: id, role: 'leader', roundId: 'old', startedAt: expired }
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state))
+    const before = fs.readFileSync(path.join(dir, 'state.json'), 'utf8')
+    const status = await loopCli(['status', '--dir', dir])
+    assert.equal(status.activeSessions.length, 0)
+    assert.equal(status.expiredSessionsCount, 1)
+    assert.equal(status.reclaimableSessionsCount, 1)
+    assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before)
+    const guard = await loopCli(['guard', '--dir', dir, '--role', 'close-dev', '--round', 'new', '--session', 'live-0'])
+    assert.equal(guard.activeCount, 1, 'a native chat already running does not take a second slot')
+    assert.deepEqual(guard.pruned, [id])
+    assert.equal(readState(dir).activeSessions[id], undefined)
+    for (const bad of ['full', 'failure', 'truncated', 'omitted', 'unknown-id']) {
+      mode = bad
+      const raw = fs.readFileSync(path.join(dir, 'state.json'), 'utf8')
+      await assert.rejects(loopCli(['guard', '--dir', dir, '--role', 'open-a', '--round', 'r', '--session', 'new-chat']))
+      assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), raw)
+    }
+    mode = 'idle'; workerFailure = true
+    const raw = fs.readFileSync(path.join(dir, 'state.json'), 'utf8')
+    await assert.rejects(loopCli(['guard', '--dir', dir, '--role', 'open-a', '--round', 'r', '--session', 'new-chat']), /activity unknown/)
+    assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), raw)
+  } finally { patch.mock.restore(); syncBuiltinESMExports(); fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('guard rejects an expired missing identity record without replacing it', () => {
+  const dir = mkTemp('loop-v4-null-identity-')
+  try {
+    acquireSession(dir, { sessionId: 'owner', role: 'leader', roundId: 'r' })
+    const state = readState(dir); state.activeSessions.owner = null
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state))
+    const raw = fs.readFileSync(path.join(dir, 'state.json'), 'utf8')
+    assert.throws(() => acquireSession(dir, { sessionId: 'owner', role: 'close-dev', roundId: 'other' }), /identity mismatch/)
+    assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), raw)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })

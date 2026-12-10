@@ -684,8 +684,270 @@ const annA = annotation('ann-a', 'hash-one', 'First', 'A private note')
 const annB = annotation('ann-b', 'hash-b-unrelated', 'Unrelated', 'B original note')
 const ids = items => Array.from(items, item => item.id).sort()
 
+// Run the real standalone conversation controls and registry. The transport can
+// deliver a read already queued when abort fired, just as a buffered SSE chunk can.
+async function conversationFixture(count = 1, { failRemove = false } = {}) {
+  for (const conv of (await annotationApi['conv.list']()).items) await annotationApi['conv.remove']({ id: conv.id })
+  for (let i = 0; i < count; i++) await annotationApi['conv.create']({ title: 'Synthetic conversation ' + i, paperIds: [] })
+  const streams = [], calls = [], pending = new Set()
+  const f = await fixture('', async (url, init = {}) => {
+    if (url.startsWith('/paper-workbench/session/follow?')) {
+      const queue = [], readers = []
+      const deliver = packet => readers.length ? readers.shift()(packet) : queue.push(packet)
+      const stream = {
+        id: new URL(url, origin).searchParams.get('conv'), signal: init.signal,
+        event(event, data) { deliver({ value: { done: false, value: new TextEncoder().encode('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n') } }) },
+        frame(data) { this.event('frame', data) },
+        end() { deliver({ value: { done: true } }) },
+        fail() { deliver({ error: new Error('SYNTHETIC_LATE_READ_FAILURE') }) },
+      }
+      streams.push(stream)
+      return { ok: true, headers: { get: () => 'text/event-stream' }, body: { getReader: () => ({
+        read: async () => { const packet = queue.length ? queue.shift() : await new Promise(resolve => readers.push(resolve)); if (packet.error) throw packet.error; return packet.value },
+      }) } }
+    }
+    const method = url.split('/api/')[1], args = init.body ? JSON.parse(init.body) : {}
+    if (method?.startsWith('conv.') || method === 'session.cancel') {
+      calls.push({ method, args })
+      if (failRemove && method === 'conv.remove') return { ok: true, json: async () => ({ ok: false, error: 'SYNTHETIC_REMOVE_FAILURE' }) }
+      const request = annotationApi[method](args)
+      pending.add(request)
+      try { return response(await request) } finally { pending.delete(request) }
+    }
+  })
+  const settle = f.settle
+  f.settle = async () => { for (let i = 0; i < 5; i++) { await Promise.allSettled([...pending]); await settle() } }
+  await f.settle()
+  const menu = async () => { if (!f.document.querySelector('.conv-menu')) await f.document.querySelector('.conv-name').emit('click'); await f.settle() }
+  const click = async name => { await menu(); await f.button(name).emit('click'); await f.settle() }
+  return Object.assign(f, { streams, calls, menu, click, async dispose() { f.api.state.session.available = false; for (const stream of streams) stream.end(); await f.settle() } })
+}
+
 try {
+  for (const kind of ['snapshot', 'message', 'delta', 'error', 'done', 'transport-error', 'read-error', 'eof']) {
+    await check('last conversation deletion rejects queued ' + kind + ' and preserves empty controls', async () => {
+      const f = await conversationFixture(), old = f.streams.at(-1), seq = f.api.state.session.seq
+      try {
+        old.frame({ kind: 'snapshot', messages: [{ role: 'assistant', text: 'Original history' }] }); await f.settle()
+        assert.match(f.document.querySelector('.chat-messages').textContent, /Original history/)
+        await f.click('删除')
+        assert.equal((await annotationApi['conv.list']()).items.length, 0)
+        // Continue after recording abort state so the old implementation also
+        // proves whether queued callbacks can corrupt the empty screen.
+        const aborted = old.signal.aborted
+        if (kind === 'transport-error') old.event('error', { error: 'REMOVED_STREAM_ERROR' })
+        else if (kind === 'read-error') old.fail()
+        else if (kind === 'eof') old.end()
+        else old.frame({ kind, role: 'assistant', text: 'REMOVED_STREAM_TEXT', messages: [{ role: 'assistant', text: 'REMOVED_STREAM_SNAPSHOT' }] })
+        await f.settle()
+        assert.equal(f.api.state.session.frames.length, 0, 'queued frame must not refill deleted history')
+        assert.equal(f.api.state.session.error, '', 'queued error must not refill empty state')
+        assert.equal(f.document.querySelectorAll('.msg').length, 0)
+        assert.equal(f.document.querySelector('.conv-name-text').textContent, '新建对话')
+        assert.equal(f.api.state.session.started, '')
+        assert.equal(f.api.state.session.streaming, false)
+        assert.equal(f.api.state.session.abort, null)
+        assert.ok(f.api.state.session.seq > seq, 'stop must invalidate the old generation')
+        await f.menu()
+        assert.equal(f.button('删除').disabled, true)
+        assert.equal(f.button('改名').disabled, true)
+        assert.ok(!f.button('＋ 新建').disabled)
+        assert.equal(aborted, true, 'remove must unsubscribe the old observer')
+        assert.equal(f.calls.some(call => call.method === 'session.cancel'), false, 'view removal cannot cancel the Agent')
+      } finally { await f.dispose() }
+    })
+  }
+  for (const ending of ['eof', 'read-error']) {
+    await check('old ' + ending + ' cannot clear a new conversation stream busy state', async () => {
+      const f = await conversationFixture(), old = f.streams.at(-1)
+      try {
+        await f.click('删除'); await f.click('＋ 新建')
+        const current = f.streams.at(-1), selected = f.api.state.chats.activeId
+        assert.notEqual(current, old)
+        current.frame({ kind: 'message', role: 'assistant', text: 'Current conversation message' }); await f.settle()
+        if (ending === 'eof') old.end(); else old.fail()
+        await f.settle()
+        assert.equal(f.api.state.session.streaming, true, 'retired stream completion must not mark the current stream idle')
+        assert.equal(f.api.state.session.error, '')
+        assert.equal(f.api.state.session.abort.signal, current.signal)
+        assert.equal(current.signal.aborted, false)
+        assert.equal(f.api.state.chats.activeId, selected)
+        assert.match(f.document.querySelector('.chat-messages').textContent, /Current conversation message/)
+        current.end(); await f.settle()
+        assert.equal(f.api.state.session.streaming, false, 'current stream completion still marks itself idle')
+      } finally { await f.dispose() }
+    })
+  }
+  for (const mode of ['cancel', 'failure']) {
+    await check('last conversation remove ' + mode + ' preserves selection, history and live subscription', async () => {
+      const f = await conversationFixture(1, { failRemove: mode === 'failure' }), old = f.streams.at(-1)
+      try {
+        const before = await annotationApi['conv.list'](), seq = f.api.state.session.seq
+        if (mode === 'cancel') f.window.confirm = () => false
+        await f.click('删除')
+        assert.deepEqual(await annotationApi['conv.list'](), before)
+        assert.equal(f.api.state.chats.activeId, before.activeId)
+        assert.equal(f.api.state.session.seq, seq)
+        assert.equal(old.signal.aborted, false)
+        old.frame({ kind: 'message', role: 'assistant', text: 'Still valid history' }); await f.settle()
+        assert.match(f.document.querySelector('.chat-messages').textContent, /Still valid history/)
+        if (mode === 'failure') assert.equal(f.toast.textContent, '删除失败：SYNTHETIC_REMOVE_FAILURE')
+        else assert.equal(f.calls.some(call => call.method === 'conv.remove'), false)
+      } finally { await f.dispose() }
+    })
+  }
+  await check('delete one of two, reconnect, rename and switch retain only the selected subscription', async () => {
+    const f = await conversationFixture(2), old = f.streams.at(-1)
+    try {
+      const before = await annotationApi['conv.list'](), otherId = before.items.find(conv => conv.id !== before.activeId).id
+      await f.click('删除')
+      assert.equal(old.signal.aborted, true)
+      assert.equal(f.api.state.chats.activeId, otherId)
+      assert.equal((await annotationApi['conv.list']()).activeId, otherId)
+      const fallback = f.streams.at(-1)
+      assert.equal(fallback.id, otherId)
+      old.event('error', { error: 'OLD_ERROR' }); old.end(); await f.settle()
+      assert.equal(f.api.state.session.error, '')
+      assert.equal(f.api.state.session.streaming, true)
+      // The handler returns the subscription lifetime; observe its start without
+      // waiting for an intentionally still-open stream to finish.
+      void f.button('重连').emit('click'); await f.settle()
+      assert.equal(fallback.signal.aborted, true)
+      const reconnected = f.streams.at(-1)
+      fallback.frame({ kind: 'message', role: 'assistant', text: 'STALE_RECONNECT' }); fallback.end(); await f.settle()
+      assert.equal(f.api.state.session.streaming, true)
+      f.window.prompt = () => '  Renamed   control  '
+      await f.click('改名')
+      assert.equal(f.document.querySelector('.conv-name-text').textContent, 'Renamed control')
+      assert.equal((await annotationApi['conv.list']()).items[0].title, 'Renamed control')
+      await f.click('＋ 新建')
+      assert.equal(reconnected.signal.aborted, true)
+      await f.menu()
+      await f.document.querySelectorAll('.conv-item').find(node => node.textContent.startsWith('Renamed control')).emit('click'); await f.settle()
+      assert.equal(f.api.state.chats.activeId, otherId)
+      assert.equal(f.streams.at(-1).id, otherId)
+      f.streams.at(-1).event('error', { error: 'CURRENT_ERROR' }); await f.settle()
+      assert.equal(f.api.state.session.error, 'CURRENT_ERROR', 'current transport errors stay visible')
+      assert.doesNotMatch(f.document.querySelector('.chat-messages').textContent, /STALE_RECONNECT/)
+      assert.equal(f.calls.some(call => call.method === 'session.cancel'), false)
+    } finally { await f.dispose() }
+  })
   for (const meta of [paper, other]) await store.addPaper({ ...meta, srcPath: '' })
+  // fingerprint: settings-ocr-cancelled-draft-survives-reopen-and-unrelated-save
+  for (const scenario of [
+    'clear-cancel', 'clear-close', 'replace-cancel', 'replace-close', 'repeated-dismiss',
+    'blank-save', 'clear-save', 'replace-save', 'replace-render-save', 'clear-render-save',
+    'replace-then-clear', 'clear-then-replace', 'replace-then-blank',
+    'clear-validation-retry', 'replace-validation-retry', 'replace-ai-retry',
+  ]) {
+    await check(`settings OCR draft follows visible current intent: ${scenario}`, async () => {
+      const initial = 'synthetic-ocr-initial-does-not-authenticate'
+      const replacement = 'synthetic-ocr-replacement-does-not-authenticate'
+      await store.setConfig({ storage: 'link', ocr: { token: initial }, database: { driver: 'sqlite', tablePrefix: 'pb_' }, ai: { translateModel: null, chatModel: null, temperature: 0.2, concurrency: 10 } })
+      const calls = []
+      let settingsLoads = 0, rejectAi = scenario === 'replace-ai-retry'
+      const real = new Set(['settings.get', 'settings.set', 'ai.settings.get', 'ai.settings.set', 'search.topics'])
+      const f = await fixture(undefined, async (url, init = {}) => {
+        const method = String(url).split('/api/')[1], args = init.body ? JSON.parse(init.body) : {}
+        if (method === 'doctor.run') return response({ ok: true, checks: [] })
+        if (!real.has(method)) return undefined
+        if (method === 'settings.set' || method === 'ai.settings.set') calls.push({ method, args: structuredClone(args) })
+        if (rejectAi && (method === 'ai.settings.set' || (method === 'settings.set' && args.patch.ai))) {
+          return { ok: false, status: 500, json: async () => ({ error: 'synthetic AI save failure' }) }
+        }
+        try {
+          const result = await annotationApi[method](args)
+          if (method === 'settings.get') settingsLoads++
+          return response(result)
+        } catch (error) { return { ok: false, status: 400, json: async () => ({ error: error.message }) } }
+      })
+      const input = () => f.document.querySelector('input[type="password"][autocomplete="off"]')
+      const edit = async action => {
+        if (action === 'clear') await f.button('清除 Key').emit('click')
+        else { input().value = action === 'blank' ? '' : replacement; await input().emit('input') }
+      }
+      const open = async (configured = true) => {
+        const before = settingsLoads
+        const opener = f.document.querySelectorAll('button').find(node => ['设置', '设置与环境自检'].includes(node.getAttribute('title')))
+        assert.ok(opener, 'public settings opener exists')
+        await opener.emit('click')
+        for (let i = 0; i < 100 && settingsLoads === before; i++) await new Promise(resolve => setTimeout(resolve, 2))
+        await f.settle()
+        assert.equal(settingsLoads, before + 1, 'reopen reloads real settings')
+        assert.ok(input(), 'OCR field is rendered')
+        assert.equal(input().value, '', 'a new form starts with a blank OCR field')
+        if (configured) assert.match(f.document.textContent, /留空表示不修改/)
+      }
+      const persisted = async (expected, storage) => {
+        assert.equal((await store.getConfig()).ocr.token === expected, true, 'warm config agrees with intent')
+        const raw = JSON.parse(await readFile(path.join(dataRoot, 'config.json'), 'utf8'))
+        assert.equal(raw.ocr.token === expected, true, 'disk agrees with intent')
+        assert.equal(raw.storage, storage)
+        assert.equal((await annotationApi['settings.get']()).config.ocr.configured, Boolean(expected))
+        const cold = spawnSync(process.execPath, ['--input-type=module', '-e', `import {getConfig} from ${JSON.stringify(new URL('../lib/store.js', import.meta.url).href)}; const c=await getConfig();console.log(JSON.stringify({matches:c.ocr.token===${JSON.stringify(expected)},storage:c.storage}))`], { env: { ...childEnvironment({}), DSH_PAPER_WORKBENCH_DATA: dataRoot, PYTHONUTF8: '1', PB_FORCE_SYNTH_SAMPLE: '1', PADDLE_OCR_TOKEN: '' }, encoding: 'utf8', shell: false, windowsHide: true, timeout: 15000 })
+        assert.equal(cold.status, 0, cold.stderr)
+        assert.deepEqual(JSON.parse(cold.stdout), { matches: true, storage })
+      }
+      await open()
+      const dismissed = /-(cancel|close)$/.test(scenario) || scenario === 'repeated-dismiss'
+      if (dismissed) {
+        const rounds = scenario === 'repeated-dismiss' ? ['clear-cancel', 'replace-close', 'clear-close', 'replace-cancel'] : [scenario]
+        for (const round of rounds) {
+          await edit(round.split('-')[0])
+          const before = await readFile(path.join(dataRoot, 'config.json'), 'utf8')
+          await (round.endsWith('close') ? f.document.querySelector('#settings-close') : f.button('取消')).emit('click')
+          assert.equal(f.document.querySelector('#settings-save'), null, 'dismiss removes the form')
+          assert.equal(calls.length, 0, 'dismiss never submits settings')
+          assert.equal(await readFile(path.join(dataRoot, 'config.json'), 'utf8'), before)
+          await open()
+        }
+      } else if (scenario.startsWith('clear')) await edit('clear')
+      else if (scenario.startsWith('replace')) await edit('replace')
+      if (scenario === 'replace-then-clear') { await edit('clear'); assert.equal(input().value, '', 'explicit clear also clears the visible replacement') }
+      if (scenario === 'clear-then-replace') await edit('replace')
+      if (scenario === 'replace-then-blank') await edit('blank')
+      const expected = dismissed || ['blank-save', 'replace-then-blank'].includes(scenario) ? initial
+        : scenario.startsWith('clear') && scenario !== 'clear-then-replace' || scenario === 'replace-then-clear' ? '' : replacement
+      if (scenario.includes('-render-')) {
+        const obsidian = f.document.querySelector('#obsidian-enabled')
+        obsidian.checked = true
+        await obsidian.emit('change')
+        assert.equal(input().value === (expected === replacement ? replacement : ''), true, 'ordinary render retains current visible OCR draft')
+      }
+      const storage = f.document.querySelectorAll('select').find(node => node.children.some(option => option.value === 'copy'))
+      storage.value = 'copy'; await storage.emit('change')
+      if (scenario.includes('validation-retry')) {
+        const prefix = f.document.querySelector('#db-prefix')
+        prefix.value = 'invalid prefix'; await prefix.emit('input')
+        const before = await readFile(path.join(dataRoot, 'config.json'), 'utf8')
+        await f.document.querySelector('#settings-save').emit('click')
+        assert.ok(f.document.querySelector('#settings-save'), 'ordinary rejection keeps retry form')
+        assert.match(f.toast.textContent, /设置保存失败/)
+        assert.equal(await readFile(path.join(dataRoot, 'config.json'), 'utf8'), before)
+        assert.equal(calls.some(call => call.method === 'ai.settings.set'), false)
+        prefix.value = 'pb_'; await prefix.emit('input')
+      }
+      await f.document.querySelector('#settings-save').emit('click')
+      if (rejectAi) {
+        assert.match(f.toast.textContent, /普通设置已保存.*AI 设置保存失败/)
+        assert.ok(f.document.querySelector('#settings-save'), 'AI rejection keeps retry form')
+        await persisted(expected, 'copy')
+        // A normal rerender must retain the draft that the open retry form promises.
+        const checkbox = f.document.querySelector('#obsidian-enabled')
+        checkbox.checked = true; await checkbox.emit('change')
+        assert.equal(input().value === replacement, true)
+        rejectAi = false
+        await f.document.querySelector('#settings-save').emit('click')
+      }
+      assert.equal(f.document.querySelector('#settings-save'), null)
+      assert.equal(f.toast.textContent, '设置已保存')
+      const patch = calls.findLast(call => call.method === 'settings.set' && call.args.patch.ocr).args.patch
+      assert.equal(patch.ocr.token === (expected === initial ? '' : expected === '' ? null : replacement), true, 'actual settings.set patch matches current visible intent')
+      await persisted(expected, 'copy')
+      await open(Boolean(expected))
+      await f.button('取消').emit('click')
+    })
+  }
   // fingerprint: settings-ai-save-failure-overwritten-by-success
   for (const scenario of ['ai-failure-retry', 'ordinary-failure', 'nested', 'flat', 'legacy', 'min', 'max', 'clear-credentials']) {
     await check(`settings save preserves committed AI and retry draft: ${scenario}`, async () => {
