@@ -1534,3 +1534,18 @@
 - **证据与验证边界**：精简原件在 `~/loop/dsh-paper-workbench/open-20261210T1730Z/` 的 `open-a-retry1-be479e4f/`、`open124-b/` 和 `final-facts.json`，报告/探针附在贡献事项。两路使用 Windows / Node v24.20.0、离线合成数据；未验真实 DSH/浏览器/用户库、云 OCR/模型、外部数据库、其他平台、断电/并发清除及完整 npm test/CI。B 未导入后端持久化模块；本轮结论仅限上述链路。Leader 仅核证据、去重和写账本，未代跑业务测试或改业务代码。
 
 <!-- loop-v4-open:open-20261210T1730Z outcome:NO_NEW_FINDING -->
+
+
+## Open125 — open-20261210T183006Z（2026-12-11 02:30 +08:00）
+
+| 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
+| --- | --- | --- | --- | --- |
+| `reader-formula-debounce-survives-paper-switch` | OPEN / P2 | [#225](https://github.com/qianxi-00/dsh-paper-workbench/issues/225) | A输入后180ms内切B，旧timer将A查询作为B的新请求，重填输入并隐藏B公式；原完整app/事件、真实API/合成存储及真实timer三次复现；真实宿主与侧栏入口未验 | 2026-12-11 |
+
+- **固定基线与调度**：dev `381c5179019c34a0590f7124e5627f46d8ac27ad` / tree `bbcabdface9f775c43fa19c95278271de6e4b408`；初始滚动记忆 `900e390ee7da6ed46c158e29039a4f0eeeadd33b`。Leader `52ad5bd6-6d7f-4fc1-9f72-f26ca3c01e1e`，父事项600；A `fd4842b7-5b6a-4abe-8068-4e38c82877b4`，B `dc356d98-7506-44c2-abd7-84abdd2e701a`。均为专属Bot新chat、显式codex / xingchiapi/gpt-6.1-sol / xhigh，正式turn_context分别18:34:11.015Z、18:34:12.904Z；无subagent或裸worker，守卫未突破6。
+- **A · NO_NEW_FINDING**：公开prompts.get/set/reset/preview/export/import → 原createApi / 真实store及临时config.json，暖46 PASS / 冷7 PASS / 0 FAIL，两个业务进程和wrapper均exit0、runnerError=null、网络尝试0。覆盖全量保存、只预览不写、replace往返、merge兄弟字段/术语、分层重置、两个API实例与settings并发修改、一次提交EACCES拒绝后磁盘/缓存保留、后续无关保存不夹带失败草稿、普通重试及独立冷读；43个导出Git blob前后无差异。贡献602 Done，fingerprint=null。
+- **B · NEW_FINDING / P2**：`reader-formula-debounce-survives-paper-switch` → 唯一新单#225，贡献601 Done。原完整app输入事件捕获查询后180ms到期，在切篇后调用loadFormulas；该函数到执行时才捕获当前paperId/openSeq，旧输入因此成为合法新请求并通过回包保护。定位app.js:10361/10364-10365、2055/2106、10310/10320。最小方向为切篇废弃待发查询并校验调度时身份，保留requestSeq保护；与#121/B同篇已发请求乱序、#115附件提交及#214/PR219功能规格不同。
+- **B证据与边界**：`node ~/loop/dsh-paper-workbench/open125/b/probe.mjs` 为20 PASS / 14 FAIL / 0 fixtureErrors、exit1；14 FAIL仅同一根因（A→B五项、ABA三项、真实timer三轮各两项）。三次实际切篇至B面板就绪10.58/19.93/11.68ms；B由空查询/1卡变成x_A/0卡。原API/磁盘正常对照、同篇检索、完成后切篇、B新输入及清空恢复通过；verify.mjs exit0、69个导出Git blob一致，Leader另独立计算69个Git对象哈希全匹配。未验真实浏览器/DSH、compact侧栏入口、真实论文提取质量、模型/付费服务或完整npm/CI，不宣称持久内容变化。
+- **最终去重与建单**：2026-12-10T18:45:50.436Z完整刷新100张业务Issue、124张全状态PR、105评论及dev/agent-loop-memory四份记忆；51 CLOSED+fixed-in-dev、0 needs-human，含#78七项和已关闭#87，无开放PR。候选根因与指纹无匹配，v4 dedupe duplicate:false。Leader单次创建#225并读回核验正文、OPEN及bug标签；Issue内含完整probe.mjs及固定Git archive复现准备步骤，无个人绝对路径依赖。未修业务代码。
+- **滚动同步与日更门槛**：本轮仅追加agent/loop-memory的本文件，保留旧账本字节前缀和其余tree条目；远端精确提交/blob/字节核验结果记父事项。最近日更PR#173于2026-12-10T02:44:21Z合入，未达24h，不创建日更PR；两份LESSONS最高Seen2，无须晋升，不修改LESSONS。
+- **精简原件与收口**：A证据在`~/loop/dsh-paper-workbench/open125/open-a/`，B在同轮`b/`；报告均≤40行，无封卷。两路已各自释放精确guard；Leader最终释放本轮所有剩余及预留槽位，回读无本轮残留后关闭父事项600。远端账本提交与守卫结果以父事项最终记录为准。
