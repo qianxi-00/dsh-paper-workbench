@@ -36,6 +36,7 @@ export const SUITES = {
     { id: 'scripts/test-figures.mjs', runtime: 'node', args: ['scripts/test-figures.mjs'] },
     { id: 'assets/pdf_tool.py --self-test', runtime: 'python', args: ['assets/pdf_tool.py', '--self-test'] },
     { id: 'scripts/test-ai.mjs', runtime: 'node', args: ['scripts/test-ai.mjs'] },
+    { id: 'scripts/test-prompts.mjs', runtime: 'node', args: ['scripts/test-prompts.mjs'] },
     { id: 'scripts/test-browse-history.mjs', runtime: 'node', args: ['scripts/test-browse-history.mjs'] },
     { id: 'scripts/test-safety.mjs', runtime: 'node', args: ['scripts/test-safety.mjs'] },
     { id: 'scripts/test-smoke.mjs', runtime: 'node', args: ['scripts/test-smoke.mjs'] },

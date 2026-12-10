@@ -67,6 +67,8 @@ node scripts/test-distribution.mjs
 
 `versions[].engines` 只记录索引声明，缺失就保留缺失，不填 `*`。`verified-live` 只确认索引条目和预期 npm registry，不验证包下载、签名或真实宿主兼容。`followUp.status=waiting-review/policy` 是附有 basisDate 的既有申请背景，不由脚本读取当前 GitHub 审核决定；执行外部操作前仍需刷新原线程。请求仅 GET、拒绝重定向、60 秒超时、每源解压后 12 MiB 上限；使用 Node 原生 fetch，受限网络失败时按环境排查并保留错误结果。
 
+- 本工作分支已在 `package.json` 补齐 `engines: { "node": ">=20.0.0", "dsh": ">=0.2.0-rc.2" }`（满足 `semver.validRange` 并消除市场「未声明宿主要求」徽标）、更新 ≤140 字中文卖点描述，并在 `scripts/loop/market.mjs` 登记 10 个目标 DSH 插件市场（`TARGET_MARKETS`：Awesome DSH Plugin、DSH Market、jsDelivr `dsh-plugin-catalog`、DSH Open 开放市场、DSH Plugin Scout、Bruce Pro、DSH Get、DSH Hub、FindHarness、DPharness）与双语隐私透明简介刷新能力（`MARKET_DESCRIPTIONS` + `patchAwesomeYaml`）。上述元数据仅在后续正式发版推送至 npm / GitHub Release 并完成上游目录同步后才在线上生效，工作分支修改不代表线上索引已更新。
+
 ### Scout：兼容声明与生成规则
 
 在上游 `956d0e944734649feda0bc299adeed68d913e8c2`，`slimManifest` 未保留 engines，生成器的仓库和 npm 候选两次使用 peer-only 判定，最终 exporter 却已优先采用 `engines.dsh`。提案将既有最终规则复用于前筛，并保留 engines；夹具经过真实 normalizeNode、generateMarket 和官方 Format 1 parser，覆盖 engines-only、目标不兼容、无范围、workspace 不合成范围及 engines 优先级。
@@ -118,7 +120,7 @@ node scripts/test-distribution.mjs
 
 “最近一次”按组保留，不代表整个仓库最终只剩一条运行：每个 workflow 保留最近完成的运行及最近成功的运行；CI 对核心分支和开放 PR 分支分别保留最近结果与最近成功结果；已发布 tag 对应的 Release 运行另行保留，且 **`main` 上近 14 天内的 `workflow_dispatch` Release 运行及关联产物全部保留**（保护 24h canary 灰度与 `release-qa` 证据链）。所有非 completed 运行均保留。每个 ref 仅保留最近访问的一个 Actions cache，同一 ref 的其他 cache key 可能需要冷启动。GitHub Releases、tags 和 release assets 不在清理范围内。
 
-> **Minor / Major 发版后自动更新插件市场**：在 `v1.3.0` 及后续 Minor/Major 正式版通过 `verify-close` 后，由 `close-release` 在本机运行 `node scripts/loop/market.mjs --version X.Y.Z --apply`（Patch 版默认跳过）：自动核验 npm `latest` 与 GitHub Release，同步 `qianxi-00/awesome-dsh-plugin` fork、更新 YAML 并提上游 PR（若 `GH_TOKEN` 缺跨仓提 PR 权限，自动退化为推好 fork 分支并输出一键 compare 链接），同步跑 `distribution:check` 并探测 Bruce `≥ 5 stars` 门槛。
+> **Minor / Major 发版后自动更新插件市场**：在 `v1.3.0` 及后续 Minor/Major 正式版通过 `verify-close` 后，由 `close-release` 在本机运行 `node scripts/loop/market.mjs --version X.Y.Z --apply`（Patch 版默认跳过）：自动核验 npm `latest` 与 GitHub Release，同步 `qianxi-00/awesome-dsh-plugin` fork、更新 YAML（含版本号、tarball 与双语隐私透明 `description.zh`/`description.en`）并提上游 PR（若 `GH_TOKEN` 缺跨仓提 PR 权限，自动退化为推好 fork 分支并输出一键 compare 链接），同步跑 `distribution:check` 并探测 Bruce `≥ 5 stars` 门槛；10 个目标市场的同步机制清单以 `scripts/loop/market.mjs` 的 `TARGET_MARKETS` 为准。
 
 Artifact 只有在关联信息能匹配到本轮 runs 快照、且关联 run 已 completed 后，才可能进入删除计划。缺少 run 关联或关联 run 不在快照中的 artifact 一律保守保留；关联的 run 尚未 completed 时，即使 artifact 标记 expired 也保留。summary 分别列出无关联、快照外 run、未完成 run 的产物 ID 与保留原因。已知 completed run 的过期产物，或未被保留策略覆盖的 completed run 产物，才可能删除。列表端点并非原子快照，因此未知关联不能按过期状态推定安全。
 

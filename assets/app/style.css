@@ -470,7 +470,11 @@ button.ai-chip:hover:not(:disabled) {
   padding: 24px 28px 104px;
 }
 
-.sec-head { scroll-margin-top: 14px; }
+.sec-head {
+  scroll-margin-top: 14px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 48px;
+}
 .sec-title {
   display: flex;
   align-items: baseline;
@@ -522,11 +526,14 @@ button.ai-chip:hover:not(:disabled) {
   background: var(--accent-soft);
 }
 
-.para {
+.para,
+.para-row {
   position: relative;
   padding: 9px 12px;
   border-radius: 9px;
   scroll-margin-top: 14px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
   transition: background 0.14s ease, box-shadow 0.14s ease;
 }
 .para:hover { background: color-mix(in srgb, var(--bg-soft) 72%, transparent); }
@@ -1088,7 +1095,7 @@ button.switch.on::before { content: '●'; }
   padding: 7px 14px;
   border-radius: 999px;
   font-size: 12px;
-  z-index: 40;
+  z-index: 60;
   box-shadow: var(--shadow);
   max-width: 80vw;
 }
@@ -1944,3 +1951,251 @@ body.pdf-dark .ann-insert-chip { background: rgba(91, 33, 182, 0.32); color: #dd
 .toc-entry[data-toc-level="2"] { margin-left: 16px; }
 .toc-entry[data-toc-level="3"] { margin-left: 32px; }
 .paper-category { font-size: 11px; padding: 2px 4px; }
+
+/* ---------------- v1.4 持久弹层根节点 / 用量统计 / 提示词与预设 ---------------- */
+#pb-modal-root {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+#pb-modal-root[hidden] { display: none; }
+#pb-modal-root > .overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: auto;
+}
+#pb-modal-root > .overlay.settings-overlay {
+  align-items: center;
+  padding: 20px 16px;
+}
+
+.usage-stats-bar {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-soft);
+  font-size: 12px;
+}
+.usage-stats-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.usage-stats-title { font-weight: 600; color: var(--text); }
+.usage-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.usage-stat-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+}
+.usage-stat-label { color: var(--muted); font-size: 11px; }
+.usage-stat-val { font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; }
+.usage-paper-line { margin-top: 6px; }
+
+.prompts-section {
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg-soft);
+  padding: 8px 12px;
+}
+.prompts-collapse-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.prompts-collapse-arrow { font-size: 12px; color: var(--muted); width: 12px; }
+.prompts-preset-pill {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.prompts-dirty-pill {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #f59e0b 20%, transparent);
+  color: #b45309;
+}
+.prompts-toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0 6px;
+}
+.prompts-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.prompts-tabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  margin: 8px 0 10px;
+  padding-bottom: 6px;
+}
+.prompts-tab {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.prompts-tab:hover { color: var(--text); background: var(--bg-raised); }
+.prompts-tab.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  font-weight: 600;
+}
+.prompt-lock-banner {
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+}
+.prompt-lock-badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.prompt-slot-card {
+  padding: 10px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-raised);
+}
+.prompt-slot-card textarea {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.prompt-slot-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+}
+.prompt-vars-hint {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.prompt-preview-box {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  background: var(--bg-raised);
+}
+.prompt-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.prompt-preview-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 6px 0 3px;
+}
+.prompt-preview-box pre {
+  margin: 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+}
+.prompt-warn {
+  font-size: 12px;
+  color: #b45309;
+  margin-bottom: 6px;
+}
+.prompts-import-box,
+.glossary-bulk-box {
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: 7px;
+  border: 1px dashed var(--line);
+  background: var(--bg-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.prompts-import-box textarea,
+.glossary-bulk-box textarea {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.glossary-table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.glossary-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 1fr) 28px;
+  gap: 6px;
+  align-items: center;
+}
+.glossary-row.glossary-head {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 0 2px;
+}
+@media (max-width: 680px) {
+  .usage-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .glossary-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px; }
+  .glossary-row > :nth-child(3) { display: none; }
+}
