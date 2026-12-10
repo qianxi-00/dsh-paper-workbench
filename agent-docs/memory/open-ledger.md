@@ -1520,3 +1520,17 @@
 - **证据索引**：本轮 `a-retry1/REPORT.txt`、`b/REPORT.txt`、`leader-b-source-check.json`、`created-issue.json`，精简原始探针/结果随对应贡献事项与本轮临时目录保留；GitHub #224 含不依赖本机路径的复现步骤、实际下载证据、永久源码链接和验收清单。
 
 <!-- loop-v4-open:open-20261210T163005Z fingerprint:citations-export-output-not-bound-to-format-and-scope -->
+
+## 2026-12-11 Open124 · open-20261210T1730Z
+
+- **固定基线与结论**：`dev@4922f6a6ddfd2020912422a75e6c887cc1bfe8d6`，tree `4d73e0e19edac6c2e471d2fe367fdf8fc158216e`。A retry1、B 均为 `NO_NEW_FINDING`、fingerprint=null；本轮新增 Issue **0**，不将既有修复回归计为新问题。最终刷新时 `origin/dev` 已前移至 `381c5179019c34a0590f7124e5627f46d8ac27ad`，本轮验证基线未变。
+- **Open A · retry1 / done**：专属新 chat `be479e4f-2e4e-4b8d-9533-02675af6532b`；`node scripts/test-doc-recovery.mjs` **29 PASS / 0 FAIL**，exit0、runnerError=null、networkAttempts=0，44/44 固定源码 blob 前后相符。覆盖同路径 PDF 替换、短暂抽取失败保留旧身份与 stale、普通读取及独立进程恢复、既有离线文本降级；#98 已关闭且有 fixed-in-dev，PR108 已合并，不重复建单。调用链 `lib/index.js:1898` → `lib/doc.js:1167,1226,1322,1357` → `lib/pdf.js:485,530` → `lib/store.js:744,813,849`；API 入口仅静态核对。两条 PyMuPDF FutureWarning 不计产品失败。
+- **A 首轮历史与安全边界**：chat `76ee2bc8-1b24-4055-ad1b-a5bfefd2a171` 以 `Codex stopped this response after a safety check. Review your request and send again.` 结束，贡献事项594记录 `INCOMPLETE` 后 Done；未完成的 OCR 清除时序线索未采纳。一次新会话重试限定既有普通文档恢复测试，未续被中断动作、未删除生成目录、未改变门禁；重试贡献事项595 Done。
+- **Open B · done**：专属新 chat `0d31a005-7d1f-4537-a6cb-89ba4aaa2fef`，完整未改 app + 原 DOM/VM 平台夹具，四篇合成 library.list 记录；`node probe.mjs` **30 PASS / 0 FAIL / 1 SKIP / 0 fixtureErrors**，exit0。跨组勾选、筛选隐藏、无命中、收起展开及取消选择后，数量/勾选/对比提交论文集合一致；未连接原生会话或少于两篇时不提交。5/5 导出 blob 前后相符，业务网络0，贡献事项593 Done。
+- **B 范围与对照**：`assets/app/app.js:203,2520,2646,2752,2764,2773,8029,8496`；唯一 SKIP 为本地文库无分页控件，`docs/guide.md:13` 的分页说明属于在线检索。未将 #144 已选论文移出、#179 旧回包、#137 订阅筛选等既有根因重报；准备期技能参考命令 `Unknown reference "commands" for orchestration.` 不属于产品失败。
+- **最终去重事实**：Leader 读取 **100** 张全状态业务 Issue、**124** 张全状态 PR、**105** 条评论，含 **50** 张 CLOSED + fixed-in-dev、**0** needs-human、**0** 开放 PR；已读 dev 和 agent/loop-memory 两支 ledger/LESSONS，覆盖 #78 七项、#87、#98、已关闭 #218 及 #222/#223/#224。无新候选，不调用空指纹 dedupe、不创建 Issue 或重复补证据。
+- **调度与运行参数**：两角色均显式 `codex / xingchiapi/gpt-6.1-sol / xhigh` 新 chat，实际参数已从各自 turn_context 核对；无嵌套 subagent 或裸 worker。Leader 实际 session guard 核验为4/6，预留槽位均按精确 ID 释放；A/B 最终分别确认自身 guard 已释放。父事项591在远端账本验证及本 chat guard 释放后收口，不触碰 Close/Release 的锁或守卫。
+- **日更与教训**：最近账本汇总 PR173 于 `2026-12-10T02:44:21Z` 合入；最终快照距其约15.05小时，未满24小时，仅追加固定滚动分支，不提日更 PR。双支 LESSONS 的严格 Seen 字段最高2，无晋升 AGENTS 条目。
+- **证据与验证边界**：精简原件在 `~/loop/dsh-paper-workbench/open-20261210T1730Z/` 的 `open-a-retry1-be479e4f/`、`open124-b/` 和 `final-facts.json`，报告/探针附在贡献事项。两路使用 Windows / Node v24.20.0、离线合成数据；未验真实 DSH/浏览器/用户库、云 OCR/模型、外部数据库、其他平台、断电/并发清除及完整 npm test/CI。B 未导入后端持久化模块；本轮结论仅限上述链路。Leader 仅核证据、去重和写账本，未代跑业务测试或改业务代码。
+
+<!-- loop-v4-open:open-20261210T1730Z outcome:NO_NEW_FINDING -->
