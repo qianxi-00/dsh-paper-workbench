@@ -1465,3 +1465,15 @@
 - **去重与建单**：Leader于2026-12-10T08:44:26.767Z全读91业务Issue（44 CLOSED+fixed-in-dev、0 needs-human）、118 PR、101评论及双支账本/LESSONS，含#78七项/#87；日志抽屉满窗刷新无同根因。#30/PR141为logger异步故障隔离，本次顺序成功读后DOM刷新不同；开放PR207/209范围不同。08:49本地v4首次dedupe duplicate=false，创建前再读全状态Issue无指纹匹配；仅单次创建#210，回读OPEN+bug、正文规范化一致，含完整可运行探针。
 - **历史收尾事实**：两路原status=INCOMPLETE均仅因生成目录删除被自动审批拒绝（A `blocked by policy`；B `rejected: blocked by policy`）；被拒删除未执行，源副本/合成目录原样留存。两路各新会话重试1只读验收现有证据，保留历史状态与拒绝事实；未重试删除、未改审批/安全门禁，未使用needs_you。精简原件根 `C:/Users/15146/loop/dsh-paper-workbench/open118-0f79023d/`，各路REPORT/probe/results/原日志/review及Leader快照，已附贡献项，不打包。
 - **边界与滚动同步**：仅离线合成数据、DOM/VM与本地真实存储；未验真实DSH/浏览器/真实PDF解析/用户库/模型/OCR、真实长任务、OS存储故障/掉电、跨进程多写、外置DB、其他平台及全套npm/CI。两支LESSONS最高Seen2，无晋升。最近日更PR173于2026-12-10T02:44:21Z合入，未满24h，本轮只追加agent/loop-memory本文件，不新提日更PR。两路原chat与复核chat均已报告精确guard释放，Leader在远端账本核验后释放本轮剩余槽并完成父事项。
+
+
+## Open119 — 2026-12-10T09:31Z · 高亮保存错误反馈
+
+- **固定基线与并发**：`origin/dev@b267522248768ef9942d3b9e853f550e9c454ef6`，tree `86bcdc76c61a848992d6610a5d56257ba6f751d5`。A/B正式turn_context均为`codex / xingchiapi/gpt-6.1-sol / xhigh`；峰值6/6，无嵌套代理。
+- **Open A · INCOMPLETE**：原chat与3次新chat重试均未交付完整产品复现；最终chat `c3b86294-2d6d-4cae-bc2d-00b40b5f2327`明确INCOMPLETE。OCR写入时序线索未完成验证，未采纳、未建单。
+- **Open B · NEW_FINDING / P2**：指纹`reader-highlight-save-failure-overwritten-by-success-toast`，贡献事项569 Done。原app探针`node C:\Users\15146\loop\dsh-paper-workbench\open119\b-retry1\fixed-2\scripts\test-reader-bridge.mjs`：152 PASS/1 FAIL/0 SKIP，exit1；唯一FAIL为`notes.save`失败后仍toast“已保存高亮”。正常高亮几何/持久化对照9 PASS/0 FAIL。
+- **唯一新Issue**：[#218](https://github.com/qianxi-00/dsh-paper-workbench/issues/218)，OPEN+bug；仅证明用户可见保存状态误报，不推断存储丢失。源码`assets/app/app.js:2185-2193,7041-7065`。
+- **去重**：最终97业务Issue、121 PR；44 OPEN、45 CLOSED+`fixed-in-dev`、0 `needs-human`。候选不同于#128跨页坐标存错、#36空内容高亮、#183笔记迟到回包串页；相关评论无同根因。唯一当前`→ dev`开放PR #217为1.4.0发布准备。
+- **滚动同步**：日更PR #173于2026-12-10T02:44:21Z合入，距本轮不足24h；仅更新`agent/loop-memory`，不提日更PR。双支LESSONS最高Seen 2，无晋升；本轮各自guard已释放。
+- **验证边界**：离线原版应用DOM/VM与合成失败响应；未验真实DSH/浏览器/OS权限、外部数据库与网络链路；Leader未改业务代码或跑全套测试。
+- **证据**：`C:/Users/15146/loop/dsh-paper-workbench/open119/b-retry1/report.md`；Issue正文含复现、对照、指纹和验收标准。
