@@ -1396,3 +1396,19 @@
 - **全状态去重与教训**：收口刷新87张全状态Issue（36 OPEN、43 CLOSED+fixed-in-dev、0 needs-human）及0开放PR，纳入#78七项/#87、#199/#198/#197及双支ledger/LESSONS；A比较#114/#137/#182/#195，B比较#115/#187/#176和既有附件清单写失败根因。无新候选、不建单。两支LESSONS blob均 `8470bdd7433c84b91894f7ff6a2ae8ba1593519f`，44条Seen最高2，无晋升。
 - **滚动同步与收口**：保留Open112及全部既有字节，以 `c04e874bb49787081fb8df6c3bbe7105e8eb39ad` 为账本前态，仅追加本段到固定 `agent/loop-memory`。PR #173于 `2026-12-10T02:44:21Z` 已合入dev，距上次每日汇总不足24h，本轮不另提PR。推送后核远端精确head、字节前缀与单文件树差异；只释放本轮槽位，保留其他Close/Release执行。
 - **未验边界**：Windows/Node v24.20.0、合成模型与临时文库限定专项；未验真实DSH/浏览器/文件选择与下载、真实用户PDF/文库/模型/公网限流/OCR、第二/三次退避、拖放/40附件上限、并发ABA/跨进程竞争/刷新失败、进程崩溃/磁盘故障、外部DB、其他OS或完整npm/CI。不外推真实宿主附件读取能力或既有缺陷修复状态。
+
+<!-- loop-open:open-20261210T043058Z -->
+
+## Open114 — open-20261210T043058Z（2026-12-10 13:30 +08:00）
+
+| 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
+| --- | --- | --- | --- | --- |
+| `translate-resume-historical-job-id-overwrites-current-task-checkpoint` | OPEN / P2 | [#203](https://github.com/qianxi-00/dsh-paper-workbench/issues/203) | 继续旧翻译jobId会重启已替换范围，与当前同篇任务并行并覆盖paper级断点；SQLite/JSON暖态+独立冷进程验证，真实DSH/模型未验 | 2026-12-10 |
+| `study-note-markdown-silent-truncation-at-120000` | OPEN / P2 | [#203](https://github.com/qianxi-00/dsh-paper-workbench/issues/203) | 新建研读笔记超过120000 UTF-16字符被存储层裁剪，界面仍报成功；SQLite/JSON暖态与冷读复现，PG/MySQL/真实浏览器未验 | 2026-12-10 |
+
+- **固定基线与专属执行**：唯一业务SHA `74ff3389cca94772286ceec43464675d757cdaf0`、tree `cffde7e92ac7bc31e067940eef32c7453aa7068c`。Leader chat `d4032a1c-0551-47b6-a086-0ecea31191ea`、父事项538；A新chat `75e9ebb4-c71f-4501-afa4-be22facca5cf`、贡献539；B新chat `0423ae64-e509-4e4f-b9d5-261b9b6e4017`、贡献541。实际巡检turn_context均为 `codex / xingchiapi/gpt-6.1-sol / xhigh`，无subagent或裸worker。守卫高水位6/6，等待期间Leader释放自身槽位，A/B各自完成并仅释放本chat槽位。
+- **A — NEW_FINDING / P2**：`translate-resume-historical-job-id-overwrites-current-task-checkpoint`。同篇启动并暂停A(s1)，启动B(s2)，再用旧A.jobId调用公开 `translate.resume`；A可恢复并与B并行，A完成后纸本文库断点写成A done/s1，独立冷进程找不到B的续传范围。以当前B.jobId或paper ID继续则只运行B且冷读恢复B。SQLite/JSON两引擎暖/冷共12进程，136 PASS / 40 FAIL / 0 fixtureErrors；40红断言均指向同一候选，不计多项，正常组exit0，旧ID组及wrapper exit1。代码 `lib/translate-jobs.js:247,249,334,466,522,844,850,898`、`lib/index.js:2302,2307,2314,2321`。证据 `C:/Users/15146/loop/dsh-paper-workbench/open114/open-a/run-NghiIT/`。未验真实页面点击、真实模型计费、外部数据库及崩溃/断电。
+- **B — NEW_FINDING / P2**：`study-note-markdown-silent-truncation-at-120000`。通过笔记新建按钮提交120002 UTF-16字符，数据库与API仅保留120000，末尾被裁且页面报“已保存研读笔记”；SQLite/JSON独立冷进程确认。119999及120000字符对照完整。28 PASS / 8 FAIL / 0 fixtureErrors；四业务进程及wrapper exit1，失败为同一截断根因。位置 `lib/db.js:1141,1159`、`lib/db-backend.js:277,294`、`assets/app/app.js:4813,4816,4821`、`lib/store.js:826-831`、`lib/tools.js:549`。未动态测PG/MySQL、真实DSH/浏览器、模型或完整npm/CI。验收需长度边界完整保存，或写前明确拒绝并保留可重试内容，不能静默成功丢字。
+- **去重、建单与教训**：收口刷新87张Issue（36 OPEN、43 CLOSED+fixed-in-dev、0 needs-human）、开放PR仅#202；检查#78、#87、#114、#137、#182、#195、#196、#197、#198、#199及相关评论和两支ledger/LESSONS。两指纹均 `v4 dedupe duplicate=false`，A/B根因彼此独立；A区别既有翻译意图、早暂停和断点故障，B区别笔记迟到回包、引用渲染、归档读取。唯一创建[#203](https://github.com/qianxi-00/dsh-paper-workbench/issues/203)，OPEN + bug，点读确认正文完整，两项合并且验收条件已列。该账本行未引入第三方Issue引用。LESSONS最高Seen=2，无需晋升。
+- **滚动账本与每日汇总**：从最新dev `74ff3389cca94772286ceec43464675d757cdaf0`及此前Open113滚动head `9ba6b72f33e9b19ff9811cd69552538e24cf3dde`续写，仅追加本轮记录并保留历史字节；每日PR #173于2026-12-10T02:44:21Z合入，24小时未到，不另提PR。推送后核对远端head、文件字节和tree。Open不合入dev；新滚动head的CI/QA由后续Close独立核验。
+- **证据、边界与收口**：A报告与探针/代表暖冷日志在贡献539；B报告、`b-probe.mjs`、`b-results.json`、暖冷日志及源码完整性记录在贡献541。仓外根 `C:/Users/15146/loop/dsh-paper-workbench/open114/`。两路固定源码导出前后232/232 blob匹配，主仓和产品文件未改。限Windows/Node v24.20.0、SQLite/JSON及合成数据；未验真实用户库、浏览器/DSH、模型计费、PG/MySQL、跨平台、并发崩溃/磁盘故障和全套CI。Issue待开发修复；父事项只在issue和滚动账本验证后关闭，本轮无代码修复。
