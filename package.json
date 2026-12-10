@@ -1,6 +1,6 @@
 {
   "name": "dsh-paper-workbench",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "零依赖 DSH 科研论文工作台：常驻毫秒级 PDF 双语对照、1–100 自由并发持久翻译、120k 上下文自适应深度精讲、原生 DSH 会话联动、可配置提示词/术语表与学科预设、云版面 OCR/中文版 PDF、arXiv/OpenAlex 订阅与 Obsidian 知识库同步。",
   "type": "module",
   "icon": "./icon.svg",

@@ -42,6 +42,7 @@ export const SUITES = {
     { id: 'scripts/test-smoke.mjs', runtime: 'node', args: ['scripts/test-smoke.mjs'] },
     { id: 'scripts/test-toc-structure.mjs', runtime: 'node', args: ['scripts/test-toc-structure.mjs'] },
     { id: 'scripts/test-db-drivers.mjs', runtime: 'node', args: ['scripts/test-db-drivers.mjs'] },
+    { id: 'scripts/test-db-import.mjs', runtime: 'node', args: ['scripts/test-db-import.mjs'] },
     { id: 'scripts/test-page-identity.mjs', runtime: 'node', args: ['scripts/test-page-identity.mjs'] },
     { id: 'scripts/test-net-proxy.mjs', runtime: 'node', args: ['scripts/test-net-proxy.mjs'] },
     { id: 'scripts/test-config-concurrency.mjs', runtime: 'node', args: ['scripts/test-config-concurrency.mjs'] },

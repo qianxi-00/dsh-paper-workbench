@@ -8447,16 +8447,21 @@ function closeSearch() {
   renderModals()
 }
 
+let searchRequest = 0
+
 async function runSearch(query) {
   if (!state.current) return
   const id = state.current.meta.id
   const seq = state.openSeq
-  const stale = () => seq !== state.openSeq || !state.current || state.current.meta.id !== id
+  const request = ++searchRequest
+  const stale = () => request !== searchRequest || seq !== state.openSeq || !state.current || state.current.meta.id !== id
   const q = String(query || '').trim()
   state.search.q = q
   state.search.error = ''
   if (!q) {
     state.search.hits = []
+    state.search.active = 0
+    state.search.busy = false
     renderModals()
     return
   }

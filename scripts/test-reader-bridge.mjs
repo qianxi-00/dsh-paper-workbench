@@ -148,6 +148,102 @@ async function check(name, run) {
 const chatReply = value => ({ ok: true, json: async () => ({ ok: true, value }) })
 const chatStream = () => ({ ok: true, headers: { get: () => 'text/event-stream' },
   body: { getReader: () => ({ read: async () => ({ done: true }) }) } })
+
+// Search the real application through input/Enter; only the RPC response order is controlled.
+async function searchFixture() {
+  const pending = []
+  const f = await fixture('?embed=1&native=1', async (url, init = {}) => {
+    if (!url.endsWith('/api/search.doc')) return
+    return new Promise((resolve, reject) => pending.push({ args: JSON.parse(init.body), resolve, reject }))
+  })
+  await f.open()
+  await f.button('🔍').emit('click')
+  const submit = async query => {
+    const input = f.document.getElementById('search-input')
+    input.value = query
+    await input.emit('input')
+    await input.emit('keydown', { key: 'Enter' })
+    await f.settle()
+  }
+  const complete = async (index, outcome = 'second') => {
+    if (outcome === 'failure') pending[index].reject(new Error('search failure ' + index))
+    else pending[index].resolve(chatReply({ hits: outcome === 'empty' ? [] : [{
+      kind: 'paragraph', key: outcome === 'first' ? 'hash-one' : 'hash-two', page: outcome === 'first' ? 1 : 3,
+      text: outcome === 'first' ? doc.paragraphs[0].text : doc.paragraphs[1].text, at: 0,
+    }] }))
+    await f.settle()
+  }
+  return { ...f, pending, submit, complete }
+}
+
+for (const staleOutcome of ['first', 'failure']) {
+  for (const action of ['newer success', 'newer failure', 'clear', 'newer pending', 'switch paper', 'ABA']) {
+    await check('search ' + action + ' rejects stale ' + staleOutcome + ' result/error/busy/render/navigation', async () => {
+      const f = await searchFixture()
+      await f.submit('First')
+      assert.equal(f.pending[0].args.query, 'First')
+      if (action.startsWith('newer')) {
+        await f.submit('Second')
+        assert.equal(f.pending[1].args.query, 'Second')
+        if (action === 'newer success') {
+          await f.complete(1)
+          assert.equal(f.api.state.search.hits[0].key, 'hash-two')
+          assert.ok(f.document.getElementById('para-p2').classList.contains('flash'))
+        }
+        if (action === 'newer failure') {
+          await f.complete(1, 'failure')
+          assert.equal(f.api.state.search.error, 'search failure 1')
+        }
+      } else if (action === 'clear') {
+        await f.submit('')
+        assert.equal(f.pending.length, 1, 'empty query sends no RPC')
+        assert.equal(f.api.state.search.busy, false, 'clear ends the pending search state')
+        assert.equal(f.api.state.search.active, 0)
+        assert.equal(f.api.state.search.hits.length, 0)
+      } else {
+        await f.open(other.id)
+        if (action === 'ABA') await f.open(paper.id)
+      }
+      const before = JSON.stringify(f.api.state.search)
+      const rendered = f.app.children[0]
+      const paragraph = f.document.getElementById('para-p1')
+      await f.complete(0, staleOutcome)
+      assert.equal(JSON.stringify(f.api.state.search), before, 'stale completion leaves current search intact')
+      assert.equal(f.app.children[0], rendered, 'stale completion does not repaint')
+      assert.equal(paragraph.scrolled, undefined, 'stale completion never navigates to the old paragraph')
+      assert.equal(paragraph.classList.contains('flash'), false)
+      if (action === 'newer pending') {
+        assert.equal(f.api.state.search.busy, true, 'old completion cannot end newer busy')
+        await f.complete(1)
+        assert.equal(f.api.state.search.busy, false)
+        assert.equal(f.api.state.search.hits[0].key, 'hash-two')
+      }
+    })
+  }
+}
+
+await check('search normal success, no hits, current error and recovery remain usable', async () => {
+  const f = await searchFixture()
+  await f.submit('First')
+  await f.complete(0, 'first')
+  assert.equal(f.api.state.search.hits[0].key, 'hash-one')
+  assert.equal(f.api.state.search.busy, false)
+  assert.ok(f.document.getElementById('para-p1').scrolled)
+  await f.submit('absent')
+  await f.complete(1, 'empty')
+  assert.equal(f.api.state.search.hits.length, 0)
+  assert.equal(f.api.state.search.error, '没有命中')
+  await f.submit('failed')
+  await f.complete(2, 'failure')
+  assert.equal(f.api.state.search.error, 'search failure 2')
+  assert.equal(f.api.state.search.busy, false)
+  await f.submit('Second')
+  await f.complete(3)
+  assert.equal(f.api.state.search.error, '')
+  assert.equal(f.api.state.search.hits[0].key, 'hash-two')
+  assert.ok(f.document.getElementById('para-p2').scrolled)
+})
+
 const chatKeys = [
   { name: 'composing Enter', key: 'Enter', isComposing: true, keyCode: 13, composing: true },
   { name: 'composing Enter 229', key: 'Enter', isComposing: true, keyCode: 229, composing: true },
