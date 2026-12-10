@@ -9,6 +9,7 @@
 
 | 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
 | --- | --- | --- | --- | --- |
+| `citations-import-discards-bibliographic-fields` | OPEN / P2 | [#222](https://github.com/qianxi-00/dsh-paper-workbench/issues/222) | BibTeX/RIS正式导入显示成功，但store字段白名单裁掉卷期页码与出版类型，冷读及引用导出无法恢复；书籍导出成期刊；暖47PASS/20FAIL、冷9PASS/18FAIL，原citation8绿；合成UI/API/store，真实宿主未验 | 2026-12-10 |
 | `obsidian-managed-report-h2-blocks-serial-update` | OPEN | [#142 / A](https://github.com/qianxi-00/dsh-paper-workbench/issues/142) | 合法 Markdown 报告中的 H2 使受管区 END 搜索提前结束，既有卡片顺序修订返回 skipped 并保留旧报告；LF/CRLF 各17PASS/5FAIL，原专项25绿；区别#22首次并发创建，真DSH/Obsidian未验 | 2026-12-06 |
 | `reader-page-input-fractional-page-persists-without-visible-target` | OPEN | [#142 / B](https://github.com/qianxi-00/dsh-paper-workbench/issues/142) | 页码框接受2.5，状态/请求/reader-state/lastReadPage均成小数且无对应页节点；导航115PASS/7FAIL、真实存储3PASS/5FAIL，新进程及重开确认；整数与native拒绝对照通过，真浏览器时序未验 | 2026-12-06 |
 | `reader-pdf-cross-page-highlight-normalized-to-start-page` | OPEN | [#128](https://github.com/qianxi-00/dsh-paper-workbench/issues/128) | 原文跨页划选后全部rects按起始页归一化并真实持久化，第二页无标记仍提示成功；完整app+原DOM/VM+真实notes存储94PASS/4FAIL，新进程确认，同页/短选区对照通过；真浏览器/DSH未验 | 2026-12-05 |
@@ -1477,3 +1478,13 @@
 - **滚动同步**：日更PR #173于2026-12-10T02:44:21Z合入，距本轮不足24h；仅更新`agent/loop-memory`，不提日更PR。双支LESSONS最高Seen 2，无晋升；本轮各自guard已释放。
 - **验证边界**：离线原版应用DOM/VM与合成失败响应；未验真实DSH/浏览器/OS权限、外部数据库与网络链路；Leader未改业务代码或跑全套测试。
 - **证据**：`C:/Users/15146/loop/dsh-paper-workbench/open119/b-retry1/report.md`；Issue正文含复现、对照、指纹和验收标准。
+
+## Open121 — open-20261210T143000Z（2026-12-10 22:30 +08:00）
+
+- **固定基线与并发**：`origin/dev@9c8dc72535e1701d257caa1b7c1539f9b19d7f17`，tree `e907db8f96094d784d2703af938fc2859d37b4b3`。open-a `04c5c0cd-e55f-42cb-b4f0-4a1c66edf231`、open-b `90fa7c21-f1a8-43b3-bd30-043195073ed9` 均为专属Bot新chat，显式 `codex / xingchiapi/gpt-6.1-sol / xhigh`；Leader核得守卫峰值 **6/6**，无嵌套subagent或裸worker；三方最终均报告精确释放。本轮最大并发含Leader时为6。
+- **A · NO_NEW_FINDING**：贡献事项581 Done。固定SHA临时导出248/248 blob一致、共享checkout未改。文档缓存/OCR恢复 `node scripts/test-doc-recovery.mjs` **29 PASS/0 FAIL**；OCR/版面取消 `node scripts/test-ocr-cancel.mjs` **16 PASS/0 FAIL**，均exit 0、业务网络0。源码 `lib/doc.js:1259-1266,1334-1360,1385-1388`、`lib/layout.js:985-1000,1029-1063` 的旧正文stale标记、文件身份和取消断点对照均符合；未检出新指纹。未验真实DSH/浏览器/用户PDF/云OCR、外部DB、OS权限/断电并发。
+- **B · NEW_FINDING / P2**：`citations-import-discards-bibliographic-fields` → 本轮唯一新单 [#222](https://github.com/qianxi-00/dsh-paper-workbench/issues/222)，OPEN+`bug`，正文已回读；贡献事项579 Done。BibTeX/RIS完整记录经真实导入API和store进入合成库时丢卷期页码及出版类型，冷读不能恢复，界面仍报成功；书籍导出成`@article`且publisher消失。`lib/citations.js:2067-2083,2126` 输入映射未传字段，`lib/store.js:590-615` record白名单再裁剪，导出见 `lib/citations.js:1128-1185,1254-1281,1574-1609`。暖进程47 PASS/20 FAIL，独立冷进程9 PASS/18 FAIL，两者最终复现一致；原 `node scripts/test-citations.mjs` 8 PASS/0 FAIL；UI预览零写入及解析器/格式化直接往返对照通过。固定源码248/248 blob一致，网络0。验收须贯通导入映射、store持久化、冷读和五种格式导出，同时保持去重、缺PDF确认和预览零写入；未验Zotero真库、DSH/浏览器/用户库、其他OS/Node、外置DB与完整CI。
+- **去重与证据**：开轮快照及建单前刷新均读全量97业务Issue、124 PR、105评论，含49张CLOSED+`fixed-in-dev`、0 `needs-human`，并核对dev/`agent/loop-memory`账本和LESSONS、#78七项及#87正文。候选在Issue、PR正文和评论均无精确指纹；相似#208订阅题名索引、#172历史URL别名、#126 UI状态读写根因不同。开放dev PR #220/#221保持Close归属。精简证据在B贡献项579附件及 `C:/Users/15146/loop/dsh-paper-workbench/open-20261210T143000Z/`；建单草稿保留为复核参考。
+- **日更与守卫收尾**：日更PR #173于 `2026-12-10T02:44:21Z` 合入，未满24小时，本轮仅滚动更新，不提日更PR。A释放时报告Loop守卫同步prune已过期且Orca状态`done`的Close session `6c0356cf-2d48-41dc-a45e-09b981be685e`（近期完成PR221）；未重建或操作该会话。其余Close/Release工作与守卫未更动。
+
+<!-- loop-v4-open:open-20261210T143000Z fingerprint:citations-import-discards-bibliographic-fields -->
