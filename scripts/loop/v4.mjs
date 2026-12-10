@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { EXECUTION_DEFAULTS, REPO, ROLES, digest, need } from './protocol.mjs'
+import { EXECUTION_DEFAULTS, REPO, REPO_ID, ROLES, ROLE_BOTS, digest, need } from './protocol.mjs'
 import { ORCA, childEnvironment, diagnostics, loadLibrary } from './env.mjs'
 
 export const DEFAULT_DIR = path.join(os.homedir(), 'loop', 'dsh-paper-workbench', 'v4')
@@ -14,6 +14,7 @@ const STATE_FILE = 'state.json'
 const LOCK_FILE = 'lock.json'
 const PHASE_RANK = { canary: 1, probe: 2, stable: 3, close: 4 }
 const MERGE_LOCK_TTL_MS = 30 * 60000
+export const SESSION_TTL_MS = 60 * 60000
 const REWORK_CIRCUIT_BREAK_COUNT = 3
 const FEAT_COMMIT_RE = /^feat(?:\([^)]+\))?!?:/im
 
@@ -86,6 +87,42 @@ function isMergeLockActive(lock, nowMs = Date.now()) {
   return Number.isFinite(exp) && exp > nowMs
 }
 
+function isSessionExpired(entry, nowMs, ttlMs) {
+  if (!entry || typeof entry !== 'object') return false
+  const explicitExp = Date.parse(entry.expiresAt)
+  if (Number.isFinite(explicitExp)) return explicitExp <= nowMs
+  if (entry.expiresAt !== undefined) return false
+  const baseTs = Date.parse(entry.updatedAt || entry.startedAt)
+  return Number.isFinite(baseTs) && (baseTs + ttlMs) <= nowMs
+}
+
+function sessionActivity(entry) {
+  const id = entry?.sessionId
+  if (typeof id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) return 'unknown'
+  try {
+    const res = spawnSync(ORCA, ['agent', 'read', `orca_session_id:${id}`, '--limit', '1', '--json'], { env: childEnvironment({}), encoding: 'utf8', timeout: 10000, shell: false, windowsHide: true })
+    const parsed = JSON.parse(res.stdout)
+    return res.status === 0 && parsed.ok === true && parsed.result?.orcaSessionId === id && parsed.result.kind === 'chat'
+      ? parsed.result.state : 'unknown'
+  } catch { return 'unknown' }
+}
+
+export function isSessionActive(entry, nowMs = Date.now(), ttlMs = SESSION_TTL_MS, activity = 'unknown') {
+  return !isSessionExpired(entry, nowMs, ttlMs) || activity !== 'done'
+}
+
+function pruneExpiredSessions(state, nowMs = Date.now(), ttlMs = SESSION_TTL_MS, keep = null, offline = false) {
+  const pruned = []
+  for (const [id, entry] of Object.entries(state.activeSessions || {})) {
+    if (id !== keep && entry?.sessionId === id && ROLES.includes(entry.role) && typeof entry.roundId === 'string' && entry.roundId.trim()
+      && isSessionExpired(entry, nowMs, ttlMs) && !isSessionActive(entry, nowMs, ttlMs, offline ? 'unknown' : sessionActivity(entry))) {
+      delete state.activeSessions[id]
+      pruned.push(id)
+    }
+  }
+  return pruned
+}
+
 export function withLock(dir, fn) {
   fs.mkdirSync(dir, { recursive: true })
   const lockPath = path.join(dir, LOCK_FILE)
@@ -139,11 +176,14 @@ export function launchSpec(extra = {}) {
   return spec
 }
 
-export function acquireSession(dir, { sessionId, role, roundId, worktree = null, nativeSessionId = null, externalActive = 0, maxConcurrency = EXECUTION_DEFAULTS.maxConcurrency }) {
+export function acquireSession(dir, { sessionId, role, roundId, worktree = null, nativeSessionId = null, externalActive = 0, externalSessions = [], offline = false, maxConcurrency = EXECUTION_DEFAULTS.maxConcurrency, ttlMs = SESSION_TTL_MS, nowMs = Date.now() }) {
   need(ROLES.includes(role), `Unknown role: ${role}`)
   need(typeof sessionId === 'string' && sessionId.trim(), 'sessionId required')
   need(typeof roundId === 'string' && roundId.trim(), 'roundId required')
   need(Number.isSafeInteger(externalActive) && externalActive >= 0, 'externalActive must be a non-negative integer')
+  need(Array.isArray(externalSessions) && externalSessions.every(id => typeof id === 'string' && id.trim()), 'externalSessions must contain session identities')
+  need(typeof ttlMs === 'number' && Number.isSafeInteger(ttlMs) && ttlMs > 0, 'Valid positive ttlMs required')
+  need(typeof nowMs === 'number' && Number.isFinite(nowMs) && nowMs >= 0, 'Valid nowMs timestamp required')
   if (worktree !== null) {
     need(typeof worktree === 'string' && path.isAbsolute(worktree), 'worktree must be an absolute directory path')
     need(fs.statSync(worktree).isDirectory(), 'worktree must be a directory')
@@ -151,27 +191,38 @@ export function acquireSession(dir, { sessionId, role, roundId, worktree = null,
   }
   const spec = launchSpec({ maxConcurrency })
   need(nativeSessionId === null, 'Native caller process authentication unavailable; native binding refused')
+  const nowIso = new Date(nowMs).toISOString()
+  const expiresAt = new Date(nowMs + ttlMs).toISOString()
   return withLock(dir, (state) => {
-    const current = Object.keys(state.activeSessions).length + externalActive
     const existing = state.activeSessions[sessionId]
+    if (Object.hasOwn(state.activeSessions, sessionId)) need(existing?.sessionId === sessionId && existing.role === role && existing.roundId === roundId, 'Guard session/role/round identity mismatch')
+    // Reentry itself is activity: do not lose its ownership or workspace at an expired deadline.
+    const pruned = pruneExpiredSessions(state, nowMs, ttlMs, sessionId, offline)
+    const identities = new Set([...Object.keys(state.activeSessions), ...externalSessions])
+    const current = identities.size + externalActive
     if (existing) {
-      need(existing.sessionId === sessionId && existing.role === role && existing.roundId === roundId, 'Guard session/role/round identity mismatch')
       need(current <= maxConcurrency, `Concurrency cap reached (${current}/${maxConcurrency}); preserving existing guard`)
       if (worktree !== null) existing.worktree = worktree
-      return { ok: true, idempotent: true, activeCount: current, spec }
+      existing.updatedAt = nowIso
+      existing.expiresAt = expiresAt
+      return { ok: true, idempotent: true, activeCount: current, pruned, spec }
     }
-    need(current < maxConcurrency, `Concurrency cap reached (${current}/${maxConcurrency}); deferring ${role} to protect upstream 10-session limit`)
-    state.activeSessions[sessionId] = { sessionId, role, roundId, worktree, startedAt: new Date().toISOString() }
-    return { ok: true, activeCount: current + 1, maxConcurrency, spec }
+    const activeCount = current + (identities.has(sessionId) ? 0 : 1)
+    need(activeCount <= maxConcurrency, `Concurrency cap reached (${current}/${maxConcurrency}); deferring ${role} to protect upstream 10-session limit`)
+    state.activeSessions[sessionId] = { sessionId, role, roundId, worktree, startedAt: nowIso, updatedAt: nowIso, expiresAt }
+    return { ok: true, activeCount, maxConcurrency, pruned, spec }
   })
 }
 
-export function releaseSession(dir, { sessionId }) {
+export function releaseSession(dir, { sessionId, offline = false, ttlMs = SESSION_TTL_MS, nowMs = Date.now() }) {
   need(typeof sessionId === 'string' && sessionId.trim(), 'sessionId required')
+  need(typeof ttlMs === 'number' && Number.isSafeInteger(ttlMs) && ttlMs > 0, 'Valid positive ttlMs required')
+  need(typeof nowMs === 'number' && Number.isFinite(nowMs) && nowMs >= 0, 'Valid nowMs timestamp required')
   return withLock(dir, (state) => {
     const existed = Boolean(state.activeSessions[sessionId])
     delete state.activeSessions[sessionId]
-    return { ok: true, released: existed, activeCount: Object.keys(state.activeSessions).length }
+    const pruned = pruneExpiredSessions(state, nowMs, ttlMs, null, offline)
+    return { ok: true, released: existed, pruned, activeCount: Object.keys(state.activeSessions).length }
   })
 }
 
@@ -529,14 +580,35 @@ export function recordCandidateGate(state, { envelope, phase, validated }) {
 }
 
 function countLiveOrcaWorkers() {
-  if (!fs.existsSync(ORCA)) return 0
   const res = spawnSync(ORCA, ['orchestration', 'worker-list', '--json'], { encoding: 'utf8', timeout: 10000, shell: false, windowsHide: true })
-  if (res.status !== 0) return 0
-  try {
-    const parsed = JSON.parse(res.stdout)
-    const rows = parsed?.result?.workers || parsed?.workers || []
-    return rows.filter(w => w.liveness === 'live' || w.activity === 'working').length
-  } catch { return 0 }
+  need(res.status === 0, 'Orca worker activity unknown; guard deferred')
+  const parsed = JSON.parse(res.stdout)
+  need(parsed.ok === true && Array.isArray(parsed.result?.workers), 'Orca worker snapshot incomplete; guard deferred')
+  return parsed.result.workers.filter(w => w.liveness !== 'exited' && w.liveness !== 'dead').length
+}
+
+function liveNativeSessions() {
+  const res = spawnSync(ORCA, ['worktree', 'ps', '--json'], { env: childEnvironment({}), encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 10000, shell: false, windowsHide: true })
+  need(res.status === 0, 'Orca session activity unknown; guard deferred')
+  const parsed = JSON.parse(res.stdout)
+  need(parsed.ok === true && Array.isArray(parsed.result?.worktrees) && parsed.result.truncated === false
+    && Array.isArray(parsed.result.hostScope?.omittedHostIds) && !parsed.result.hostScope.omittedHostIds.length, 'Orca session snapshot incomplete; guard deferred')
+  const ids = new Set(), bots = new Set(Object.values(ROLE_BOTS).map(b => b.name))
+  for (const row of parsed.result.worktrees) {
+    need(row && typeof row === 'object', 'Orca workspace identity unknown; guard deferred')
+    if (row.repoId !== REPO_ID && !(row.botHome && bots.has(row.bot))) continue
+    need(Array.isArray(row.agents), 'Orca session identities unknown; guard deferred')
+    need(!row.unverifiableTerminalCount, 'Orca terminal activity unknown; guard deferred')
+    need(!row.liveTerminalCount || row.agents.length, 'Orca terminal identity unknown; guard deferred')
+    if (row.botHome) need(row.agents.length || ['inactive', 'done'].includes(row.status), 'Orca Bot activity unknown; guard deferred')
+    for (const agent of row.agents) {
+      need(agent && typeof agent === 'object', 'Orca session identity unknown; guard deferred')
+      if (agent.state === 'done') continue
+      need(typeof agent.orcaSessionId === 'string' && agent.orcaSessionId.trim(), 'Orca session identity unknown; guard deferred')
+      ids.add(agent.orcaSessionId)
+    }
+  }
+  return [...ids]
 }
 
 function parseFlags(args) {
@@ -556,7 +628,7 @@ node scripts/loop/v4.mjs <command> [--dir DIR] [options]
 Commands:
   status                               Show active claims, concurrency usage (<=6), locks, reworks & candidate
   guard --role ROLE --round R --session ID [--release]
-                                       Enforce <=6 concurrent sessions & return pinned codex/gpt-6.1-sol/xhigh spec
+                                       Enforce <=6 concurrent sessions (60m TTL + confirmed idle required for reclamation)
   claim --issue N --round R [--branch B] [--worktree W] [--session ID]
   unclaim --issue N [--status DONE|RELEASED|BLOCKED] [--reason TEXT]
   merge-lock --pr N --round R [--drift-count K] [--release] [--failed]
@@ -581,6 +653,10 @@ export async function main(argv) {
   if (cmd === 'status') {
     const state = readState(dir)
     const now = Date.now()
+    const allSessions = Object.values(state.activeSessions)
+    const activeSessions = Object.entries(state.activeSessions).filter(([id, s]) => id !== s?.sessionId || !ROLES.includes(s.role)
+      || typeof s.roundId !== 'string' || !s.roundId.trim()
+      || isSessionActive(s, now, SESSION_TTL_MS, flags.offline || !isSessionExpired(s, now, SESSION_TTL_MS) ? 'unknown' : sessionActivity(s))).map(([, s]) => s)
     const activeClaims = Object.values(state.claims).filter(c => c.status === 'ACTIVE')
     const reworkEntries = Object.entries(state.reworks || {})
     return {
@@ -588,7 +664,9 @@ export async function main(argv) {
       schemaVersion: state.schemaVersion,
       updatedAt: state.updatedAt,
       defaults: EXECUTION_DEFAULTS,
-      activeSessions: Object.values(state.activeSessions),
+      activeSessions,
+      expiredSessionsCount: allSessions.filter(s => isSessionExpired(s, now, SESSION_TTL_MS)).length,
+      reclaimableSessionsCount: allSessions.length - activeSessions.length,
       liveOrcaWorkers: flags.offline ? 0 : countLiveOrcaWorkers(),
       activeClaims,
       checkpoints: state.checkpoints,
@@ -608,9 +686,10 @@ export async function main(argv) {
     }
   }
   if (cmd === 'guard') {
-    if (flags.release) return releaseSession(dir, { sessionId: flags.session })
+    if (flags.release) return releaseSession(dir, { sessionId: flags.session, offline: Boolean(flags.offline) })
     const live = flags.offline ? 0 : countLiveOrcaWorkers()
-    return acquireSession(dir, { sessionId: flags.session, role: flags.role, roundId: flags.round, worktree: flags.worktree ?? null, nativeSessionId: flags['native-session'] ?? null, externalActive: live })
+    const native = flags.offline ? [] : liveNativeSessions()
+    return acquireSession(dir, { sessionId: flags.session, role: flags.role, roundId: flags.round, worktree: flags.worktree ?? null, nativeSessionId: flags['native-session'] ?? null, externalActive: live, externalSessions: native, offline: Boolean(flags.offline) })
   }
   if (cmd === 'claim') return claimIssue(dir, { issue: flags.issue, roundId: flags.round, branch: flags.branch || null, worktree: flags.worktree || null, ownerSession: flags.session || null })
   if (cmd === 'unclaim') return releaseClaim(dir, { issue: flags.issue, status: flags.status || 'DONE', reason: flags.reason || '' })
