@@ -1584,3 +1584,20 @@
 - **账本与日更**：最终净差异仅向固定agent/loop-memory的本文件追加本段，保留旧文件完整字节前缀及其他tree条目，远端提交/blob/字节身份见父事项最终核验。Leader首轮读取大文件时按Buffer分块转字符串导致UTF-8边界偏差，推后核验拒绝；改为连续UTF-8解码，并以普通补正提交恢复原父版完整字节与新增段，不改写远端历史。最近日更PR173于2026-12-10T02:44:21Z合入，本轮约18小时，未满24h，不创建日更PR；两支LESSONS严格Seen最高2，无晋升项。
 - **收口**：A/B贡献616/615均Done且各自释放精确guard；Leader只在调度与核证时持自身guard，等待回邮时释放。完整交付后再次精确释放本轮全部session并回读无残留，再将父事项614标Done，不触碰其他Close/Release守卫。Orca仅按dispatch判断父事项活跃的提醒已核对：A当时原生chat确为working，故未重复派工或误置needs-you。
 - **证据与未验边界**：根`C:/Users/15146/loop/dsh-paper-workbench/open-20261210T203115Z/`；open-a与b保留必要probe/原日志/≤40行报告，Leader保留launch-proof.json、leader-source-check.json、全分页快照及交付回执。白名单子进程、随机临时库、四项隔离变量；限Windows/Node24.20.0、合成书目、真实本地API/store/缓存与完整应用DOM/VM。未验真实DSH/浏览器/HTTP认证、实时OpenAlex、真实用户库/PDF/Zotero、OCR/模型、外部DB、其他OS/Node、跨进程写竞争/崩溃/磁盘故障及完整npm/CI；不外推数据覆盖或丢失，本轮不表示新单已修复。
+
+<!-- loop-v4-open:open-20261210T213009Z fingerprint:zhpdf-status-stale-response-resurrects-cleared-download -->
+
+## Open128 — open-20261210T213009Z（2026-12-11 05:30 +08:00）
+
+| 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
+| --- | --- | --- | --- | --- |
+| `zhpdf-status-stale-response-resurrects-cleared-download` | OPEN / P2 | [#231](https://github.com/qianxi-00/dsh-paper-workbench/issues/231) | 双语PDF缓存清除成功后，同论文同模式迟到的状态回包恢复“已生成”及HTTP404下载入口；前端状态未绑定清除/请求代次，后端缓存未复活。zh-only/side-by-side已动态复现，interleaved及真实宿主列验收。 | 2026-12-11 |
+
+- **固定基线**：`dev@9b5780d5a3667c957853fe4485359dab5c73ac10`，tree `a1594b57ce9bbfce78151a7fbbf2cc95a3b833d8`；原生CI `48644803854` completed/success。本轮只创建一张P2单，未修业务代码。
+- **专属执行与追踪**：Leader chat `e804645c-53b9-42e2-968d-2188ea6f5954` / 父事项620；A chat `2f7771da-3ea6-404c-92d0-613bf5bac0b8` / 贡献622 Done；B chat `e87a6f41-0145-415c-b743-18810df7e2c0` / 贡献621 Done。两Bot home均显式新开chat，launch及初始化/正式回合turn_context均核验`codex / xingchiapi/gpt-6.1-sol / xhigh`，证据`launch-proof.json`，无嵌套代理或裸worker。实测guard峰值4/6，含并行close-release；等待期间Leader释放，收齐后重入，最终只释放本轮三个精确身份。
+- **A · NO_NEW_FINDING / fingerprint=null**：原完整app框选/保存按钮→真实`clips.save`→PyMuPDF cropRegion→PNG原子写入→真实studyNoteUpsert/store/db，覆盖顺序/连续截图、同篇两阅读器并发、一次PNG rename ENOSPC与一次笔记提交EIO、明确失败/选区保留/重试、跨篇隔离与独立PID冷读。SQLite暖40/冷15、JSON暖40/冷15，合计110 PASS/0 FAIL/0最终fixtureErrors/0 SKIP，四业务进程及runner exit0；43/43导出Git blob前后相符，业务网络尝试0。笔记提交失败可留下已落盘且可列出的PNG，明确失败、原笔记不变、重试可用，不宣称跨文件原子事务。两类早期夹具偏差已修正并保留原日志，不计产品失败。不覆盖#227截图导出、#218高亮反馈、#115 Agent附件代次、#223检索同步；不登记空指纹。
+- **B · NEW_FINDING**：原完整app“双语版PDF”→刷新状态→真实`zhpdf.status`已读取exists=true但暂缓交付→可见“清除缓存”→真实clear及新状态exists=false→交付旧状态。zh-only与side-by-side均恢复已生成/下载，原HTTP handler返回404；正常缓存下载200、串行清除、手动刷新恢复、模式隔离及原PDF字节保留通过。最终两次独立进程各21 PASS/6 FAIL/0 fixtureErrors/exit1，6红断言为同一根因，不合计覆盖。42/42导出Git blob前后吻合。早期固定settle等待不足夹具错误、中间19P/4F结果保留，不混入最终计数。
+- **根因与验收**：`assets/app/app.js:10910–10933`只检查openSeq/论文/模式，`:11127`清除成功仅刷新而不废弃旧状态，`:11065,11103–11104`按旧exists显示结果。验收使清除前旧成功/错误/finally失效，并检查同模式逆序刷新、关闭重开、模式ABA、失败重试、三模式下载及其他模式/原文保留；真实宿主慢回包需补验。
+- **全量防重**：Leader最终全分页刷新103业务Issue、127 PR、110评论，含53 CLOSED/fixed-in-dev、0 needs-human、#78七项与#87；两分支ledger/LESSONS均核验。指纹不在GitHub、四份记忆或本地openDedupe；建单后`v4.mjs dedupe --issue 231`返回duplicate=false。PR219为后端clear/idle修正，本项后端清除正常而前端在途状态可回写；不同于#224引用格式/范围、#160B降级交付、#126偏好来源与#98正文缓存身份。
+- **账本日更**：只追加固定`agent/loop-memory`，保留原Git blob全部字节前缀；最近每日汇总PR173 mergedAt=`2026-12-10T02:44:21Z`，当前未满24h，不新开账本PR。无待合入的旧账本PR，后续轮次达门槛再汇总。
+- **证据与边界**：根`C:/Users/15146/loop/dsh-paper-workbench/open-20261210T213009Z/`；A `open-a/probe.mjs run`及必要暖冷日志，B `b/probe.mjs`/`probe.log`，≤40行终报附贡献事项。使用白名单子进程、隔离随机数据、正常合成PDF，未读写用户文库或调用真实模型/外置DB。未测真实DSH/浏览器/PDF视觉、真实网络延迟、PDF生成排版、interleaved生成、其他OS、跨进程写竞争/断电/真实满盘及完整npm/CI；本轮不表示#231已修复。B收尾清理命令审查拒绝后已改为保留临时目录并单独成功完成事项和释放守卫，不构成交付阻塞。
