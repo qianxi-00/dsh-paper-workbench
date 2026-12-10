@@ -17,6 +17,7 @@ import { promises as fsp } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { invalidPaperShapes, paperPayload } from './fixtures/db-import-cases.mjs'
 
 // 必须在 import ./db.js / ./db-backend.js 前设置隔离数据目录
 const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'pb-db-drivers-'))
@@ -1689,6 +1690,63 @@ async function main() {
         await b2.close()
       }
     })
+
+    await check('invalid snapshot shapes are rejected before resolving or opening a destination', async () => {
+      let opened = 0
+      const backend = createDbBackend({ getConfig: () => { opened++; throw new Error('destination must remain unopened') } })
+      for (const mode of ['merge', 'replace']) {
+        for (const [field, data] of invalidPaperShapes) {
+          let failure
+          try { await backend.importSnapshot({ format: 'dsh-paper-workbench-db', version: 1, papers: { 'paper-target': data } }, { mode }) }
+          catch (error) { failure = error }
+          ok(failure && failure.message.includes('paper-target') && (field === 'paper' || failure.message.includes(field)), 'shape validation must precede destination access')
+        }
+      }
+      eq(opened, 0, 'no destination configuration, schema or write access')
+    })
+
+    for (const cfg of [
+      { driver: 'postgres', tablePrefix: 'shape_', port: pgServer.port, password: pgSecret },
+      { driver: 'mysql', tablePrefix: 'shape_', port: mysqlSha2FullServer.port, password: mySecret },
+    ]) {
+      for (const mode of ['merge', 'replace']) {
+        await check(cfg.driver + ' import rejects malformed paper/fields before batch writes (' + mode + ')', async () => {
+          const backend = createDbBackend({ getConfig: () => ({ database: cfg }) })
+          try {
+            const snapshot = { format: 'dsh-paper-workbench-db', version: 1, papers: {
+              'paper-first': paperPayload('First'), 'paper-target': paperPayload('Target'), 'paper-neighbor': paperPayload('Neighbor'),
+            } }
+            await backend.importSnapshot(snapshot, { mode: 'replace' })
+            const before = (await backend.exportSnapshot()).papers
+            for (const [field, data] of invalidPaperShapes) {
+              let failure
+              try {
+                await backend.importSnapshot({ ...snapshot, papers: {
+                  'paper-first': { translations: { entries: { candidate: 'must not be written' } } }, 'paper-target': data,
+                } }, { mode })
+              } catch (error) { failure = error }
+              ok(failure && failure.message.includes('paper-target') && (field === 'paper' || failure.message.includes(field)), 'must locate paper/field: ' + field)
+              eq((await backend.exportSnapshot()).papers, before, 'all papers preserved')
+            }
+            let recordFailure
+            try {
+              await backend.importSnapshot({ ...snapshot, papers: {
+                'paper-first': { translations: { entries: { candidate: 'rollback' } } },
+                'paper-target': { studyNotes: [{ id: 'invalid', markdown: '' }] },
+              } }, { mode })
+            } catch (error) { recordFailure = error }
+            ok(recordFailure && /markdown/.test(recordFailure.message), 'record-level failure must still reject')
+            eq((await backend.exportSnapshot()).papers, before, 'record failure rolls back the whole batch')
+            await backend.importSnapshot({ ...snapshot, papers: { 'paper-target': {} } }, { mode: 'replace' })
+            eq((await backend.transAll('paper-target')).entries, {})
+            eq(await backend.annList('paper-target'), [])
+            eq(await backend.studyNoteList('paper-target'), [])
+            eq(await backend.reviewGet('paper-target'), null)
+            eq((await backend.exportSnapshot()).papers['paper-neighbor'], before['paper-neighbor'])
+          } finally { await backend.close() }
+        })
+      }
+    }
 
     // 7. 全量跨库迁移：SQLite -> Mock PG -> Mock MySQL -> 新 SQLite
     await check('跨库全量迁移：SQLite -> Mock PG -> Mock MySQL -> 新 SQLite 一致性且源库零破坏', async () => {
