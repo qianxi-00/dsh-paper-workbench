@@ -79,7 +79,7 @@ class Element {
   getBoundingClientRect() { return { left: 30, top: 80 } }
 }
 
-async function fixture(search = '?embed=1&native=1', transport = async () => undefined) {
+async function fixture(search = '?embed=1&native=1', transport = async () => undefined, seed = []) {
   const downloads = [], blobs = new Map()
   class DownloadURL extends URL {
     static createObjectURL(blob) { const url = 'blob:fixture-' + blobs.size; blobs.set(url, blob); return url }
@@ -98,7 +98,8 @@ async function fixture(search = '?embed=1&native=1', transport = async () => und
   const location = new URL('/paper-workbench/app' + search, origin)
   let selection = null
   const window = Object.assign(new Element('window'), { parent, location, innerWidth: 1200, crypto: { randomUUID: () => 'request-' + (messages.length + 1) }, getSelection: () => selection, confirm: () => true })
-  const values = new Map()
+  const values = new Map(seed), timers = new Map()
+  let nextTimer = 1
   const fetch = async (url, init = {}) => {
     const args = init.body ? JSON.parse(init.body) : {}; requests.push({ url, args })
     const intercepted = await transport(url, init)
@@ -121,14 +122,16 @@ async function fixture(search = '?embed=1&native=1', transport = async () => und
   const context = vm.createContext({ window, document, location, Node: Element, Element, URL: DownloadURL, Blob, URLSearchParams, AbortController, TextDecoder,
     crypto: window.crypto, navigator: { clipboard: { writeText: async () => {} } }, fetch,
     localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
-    setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
+    setTimeout: (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id },
+    clearTimeout: id => timers.delete(id), setInterval: () => 1, clearInterval() {},
     console: { ...console, error: (...args) => errors.push(args) },
     IntersectionObserver: class { constructor(callback, options) { this.callback = callback; this.options = options; this.nodes = []; observers.push(this) } observe(node) { this.nodes.push(node) } disconnect() {} },
   })
   vm.runInContext(source, context, { filename: 'assets/app/app.js' })
   const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); assert.deepEqual(errors, [], 'application boot should succeed') }
   await settle()
-  return { window, document, app, toast, messages, requests, observers, downloads, api: window.__pb, settle,
+  return { window, document, app, toast, messages, requests, observers, downloads, values, api: window.__pb, settle,
+    async flushSave() { for (const [id, timer] of [...timers]) if (timer.ms === 400) { timers.delete(id); timer.fn() } await settle() },
     async receive(data, extra = {}) { await window.emit('message', { data: { __pb: true, v: 2, ...data }, source: parent, origin, ...extra }); await settle() },
     async open(id = paper.id) { await window.__pb.openPaper(id); await settle() },
     button(text) { const node = document.querySelectorAll('button').find(node => node.textContent === text); assert.ok(node, 'button: ' + text); return node },
@@ -775,6 +778,120 @@ const { closeDb } = await import('../lib/db.js')
 const { childEnvironment } = await import('./loop/env.mjs')
 const annotationApi = createApi()
 const response = value => ({ ok: true, json: async () => ({ ok: true, value }) })
+
+// Real boot, buttons, ui RPC and disk; only browser storage and document APIs are doubled.
+const preferenceKeys = Object.fromEntries([...source.matchAll(/const (SESSION|AI|LAYOUT|TREE|DARK)_KEY = '([^']+)'/g)].map(m => [m[1], m[2]]))
+async function preferenceFixture(seed = [], remote = 'normal') {
+  let pending = 0
+  const f = await fixture(undefined, async (url, init = {}) => {
+    const method = url.split('/api/')[1]
+    if (!['ui.get', 'ui.set'].includes(method)) return
+    pending++
+    try {
+      if (method === 'ui.get' && remote === 'failure') throw new Error('synthetic remote unavailable')
+      if (method === 'ui.get' && remote === 'missing') return response({ state: {} })
+      return response(await annotationApi[method](init.body ? JSON.parse(init.body) : {}))
+    } finally { pending-- }
+  }, seed)
+  const drain = async () => {
+    for (let i = 0; i < 1000; i++) {
+      await f.settle()
+      if (!pending && f.api.state.current && !f.api.state.busy && !f.api.state.docBusy) {
+        await f.settle()
+        if (!pending) return
+      }
+      await new Promise(resolve => setTimeout(resolve, 1))
+    }
+    throw new Error('preference boot/save did not drain')
+  }
+  await drain()
+  return { ...f, drain }
+}
+const readModes = [
+  ['原文', { translateOn: false, onlyZh: false, hideZh: true, sideBySide: false }],
+  ['双语', { translateOn: false, onlyZh: false, hideZh: false, sideBySide: false }],
+  ['只看译文', { translateOn: false, onlyZh: true, hideZh: false, sideBySide: false }],
+  ['并排', { translateOn: false, onlyZh: false, hideZh: false, sideBySide: true }],
+]
+for (const [label, want] of readModes) {
+  await check('newer remote ' + label + ' wins over stale origin keys through DOM, autosave and reopen', async () => {
+    await annotationApi['ui.set']({ state: { paperId: 'paper-a', tab: 'compare', readerAi: readModes[1][1] } })
+    const a = await preferenceFixture()
+    await a.button(label === '原文' ? '只看译文' : '原文').emit('click')
+    await a.flushSave(); await a.drain()
+    const oldSeed = [...a.values]
+    const oldSession = JSON.parse(a.values.get(preferenceKeys.SESSION))
+    await new Promise(resolve => setTimeout(resolve, 3))
+    const b = await preferenceFixture()
+    await b.open('paper-b')
+    await b.button(label).emit('click')
+    await b.flushSave(); await b.drain()
+    const remoteBefore = (await annotationApi['ui.get']()).state
+    assert.ok(remoteBefore.updatedAt > oldSession.at)
+    assert.deepEqual(remoteBefore.readerAi, want, 'actual mode button saves expected flags')
+    const restored = await preferenceFixture(oldSeed)
+    assert.equal(restored.api.state.current.meta.id, 'paper-b')
+    assert.deepEqual({ ...restored.api.state.ai }, want)
+    assert.equal(restored.button(label).getAttribute('aria-checked'), 'true')
+    const compare = restored.document.querySelector('.compare')
+    assert.equal(compare.classList.contains('only-zh'), want.onlyZh)
+    assert.equal(compare.classList.contains('show-zh'), !want.hideZh)
+    assert.equal(compare.classList.contains('side-by-side'), want.sideBySide)
+    assert.deepEqual((await annotationApi['ui.get']()).state.readerAi, want, 'boot autosave cannot restore stale flags')
+    assert.deepEqual(JSON.parse(restored.values.get(preferenceKeys.AI)), want, 'dedicated cache is refreshed')
+    assert.deepEqual(JSON.parse(restored.values.get(preferenceKeys.SESSION)).readerAi, want)
+    const reopened = await preferenceFixture([...restored.values])
+    assert.deepEqual({ ...reopened.api.state.ai }, want)
+    assert.equal(reopened.button(label).getAttribute('aria-checked'), 'true')
+    const cold = spawnSync(process.execPath, ['--input-type=module', '-e',
+      `import {createApi} from ${JSON.stringify(new URL('../lib/index.js', import.meta.url).href)};console.log(JSON.stringify((await createApi()['ui.get']()).state))`],
+    { env: { ...process.env, DSH_PAPER_WORKBENCH_DATA: dataRoot }, encoding: 'utf8', windowsHide: true, timeout: 15000 })
+    assert.equal(cold.status, 0, cold.stderr || cold.error?.message)
+    assert.deepEqual(JSON.parse(cold.stdout).readerAi, want)
+  })
+}
+for (const remote of ['older', 'missing', 'failure', 'empty-local']) {
+  await check('preference source fallback: ' + remote, async () => {
+    await annotationApi['ui.set']({ state: { paperId: 'paper-a', tab: 'compare' } })
+    const a = await preferenceFixture()
+    await a.button('并排').emit('click'); await a.flushSave(); await a.drain()
+    const seed = [...a.values]
+    const session = JSON.parse(seed.find(([key]) => key === preferenceKeys.SESSION)[1])
+    session.at = '2099-01-01T00:00:00.000Z'
+    seed.find(([key]) => key === preferenceKeys.SESSION)[1] = JSON.stringify(session)
+    await annotationApi['ui.set']({ state: { paperId: 'paper-b', readerAi: readModes[2][1] } })
+    const f = await preferenceFixture(remote === 'empty-local' ? [] : seed, remote)
+    assert.equal(f.api.state.current.meta.id, remote === 'empty-local' ? 'paper-b' : 'paper-a')
+    assert.deepEqual({ ...f.api.state.ai }, remote === 'empty-local' ? readModes[2][1] : readModes[3][1])
+    assert.equal(f.button(remote === 'empty-local' ? '只看译文' : '并排').getAttribute('aria-checked'), 'true')
+  })
+}
+await check('newer remote layout, tree and dark override old dedicated caches and stay normalized', async () => {
+  const layout = { side: 300, outline: 240, chat: 500, sideOpen: true, outlineOpen: false, chatOpen: false }
+  const seed = [
+    [preferenceKeys.SESSION, JSON.stringify({ paperId: 'paper-a', at: '2000-01-01T00:00:00.000Z' })],
+    [preferenceKeys.LAYOUT, JSON.stringify({ ...layout, side: 220, outlineOpen: true })],
+    [preferenceKeys.TREE, JSON.stringify(['old-topic'])], [preferenceKeys.DARK, '0'],
+  ]
+  await annotationApi['ui.set']({ state: { paperId: 'paper-b', layout, expanded: ['new-topic'], dark: 2 } })
+  const f = await preferenceFixture(seed)
+  assert.deepEqual({ ...f.api.state.layout }, layout)
+  assert.deepEqual([...f.api.state.expanded], ['new-topic'])
+  assert.equal(f.api.state.dark, 2)
+  assert.ok(f.document.body.classList.contains('pdf-dark-strong'))
+  assert.deepEqual(JSON.parse(f.values.get(preferenceKeys.LAYOUT)), layout)
+  assert.deepEqual(JSON.parse(f.values.get(preferenceKeys.TREE)), ['new-topic'])
+  assert.equal(f.values.get(preferenceKeys.DARK), '2')
+  const state = (await annotationApi['ui.get']()).state
+  assert.deepEqual(state.layout, layout)
+  assert.deepEqual(state.expanded, ['new-topic'])
+  assert.equal(state.dark, 2)
+  await assert.rejects(annotationApi['ui.set']({}), /缺少 state/)
+  await annotationApi['ui.set']({ state: { readerAi: { onlyZh: 'true', hideZh: null, sideBySide: 1, unknown: true }, dark: 3 } })
+  const normalized = (await annotationApi['ui.get']()).state
+  assert.deepEqual(normalized.readerAi, state.readerAi)
+  assert.equal(normalized.dark, 2)
+})
 const annotation = (id, paragraphKey, quote, note) => ({ id, paragraphKey, quote, note, kind: 'comment', target: 'orig', startOffset: 0, endOffset: quote.length, page: 1 })
 const annA = annotation('ann-a', 'hash-one', 'First', 'A private note')
 const annB = annotation('ann-b', 'hash-b-unrelated', 'Unrelated', 'B original note')
