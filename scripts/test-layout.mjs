@@ -24,6 +24,7 @@ const figuresLib = await import('../lib/figures.js')
 
 const RETRO = 'G:\\笔记\\LLM知识体系论文\\RETRO.pdf'
 const FLASH = 'G:\\笔记\\LLM知识体系论文\\加速训练\\FlashAttention.pdf'
+const forceSynthSample = process.env.PB_FORCE_SYNTH_SAMPLE === '1'
 
 let passed = 0
 let failed = 0
@@ -44,6 +45,7 @@ const tmpRoot = process.env.DSH_PAPER_WORKBENCH_DATA
 const copies = []
 
 function copyPaper(source, id) {
+  if (forceSynthSample) return null
   if (!fs.existsSync(source)) return null
   const target = path.join(tmpRoot, id + '.pdf')
   fs.copyFileSync(source, target)
@@ -66,7 +68,7 @@ try {
   // ---------------------------------------------------------------- RETRO（单栏、大图）
   const retro = await build('layout-retro', RETRO)
   if (!retro) {
-    skip('RETRO.pdf 不在本机，跳过单栏/矢量图用例')
+    skip(forceSynthSample ? 'PB_FORCE_SYNTH_SAMPLE=1，跳过本机 RETRO 单栏/矢量图用例' : 'RETRO.pdf 不在本机，跳过单栏/矢量图用例')
   } else {
     const heads = retro.paragraphs.filter((p) => p.kind === 'heading').map((p) => p.text)
     ok(heads.some((text) => /^2\.\s*Method/.test(text)), '单栏论文能认出一级标题「2. Method」')
@@ -120,7 +122,7 @@ try {
   // ---------------------------------------------------------------- FlashAttention（双栏）
   const flash = await build('layout-flash', FLASH)
   if (!flash) {
-    skip('FlashAttention.pdf 不在本机，跳过双栏用例')
+    skip(forceSynthSample ? 'PB_FORCE_SYNTH_SAMPLE=1，跳过本机 FlashAttention 双栏用例' : 'FlashAttention.pdf 不在本机，跳过双栏用例')
   } else {
     const heads = flash.paragraphs.filter((p) => p.kind === 'heading').map((p) => p.text)
     ok(heads.some((text) => /^3\.?\s+FlashAttention: Algorithm/.test(text)),
@@ -139,7 +141,7 @@ try {
 // 按文字对齐的兜底很容易把整页正文切成「45 行 × 8 列」的伪表，
 // 一旦认错，正文会被当成表格内容从对照视图里拿掉。有真实单栏论文就验一下。
 const pseudoPdf = 'G:\\笔记\\LLM知识体系论文\\语音\\icml_2006(CTC1).pdf'
-if (fs.existsSync(pseudoPdf)) {
+if (!forceSynthSample && fs.existsSync(pseudoPdf)) {
   const pdfLib = await import('../lib/pdf.js')
   try {
     const result = await pdfLib.callTool('tables', { path: pseudoPdf, page: 1 })
@@ -150,7 +152,7 @@ if (fs.existsSync(pseudoPdf)) {
     ok(false, '单栏正文页不会被切成伪表：' + (error && error.message ? error.message : error))
   }
 } else {
-  skip('单栏正文页不会被切成伪表（样例 PDF 不在这台机器上）')
+  skip(forceSynthSample ? 'PB_FORCE_SYNTH_SAMPLE=1，跳过本机单栏正文伪表用例' : '单栏正文页不会被切成伪表（样例 PDF 不在这台机器上）')
 }
 
 } finally {
