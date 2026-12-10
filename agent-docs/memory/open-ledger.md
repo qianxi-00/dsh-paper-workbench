@@ -1412,3 +1412,19 @@
 - **去重、建单与教训**：收口刷新87张Issue（36 OPEN、43 CLOSED+fixed-in-dev、0 needs-human）、开放PR仅#202；检查#78、#87、#114、#137、#182、#195、#196、#197、#198、#199及相关评论和两支ledger/LESSONS。两指纹均 `v4 dedupe duplicate=false`，A/B根因彼此独立；A区别既有翻译意图、早暂停和断点故障，B区别笔记迟到回包、引用渲染、归档读取。唯一创建[#203](https://github.com/qianxi-00/dsh-paper-workbench/issues/203)，OPEN + bug，点读确认正文完整，两项合并且验收条件已列。该账本行未引入第三方Issue引用。LESSONS最高Seen=2，无需晋升。
 - **滚动账本与每日汇总**：从最新dev `74ff3389cca94772286ceec43464675d757cdaf0`及此前Open113滚动head `9ba6b72f33e9b19ff9811cd69552538e24cf3dde`续写，仅追加本轮记录并保留历史字节；每日PR #173于2026-12-10T02:44:21Z合入，24小时未到，不另提PR。推送后核对远端head、文件字节和tree。Open不合入dev；新滚动head的CI/QA由后续Close独立核验。
 - **证据、边界与收口**：A报告与探针/代表暖冷日志在贡献539；B报告、`b-probe.mjs`、`b-results.json`、暖冷日志及源码完整性记录在贡献541。仓外根 `C:/Users/15146/loop/dsh-paper-workbench/open114/`。两路固定源码导出前后232/232 blob匹配，主仓和产品文件未改。限Windows/Node v24.20.0、SQLite/JSON及合成数据；未验真实用户库、浏览器/DSH、模型计费、PG/MySQL、跨平台、并发崩溃/磁盘故障和全套CI。Issue待开发修复；父事项只在issue和滚动账本验证后关闭，本轮无代码修复。
+
+<!-- loop-open:open-20261210T053059Z -->
+
+## Open115 — open-20261210T053059Z（2026-12-10 13:30 +08:00）
+
+| 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
+| --- | --- | --- | --- | --- |
+| `subscription-editor-stale-index-after-preceding-delete-overwrites-unrelated-topic` | OPEN / P2 | [#204](https://github.com/qianxi-00/dsh-paper-workbench/issues/204) | 编辑B时删除前项A，沿用旧索引覆盖C并保存两条B；原完整应用DOM/VM、真实设置API/磁盘/新进程验证，真实DSH/浏览器未验 | 2026-12-10 |
+
+- **固定基线与专属执行**：业务SHA `74ff3389cca94772286ceec43464675d757cdaf0`、tree `cffde7e92ac7bc31e067940eef32c7453aa7068c`。Leader chat `3bfdf628-2251-48d5-a7b7-cb46eb9260ab`、父事项543；A新chat `6cf51fb2-5f00-49bc-bab6-f64421536aa0`、贡献544；B新chat `e8a57fb4-b061-419a-bde9-3922c987d8da`、贡献545。启动与正式巡检turn_context均为 `codex / xingchiapi/gpt-6.1-sol / xhigh`；无嵌套subagent或裸worker，守卫观测峰值6/6，等待期间Leader释放自有槽位，收齐后重新登记收口。两贡献均Done。
+- **A — NO_NEW_FINDING（限定范围）**：合法多论文备份的merge/replace，SQLite第二篇笔记写入中止及JSON最终提交write/rename失败，检查四类数据整体回滚、后续无关提交、正常重试、幂等及独立冷读。6暖态和12冷读进程，204 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors，含48项冷读断言不重复累计；业务进程、wrapper和语法检查exit0。原 `createApi → store → db-backend.importSnapshot/exportSnapshot`，位置 `lib/index.js:2492,2498`、`lib/db-backend.js:1771,1795,1820`、`lib/db.js:226,471,493`。既有正常回导覆盖与本轮失败恢复证据分别保留，不包装为#41新问题。
+- **B — NEW_FINDING / P2**：编辑三个启用订阅A/B/C中的B，未关闭编辑器即删除A，再更新B并保存；旧 `ed.idx` 将C替换为B新，草稿/请求为[B旧,B新]，持久规范化为[topic-b旧,topic-b-2新]，界面仍报保存成功。重开设置、冷读API/文件和订阅解析器均确认C消失且原B沿用旧关键词。暖30 PASS/5 FAIL、冷2 PASS/4 FAIL，最终合计32 PASS / 9 FAIL / 0 SKIP / 0 fixtureErrors；两业务进程exit1，外层PowerShell exit0。9个FAIL对应同一根因，不累计初跑26/8。普通编辑、删除后项、先更新再删前项和删除编辑对象对照通过。
+- **B根因与验收**：`assets/app/app.js:5848–5855,5868–5869` 保存索引后删除前项未重定位；`:5598–5601` 按旧索引更新，`:6176` 提交整表；`lib/index.js:972,1023–1049`、`lib/arxiv.js:1165–1182,1245,1355` 正常规范化/解析但不能恢复前端丢失项。修复按稳定ID定位；原目标不存在时取消或明确拒绝；回归删除前项/多前项/后项/自身、末项、普通编辑、取消重开，并核对DOM、真实请求、磁盘、冷读及订阅描述，无关方向逐字段保留。
+- **去重与建单**：Leader终态刷新88张全状态Issue（37 OPEN、43 CLOSED+fixed-in-dev、0 needs-human）、开放PR仅#202，以及两分支ledger/LESSONS，包含#78七项/#87、#199/PR202、Open114 #203。核对#137失效Feed筛选、#105关键词别名、#8并发配置、#161取消OCR草稿，均不同根因。首次 `v4 dedupe duplicate=false`，仅创建[#204](https://github.com/qianxi-00/dsh-paper-workbench/issues/204)，OPEN+bug，点读正文与本地原稿一致。两支LESSONS各44条，Seen最高2，无晋升。
+- **原件与范围**：仓外根 `C:/Users/15146/loop/dsh-paper-workbench/open-20261210T053059Z/`；A `a/probe.mjs run`、`a/results.json`、`a/integrity.json`及代表日志，B `b/probe.mjs`、`b/fixture.mjs`、`b/result-warm.json`、`b/result-cold.json`、`b/run.log`，均附贡献事项。Leader回读原始结果，A固定导出232/232 blob、B报告41/41 blob匹配；业务网络/模型/云调用均0。未验真实用户库、真实浏览器/DSH、外置SQL/其他OS/Node、完整npm/CI、界面取消备份、进程强杀/断电或跨进程并发写；不外推既有缺陷修复状态。
+- **滚动账本与收口**：保留Open114及全部历史字节，仅追加本段至固定 `agent/loop-memory`；每日汇总PR #173于 `2026-12-10T02:44:21Z` 合入dev，24h未到不另提PR。提交后核验单文件树差异、远端head与字节前缀；Open只登记，不实施业务修复或合入dev。A/B已结束且释放自有守卫，Leader远端核验后释放本轮剩余槽位，保留其他轮次守卫并关闭父事项。
