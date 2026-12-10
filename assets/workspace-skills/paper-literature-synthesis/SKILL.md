@@ -29,8 +29,12 @@ description: Synthesize and compare multiple papers into a quantitative comparis
    - 识别不同论文间的表面冲突（例如某技巧在 A 论文有效而在 B 论文失效或负提升）。
    - 下钻对比实验设置、数据分布、基线实现细节、正则/学习率调度或规模效应，给出有原文证据支撑的差异归因。
 
-5. **凝练开放研究问题与沉淀**
+5. **凝练开放研究问题、证据分级与沉淀**
    - 总结当前方向尚未解决的 2–4 个核心技术缺口与可检验的新研究假设。
+   - 综述中的核心指标、对比结论与技术推断必须显式标注证据等级：
+     - **`[R0 p.N]`**：单篇论文原文直接实测数据、表格或原文陈述（附对应论文 `[p.N](/paper-workbench/app?paper=...)` 同源引用）；
+     - **`[R1]`**：跨多篇文献或跨章节综合对比、谱系归因与口径对齐分析；
+     - **`[R2]`**：外部领域背景知识、合理外推或尚待实证的新假设。
    - 若面向专题做系统梳理，调用 `paper_obsidian(action="survey", topic=..., markdown=...)` 生成方向综述（或在单篇内补充交叉对比 `paper_notes(action="save_study_note", ...)`），全文所有指标均保留对应论文的 `[p.N](/paper-workbench/app?paper=...)` 同源引用。
 
 ## 完成标准
@@ -38,4 +42,5 @@ description: Synthesize and compare multiple papers into a quantitative comparis
 - 包含统一字段的横向量化对比表（且注明了口径差异）；
 - 具备清晰的方法谱系演进脉络，而非逐篇摘要堆砌；
 - 针对至少一处跨论文差异或权衡给出原文级溯源解释；
+- 关键论断与跨论文判断均显式标注 `[R0 p.N]` / `[R1]` / `[R2]` 证据等级；
 - 列出具体、可验证的开放研究问题，并完成对应引用标注。
