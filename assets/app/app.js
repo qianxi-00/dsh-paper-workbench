@@ -142,6 +142,37 @@ const state = {
   promptsDirty: false,
   promptsUi: { open: false, tab: 'translate', previewSlot: '', previewResult: null, previewLoading: false, bulkOpen: false, bulkText: '', importOpen: false, importText: '', importMode: 'merge', busy: '', customTargetOpen: false },
   usageStats: { loaded: false, loading: false, unsupported: false, data: null },
+  outlineTab: 'toc',
+  cropSelection: null,
+  formulas: { paperId: '', query: '', loading: false, error: '', total: 0, matched: 0, items: [] },
+  citationsModal: {
+    open: false,
+    tab: 'export',
+    format: 'bibtex',
+    scope: 'current',
+    exportText: '',
+    exportCount: 0,
+    exportBusy: false,
+    exportError: '',
+    bibFormat: 'bibtex',
+    bibText: '',
+    bibTopic: '',
+    bibAllowMetadataOnly: false,
+    bibBusy: false,
+    bibError: '',
+    bibResult: null,
+    zoteroDbPath: '',
+    zoteroStorageDir: '',
+    zoteroCollection: '',
+    zoteroAllowMetadataOnly: false,
+    zoteroBusy: false,
+    zoteroError: '',
+    zoteroResult: null,
+  },
+  zhModal: { open: false, paperId: '', mode: 'zh-only', autoFit: true, minFontSize: 5.5, loading: false, busy: false, error: '', status: null },
+  globalSearch: { open: false, q: '', scope: 'all', limit: 20, loading: false, reindexing: false, error: '', engine: '', total: 0, hits: [] },
+  graphModal: { open: false, paperId: '', depth: 1, maxNodes: 60, loading: false, error: '', data: null, selectedNode: null },
+  exportModal: { open: false, paperId: '', template: 'review', loading: false, error: '', data: null },
 }
 
 let pendingScrollReset = false
@@ -422,8 +453,23 @@ function renderMarkdown(markdown) {
   return out.join('\n')
 }
 
+function safeMarkdownUrl(escapedUrl) {
+  const clean = String(escapedUrl || '').trim()
+  if (/&(?:quot|lt|gt|#)/i.test(clean)) return ''
+  if (/^(?:\/paper-workbench\/|https?:\/\/)[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+$/i.test(clean)) return clean
+  return ''
+}
+
 function inline(text) {
   return escapeHtml(text)
+    .replace(/!\[([^\]\n]*)\]\(([^)\s]+)\)/g, (match, alt, url) => {
+      const safe = safeMarkdownUrl(url)
+      return safe ? '<img class="study-note-clip-img" src="' + safe + '" alt="' + alt + '" loading="lazy">' : match
+    })
+    .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (match, label, url) => {
+      const safe = safeMarkdownUrl(url)
+      return safe ? '<a class="study-note-link" href="' + safe + '">' + label + '</a>' : match
+    })
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
 }
@@ -2055,6 +2101,12 @@ async function openPaper(id, options = {}) {
     state.pageLinesByPage = {}
     state.pageLinesPending = new Set()
     state.cropMode = false
+    state.cropSelection = null
+    state.outlineTab = 'toc'
+    state.formulas = { paperId: '', query: '', loading: false, error: '', total: 0, matched: 0, items: [] }
+    state.zhModal = { ...state.zhModal, open: false, paperId: '', status: null, error: '', busy: false, loading: false }
+    state.graphModal = { ...state.graphModal, open: false, paperId: '', data: null, selectedNode: null, error: '', loading: false }
+    state.exportModal = { ...state.exportModal, open: false, paperId: '', data: null, error: '', loading: false }
     state.collapsed = { orig: new Set(), zh: new Set(), all: new Set() }
     selectionMemory = { text: '', at: 0, keys: [], host: null, pageRects: null }
     state.native.blockId = ''
@@ -2443,6 +2495,11 @@ function renderModals() {
   if (state.layoutReport) overlays.push(renderLayoutReport())
   if (state.categoryEditor) overlays.push(renderCategoryEditor())
   if (state.importDirReport) overlays.push(renderImportDirReport())
+  if (state.citationsModal.open) overlays.push(renderCitationsModal())
+  if (state.zhModal.open) overlays.push(renderZhPdfModal())
+  if (state.globalSearch.open) overlays.push(renderGlobalSearchModal())
+  if (state.graphModal.open) overlays.push(renderGraphModal())
+  if (state.exportModal.open) overlays.push(renderExportModal())
   root.hidden = overlays.length === 0
   root.replaceChildren(...overlays)
   if (prevSettingsScroll > 0) {
@@ -2513,6 +2570,8 @@ function renderSide() {
           ? h('button', { onclick: importFromVault, title: '扫描 Obsidian 卡片里记录的原始 PDF 并入库' }, '从笔记库导入')
           : null,
         h('button', { onclick: importFromDir, title: '批量导入本地 PDF；子目录最多扫描 4 层、每次最多 500 份，未扫描范围会在结果中说明' }, '批量导入目录'),
+        h('button', { id: 'open-citations-modal', onclick: () => openCitationsModal('export'), title: '多格式引用导出与 BibTeX / RIS / Zotero 批量导入' }, '引用 / 导入导出'),
+        h('button', { id: 'open-global-search', onclick: () => openGlobalSearch(), title: '跨论文检索全文、译文与研读笔记（FTS5 / BM25）' }, '全库检索'),
         h('button', { onclick: () => toggleOnline() }, state.tab === 'online' ? '返回阅读' : '在线检索'),
         state.picked.size > 0
           ? h('button', { class: 'primary', onclick: comparePicked, title: '让 agent 对比这些论文并写一篇方向综述' }, '对比综述 (' + state.picked.size + ')')
@@ -2782,6 +2841,7 @@ function renderTopbar() {
     ['compare', '对照'],
     ['page', '原文页'],
     ['notes', '笔记'],
+    ['formulas', '∑ 公式'],
     ...(obsidianEnabled() ? [['card', '卡片']] : []),
   ]
   const notesBadge =
@@ -2819,6 +2879,9 @@ function renderTopbar() {
       paneButton('chat', '对话'),
       h('span', { class: 'topbar-sep', 'aria-hidden': 'true' }),
       meta ? h('button', { class: 'ghost', 'data-act': 'search', disabled: !hostReady(), title: hostReady() ? '文内搜索（Ctrl+F）' : '重启桌面端后可用', onclick: openSearch }, '🔍') : null,
+      h('button', { class: 'ghost', 'data-act': 'global-search', title: '跨论文全库检索', onclick: () => openGlobalSearch() }, '全库检索'),
+      meta ? h('button', { class: 'ghost', 'data-act': 'citation-graph', title: '查看当前论文引文谱系图谱', onclick: () => openGraphModal() }, '引文图谱') : null,
+      h('button', { class: 'ghost', 'data-act': 'citations', title: '引用导出 / BibTeX / RIS / Zotero 导入', onclick: () => openCitationsModal('export') }, '引用'),
       h('button', { class: 'ghost', 'data-act': 'dark', title: 'PDF 深色（三档：关/柔和/强）', onclick: cycleDark }, state.dark === 0 ? '◐' : state.dark === 1 ? '◑' : '◒'),
       h('button', { class: 'ghost', 'data-act': 'trash', disabled: !hostReady(), title: hostReady() ? '回收站' : '重启桌面端后可用', onclick: openTrash }, '🗑'),
       meta
@@ -2863,6 +2926,9 @@ function switchTab(key) {
   if (key === 'page' && state.current && !state.pageInfo) {
     loadPage(state.page).then(() => render())
   }
+  if (key === 'formulas' && state.current) {
+    void loadFormulas(state.formulas.query)
+  }
   render()
   saveSession({ tab: key, page: state.page })
 }
@@ -2904,6 +2970,7 @@ function renderReader() {
 function renderTabBody() {
   if (state.tab === 'page') return renderPagePane()
   if (state.tab === 'notes') return renderNotesPane()
+  if (state.tab === 'formulas') return renderFormulaTabPane()
   if (state.tab === 'card') return renderCardPane()
   return renderCompare()
 }
@@ -2925,9 +2992,44 @@ function sectionsOf() {
 }
 
 function renderOutline(sections) {
+  const switchHead = h(
+    'div',
+    { class: 'outline-tabs', role: 'tablist', 'aria-label': '侧边导航' },
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'outline-tab' + (state.outlineTab !== 'formulas' ? ' active' : ''),
+        'data-outline-tab': 'toc',
+        onclick: () => {
+          state.outlineTab = 'toc'
+          render()
+        },
+      },
+      '目录',
+    ),
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'outline-tab' + (state.outlineTab === 'formulas' ? ' active' : ''),
+        'data-outline-tab': 'formulas',
+        onclick: () => {
+          state.outlineTab = 'formulas'
+          void loadFormulas(state.formulas.query)
+          render()
+        },
+      },
+      '∑ 公式',
+    ),
+  )
+  if (state.outlineTab === 'formulas') {
+    return h('div', { class: 'outline', 'aria-label': '论文公式列表' }, switchHead, renderFormulaPanelBody({ compact: true }))
+  }
   return h(
     'div',
     { class: 'outline', 'aria-label': '论文目录' },
+    switchHead,
     sections.map((section) => {
       const level = Math.min(3, section.level || 1)
       const titleKey = section.hash ? 't:' + String(section.hash).toLowerCase() : ''
@@ -4328,6 +4430,8 @@ function renderCompareToolbar() {
           }, state.layoutQuality === 'passed' ? '版面质量 ✓' : '版面质量 ' + state.layoutBadPages)
           : null,
         h('button', { id: 'logs-toggle', class: 'ghost' + (state.logs.open ? ' active' : ''), disabled: !hostReady(), title: hostReady() ? '任务日志（翻译 / OCR / 自检）' : '重启桌面端后可用', onclick: toggleLogs }, state.logs.open ? '收起日志' : '任务日志'),
+        h('button', { id: 'compare-zhpdf-modal', class: 'ghost', disabled: !hostReady(), title: '双语 PDF 模式与自适应防溢出导出', onclick: () => openZhPdfModal() }, '双语版 PDF'),
+        ...renderAcademicExportButtons('ghost'),
       ),
     ),
   )
@@ -4508,10 +4612,94 @@ async function ensurePageTextLayer(paperId, page, wrap) {
   }
 }
 
+function buildCropOverlayActionBar(meta, page, rect) {
+  const stop = (event) => {
+    event.stopPropagation()
+  }
+  const captionInput = h('input', {
+    type: 'text',
+    class: 'crop-caption-input',
+    placeholder: '附图说明（可选）',
+    value: (state.cropSelection && state.cropSelection.caption) || '',
+    onpointerdown: stop,
+    onclick: stop,
+    oninput: (event) => {
+      if (state.cropSelection) state.cropSelection.caption = event.target.value
+    },
+  })
+  return h(
+    'div',
+    {
+      class: 'crop-action-bar',
+      onpointerdown: stop,
+      onpointerup: stop,
+      onclick: stop,
+      style: {
+        left: Math.max(2, Math.min(62, rect.x0 * 100)).toFixed(2) + '%',
+        top: Math.min(90, rect.y1 * 100 + 1.5).toFixed(2) + '%',
+      },
+    },
+    captionInput,
+    h(
+      'button',
+      {
+        id: 'crop-save-note',
+        type: 'button',
+        class: 'primary',
+        onclick: () => saveCropToNote(meta.id, page, rect, state.cropSelection?.caption || ''),
+      },
+      '存为笔记附图',
+    ),
+    h(
+      'button',
+      {
+        id: 'crop-send-agent',
+        type: 'button',
+        onclick: () => sendCropToAgent(meta.id, page, rect),
+      },
+      '发给右侧 Agent',
+    ),
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'ghost',
+        onclick: () => {
+          state.cropSelection = null
+          render(true)
+        },
+      },
+      '重选',
+    ),
+  )
+}
+
 function renderCropOverlay(meta, page, wrap) {
-  const overlay = h('div', { class: 'crop-overlay', title: '按住左键拖动框选任意区域，松手即截图发往右侧会话讲解' })
+  const overlay = h('div', { class: 'crop-overlay', title: '按住左键拖动框选任意区域，松手选择「存为笔记附图」或「发给右侧 Agent」' })
   let drag = null
   let boxEl = null
+
+  const activeSel =
+    state.cropSelection &&
+    state.cropSelection.paperId === meta.id &&
+    state.cropSelection.page === page
+      ? state.cropSelection.rect
+      : null
+
+  if (activeSel) {
+    overlay.append(
+      h('div', {
+        class: 'crop-box confirmed',
+        style: {
+          left: (activeSel.x0 * 100).toFixed(2) + '%',
+          top: (activeSel.y0 * 100).toFixed(2) + '%',
+          width: ((activeSel.x1 - activeSel.x0) * 100).toFixed(2) + '%',
+          height: ((activeSel.y1 - activeSel.y0) * 100).toFixed(2) + '%',
+        },
+      }),
+      buildCropOverlayActionBar(meta, page, activeSel),
+    )
+  }
 
   const toNorm = (clientX, clientY) => {
     const r = wrap.getBoundingClientRect()
@@ -4527,6 +4715,8 @@ function renderCropOverlay(meta, page, wrap) {
     if (e.button !== undefined && e.button !== 0) return
     e.preventDefault()
     e.stopPropagation()
+    state.cropSelection = null
+    for (const old of overlay.querySelectorAll('.crop-box.confirmed, .crop-action-bar')) old.remove()
     try {
       overlay.setPointerCapture && overlay.setPointerCapture(e.pointerId)
     } catch {
@@ -4554,7 +4744,7 @@ function renderCropOverlay(meta, page, wrap) {
     boxEl.style.height = (hgt * 100).toFixed(2) + '%'
   })
 
-  const finishCrop = async (e) => {
+  const finishCrop = (e) => {
     if (!drag) return
     if (e && e.clientX !== undefined && e.clientY !== undefined) {
       const pt = toNorm(e.clientX, e.clientY)
@@ -4573,33 +4763,8 @@ function renderCropOverlay(meta, page, wrap) {
       boxEl = null
     }
     if (rect.x1 - rect.x0 < 0.015 || rect.y1 - rect.y0 < 0.015) return
-    state.cropMode = false
+    state.cropSelection = { paperId: meta.id, page, rect, caption: '' }
     render(true)
-    toast('正在截取选中区域并发送到会话…')
-    try {
-      const res = await rpc('pdf.cropRegion', { id: meta.id, page, rect })
-      const cleanTxt = String((res && res.text) || '').trim()
-      const promptLines = [
-        '请结合附带的论文第 ' + page + ' 页局部截图，深入讲解该框选区域的内容（若是架构图/实验表请拆解模块数据流与关键指标结论；若是公式/伪代码请逐项解释符号与核心直觉，并标注 [p.' + page + '] 引用）：',
-      ]
-      if (cleanTxt) {
-        promptLines.push('> 框选区提取文本：\n> ' + cleanTxt.replace(/\n+/g, '\n> '))
-      }
-      if (NATIVE_READER) {
-        askNative(promptLines.join('\n\n'), {
-          scope: 'selection',
-          selection: cleanTxt || ('[第 ' + page + ' 页框选截图]'),
-          explicitSource: { page, sectionId: state.sectionId || null, blockId: null, revision: state.doc?.revision || null },
-          attachment: res && res.imageBase64
-            ? { name: res.fileName || (meta.id + '-p' + page + '-crop.png'), mime: res.mime || 'image/png', dataBase64: res.imageBase64 }
-            : undefined,
-        })
-      } else {
-        sendChat(promptLines.join('\n\n'), chatContext({ page, scope: 'selection', selection: cleanTxt || ('[p.' + page + ' 框选区域]') }))
-      }
-    } catch (error) {
-      toast('框选截图失败：' + error.message)
-    }
   }
 
   overlay.addEventListener('pointerup', finishCrop)
@@ -4754,6 +4919,7 @@ function renderPagePane() {
           title: '在 PDF 页面上拖动框选图表、公式或段落，松手即高清截图发往右侧会话深入讲解',
           onclick: () => {
             state.cropMode = !state.cropMode
+            if (!state.cropMode) state.cropSelection = null
             render(true)
           },
         },
@@ -4766,6 +4932,12 @@ function renderPagePane() {
         title: '先通过独立任务补齐缺失译文，再本地生成并切换中文版；跨页或无法安全定位的文字会明确提示',
         onclick: toggleZhPdf,
       }, state.zhBusy ? '请稍候…' : state.zhMode ? '中文版 ✓' : state.zhStatus?.job?.status === 'running' ? '暂停生成中文版' : state.zhStatus?.job?.status === 'paused' ? '继续生成中文版' : '中文版'),
+      h('button', {
+        id: 'page-zhpdf-modal',
+        class: 'ghost',
+        title: '选择中文覆盖 / 逐页交替 / 左右对照双语 PDF 模式并导出下载',
+        onclick: () => openZhPdfModal(),
+      }, '双语导出'),
       h('span', { role: 'status', class: 'translate-status' }, zhProgress(state.zhStatus?.job)),
       h('button', { id: 'translate-stop', class: 'btn-pause-trans', hidden: !state.translateBusy, onclick: pauseTranslate }, '暂停翻译'),
       h('span', { id: 'translate-status', class: 'translate-status', role: 'status' }, state.translateError || progressText()),
@@ -4779,9 +4951,9 @@ function renderPagePane() {
       ? h(
           'div',
           { class: 'crop-banner' },
-          h('span', {}, '⬚ 框选讲解模式：在任意 PDF 页面上按住左键框选图表、公式或段落，松手即截图发送右侧会话（按 Esc 退出）'),
+          h('span', {}, '⬚ 框选截图模式：在任意 PDF 页面上按住左键框选区域，松手后选择「存为笔记附图」或「发给右侧 Agent」（按 Esc 退出）'),
           h('span', { class: 'spacer' }),
-          h('button', { class: 'ghost', onclick: () => { state.cropMode = false; render(true) } }, '退出'),
+          h('button', { class: 'ghost', onclick: () => { state.cropMode = false; state.cropSelection = null; render(true) } }, '退出'),
         )
       : null,
     ocrBar(),
@@ -4974,6 +5146,7 @@ function renderNotesPane() {
       h('span', { class: 'muted' }, studyNotes.length + ' 篇研读笔记 · ' + (anns.length + highlights.length) + ' 条标注'),
       h('span', { class: 'spacer' }),
       h('button', { onclick: () => exportPaperMarkdown(true), title: '导出包含研读笔记、标注与双语对照的 Markdown 文档' }, '导出 Markdown'),
+      ...renderAcademicExportButtons(),
       h('button', { onclick: () => exportDbSnapshot([state.current.meta.id]), title: '导出本篇译文/标注/研读笔记便携备份 JSON' }, '导出数据包'),
       anns.length > 0
         ? h('button', { class: 'ghost', onclick: clearAllAnnotations, title: '清除这篇论文的所有原文标注（不影响研读笔记）' }, '清空标注')
@@ -5058,7 +5231,11 @@ function renderNotesPane() {
           ),
         ),
         sn.anchorQuote ? h('div', { class: 'quote' }, sn.anchorQuote) : null,
-        h('div', { class: 'study-note-body markdown', html: renderMarkdown(sn.markdown || '') }),
+        h('div', {
+          class: 'study-note-body markdown',
+          html: renderMarkdown(sn.markdown || ''),
+          onclick: handleStudyNoteLinkClick,
+        }),
       ),
     )
   }
@@ -9997,6 +10174,1529 @@ function retryFailedSegments() {
   translateKeys(failed)
 }
 
+// ---------------------------------------------------------------- v2.0 Epics（引用 / 截图与公式 / 双语导出 / 全库检索、引文图谱与学术导出）
+
+function handleStudyNoteLinkClick(event) {
+  const link = event.target && event.target.closest ? event.target.closest('a.study-note-link') : null
+  if (!link) return
+  const href = link.getAttribute('href') || ''
+  if (!href.startsWith('/paper-workbench/app?')) return
+  event.preventDefault()
+  try {
+    const parsed = new URL(href, location.origin)
+    const paperId = parsed.searchParams.get('paper')
+    const page = Number(parsed.searchParams.get('page') || 1)
+    if (paperId) {
+      void navigateReader({
+        paperId,
+        page: Number.isInteger(page) && page >= 1 ? page : 1,
+        blockId: parsed.searchParams.get('block') || null,
+        sectionId: parsed.searchParams.get('section') || null,
+        revision: parsed.searchParams.get('revision') || null,
+      })
+    }
+  } catch {
+    /* ignore malformed URL */
+  }
+}
+
+async function jumpToDocTarget({ paperId, page = 1, blockId = null, sectionId = null }) {
+  const safeId = String(paperId || '').trim()
+  if (!safeId) return
+  const safePage = Number.isInteger(Number(page)) && Number(page) >= 1 ? Number(page) : 1
+  if (state.current?.meta?.id !== safeId) {
+    await openPaper(safeId)
+  }
+  if (state.current?.meta?.id !== safeId) return
+  const docRev = state.doc?.revision || null
+  const matchedBlock = blockId && (state.doc?.paragraphs || []).some((p) => p.blockId === blockId)
+  if (matchedBlock && docRev) {
+    await navigateReader({ paperId: safeId, page: safePage, blockId, sectionId: sectionId || null, revision: docRev })
+    return
+  }
+  if (matchedBlock) {
+    const para = state.doc.paragraphs.find((p) => p.blockId === blockId)
+    if (para) {
+      state.tab = 'compare'
+      state.page = para.page || safePage
+      state.sectionId = para.section || sectionId || null
+      state.native.blockId = para.blockId
+      render(true)
+      const node = document.getElementById('para-' + para.id)
+      node?.scrollIntoView({ block: 'center' })
+      flashNode(node)
+      saveSession()
+      notifyReaderState()
+      return
+    }
+  }
+  await navigateReader({ paperId: safeId, page: safePage, blockId: null, sectionId: sectionId || null, revision: docRev })
+}
+
+// --- Epic 2B：原文页框选截图（存为笔记附图 / 发给右侧 Agent）
+
+async function saveCropToNote(paperId, page, rect, caption = '') {
+  if (!paperId || !rect) return
+  const seq = state.openSeq
+  try {
+    const res = await rpc('clips.save', {
+      id: paperId,
+      page,
+      bbox: [rect.x0, rect.y0, rect.x1, rect.y1],
+      ...(String(caption || '').trim() ? { caption: String(caption).trim() } : {}),
+      saveToNote: true,
+    })
+    if (seq !== state.openSeq || !state.current || state.current.meta.id !== paperId) return
+    try {
+      const notesRes = await rpc('studyNotes.list', { id: paperId })
+      if (seq !== state.openSeq || !state.current || state.current.meta.id !== paperId) return
+      if (Array.isArray(notesRes?.studyNotes)) state.studyNotes = notesRes.studyNotes
+    } catch {
+      if (res?.note) {
+        const list = Array.isArray(state.studyNotes) ? state.studyNotes.filter((n) => n.id !== res.note.id) : []
+        state.studyNotes = [res.note, ...list]
+      }
+    }
+    state.cropSelection = null
+    state.cropMode = false
+    render(true)
+    toast('已存为笔记附图（p.' + page + '）')
+  } catch (error) {
+    if (seq === state.openSeq) toast('保存附图失败：' + error.message)
+  }
+}
+
+async function sendCropToAgent(paperId, page, rect) {
+  if (!paperId || !rect) return
+  const seq = state.openSeq
+  state.cropSelection = null
+  state.cropMode = false
+  render(true)
+  toast('正在截取选中区域并发送到会话…')
+  try {
+    const res = await rpc('pdf.cropRegion', { id: paperId, page, rect })
+    if (seq !== state.openSeq || !state.current || state.current.meta.id !== paperId) return
+    const cleanTxt = String((res && res.text) || '').trim()
+    const promptLines = [
+      '请结合附带的论文第 ' + page + ' 页局部截图，深入讲解该框选区域的内容（若是架构图/实验表请拆解模块数据流与关键指标结论；若是公式/伪代码请逐项解释符号与核心直觉，并标注 [p.' + page + '] 引用）：',
+    ]
+    if (cleanTxt) {
+      promptLines.push('> 框选区提取文本：\n> ' + cleanTxt.replace(/\n+/g, '\n> '))
+    }
+    const attachment = res && res.imageBase64
+      ? { name: res.fileName || (paperId + '-p' + page + '-crop.png'), mime: res.mime || 'image/png', dataBase64: res.imageBase64 }
+      : undefined
+    await sendChat(
+      promptLines.join('\n\n'),
+      chatContext({
+        page,
+        scope: 'selection',
+        selection: cleanTxt || ('[第 ' + page + ' 页框选截图]'),
+        explicitSource: { page, sectionId: state.sectionId || null, blockId: null, revision: state.doc?.revision || null },
+        ...(attachment ? { attachment } : {}),
+      }),
+    )
+  } catch (error) {
+    if (seq === state.openSeq) toast('框选截图失败：' + error.message)
+  }
+}
+
+// --- Epic 2B：侧边 ∑ 公式面板
+
+let formulaReqSeq = 0
+let formulaSearchTimer = 0
+
+async function loadFormulas(query = state.formulas.query) {
+  const id = state.current?.meta?.id
+  if (!id) return
+  const seq = state.openSeq
+  const req = ++formulaReqSeq
+  const q = String(query || '')
+  state.formulas = { ...state.formulas, paperId: id, query: q, loading: true, error: '' }
+  render()
+  try {
+    const res = await rpc('doc.formulas', { id, query: q })
+    if (req !== formulaReqSeq || seq !== state.openSeq || state.current?.meta?.id !== id) return
+    state.formulas = {
+      paperId: id,
+      query: q,
+      loading: false,
+      error: '',
+      total: Number(res?.total) || 0,
+      matched: Number(res?.matched) || 0,
+      items: Array.isArray(res?.formulas) ? res.formulas : [],
+    }
+    render()
+  } catch (error) {
+    if (req !== formulaReqSeq || seq !== state.openSeq || state.current?.meta?.id !== id) return
+    state.formulas = { ...state.formulas, loading: false, error: error.message }
+    render()
+  }
+}
+
+function sendFormulaToAgent(item) {
+  const meta = state.current?.meta
+  if (!meta || !item) return
+  const lines = [
+    '请推导并深入讲解这篇论文第 ' + (item.page || 1) + ' 页' + (item.sectionTitle ? '（' + item.sectionTitle + '）' : '') + '的公式' + (item.equationNumber ? ' ' + item.equationNumber : '') + '，解释每个符号含义、物理/数学直觉与前提假设，并标注 [p.' + (item.page || 1) + ']：',
+    '$$\n' + item.tex + '\n$$',
+  ]
+  if (item.context) lines.push('> 上下文：' + item.context)
+  void sendChat(
+    lines.join('\n\n'),
+    chatContext({
+      page: item.page || 1,
+      sectionId: item.sectionId || null,
+      scope: 'selection',
+      selection: item.tex,
+      explicitSource: { page: item.page || 1, sectionId: item.sectionId || null, blockId: item.blockId || null, revision: state.doc?.revision || null },
+    }),
+  )
+}
+
+function renderFormulaPanelBody({ compact = false } = {}) {
+  const f = state.formulas
+  const id = state.current?.meta?.id || ''
+  const scheduleQuery = (val) => {
+    f.query = val
+    clearTimeout(formulaSearchTimer)
+    formulaSearchTimer = setTimeout(() => {
+      void loadFormulas(val)
+    }, 180)
+  }
+
+  const head = h(
+    'div',
+    { class: 'formula-search-bar' },
+    h('input', {
+      id: compact ? 'outline-formula-search-input' : 'formula-search-input',
+      type: 'search',
+      class: 'formula-search-input',
+      placeholder: '搜 LaTeX（如 QK^T, \\nabla, softmax）',
+      value: f.query,
+      oninput: (event) => scheduleQuery(event.target.value),
+      onkeydown: (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          clearTimeout(formulaSearchTimer)
+          void loadFormulas(event.target.value)
+        }
+      },
+    }),
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'ghost',
+        onclick: () => {
+          clearTimeout(formulaSearchTimer)
+          void loadFormulas(f.query)
+        },
+      },
+      '检索',
+    ),
+    f.query
+      ? h(
+          'button',
+          {
+            type: 'button',
+            class: 'ghost',
+            title: '清空检索',
+            onclick: () => {
+              clearTimeout(formulaSearchTimer)
+              void loadFormulas('')
+            },
+          },
+          '✕',
+        )
+      : null,
+  )
+
+  const summary = h(
+    'div',
+    { class: 'formula-summary muted' },
+    f.loading
+      ? '正在提取与检索公式…'
+      : f.error
+        ? '加载失败：' + f.error
+        : f.query
+          ? '匹配 ' + f.matched + ' / ' + f.total + ' 条公式'
+          : '共提取 ' + f.total + ' 条公式',
+  )
+
+  const list = h('div', { class: 'formula-list' + (compact ? ' compact' : '') })
+  if (!f.loading && !f.error && f.items.length === 0) {
+    list.append(h('div', { class: 'hint' }, f.query ? '没有匹配的 LaTeX 公式。' : '当前文档未识别到公式（可先在「对照」或「版面解析」重建文档模型）。'))
+  }
+  for (const item of f.items) {
+    const mathBox = h('div', { class: 'formula-preview' })
+    if (!applyKatexToElement(mathBox, item.tex, Boolean(item.display))) {
+      mathBox.textContent = item.tex
+    }
+    list.append(
+      h(
+        'div',
+        { class: 'formula-card', 'data-formula-id': item.formulaId || '' },
+        h(
+          'div',
+          { class: 'formula-card-head' },
+          h('span', { class: 'badge' }, 'p.' + (item.page || '?')),
+          item.equationNumber ? h('span', { class: 'formula-eqno' }, item.equationNumber) : null,
+          item.sectionTitle ? h('span', { class: 'muted formula-sec', title: item.sectionTitle }, item.sectionTitle) : null,
+          h('span', { class: 'spacer' }),
+          h('span', { class: 'muted' }, item.display ? '行间' : '行内'),
+        ),
+        mathBox,
+        item.context ? h('div', { class: 'formula-context muted' }, item.context) : null,
+        h(
+          'div',
+          { class: 'formula-card-actions' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'ghost',
+              onclick: () => void jumpToDocTarget({ paperId: id, page: item.page || 1, blockId: item.blockId || null, sectionId: item.sectionId || null }),
+            },
+            '跳转原文',
+          ),
+          h('button', { type: 'button', class: 'ghost', onclick: () => copyText(item.tex) }, '复制 LaTeX'),
+          h('button', { type: 'button', class: 'primary-soft', onclick: () => sendFormulaToAgent(item) }, '推导讲解'),
+        ),
+      ),
+    )
+  }
+
+  return h('div', { class: 'formula-panel' + (compact ? ' compact' : '') }, head, summary, list)
+}
+
+function renderFormulaTabPane() {
+  return h('div', { class: 'pane formula-tab-pane' }, renderFormulaPanelBody({ compact: false }))
+}
+
+// --- Epic 2A：引用 / 导入导出弹窗
+
+const CITATION_FORMAT_META = [
+  { id: 'bibtex', label: 'BibTeX', ext: '.bib', mime: 'application/x-bibtex;charset=utf-8' },
+  { id: 'ris', label: 'RIS', ext: '.ris', mime: 'application/x-research-info-systems;charset=utf-8' },
+  { id: 'gbt7714', label: 'GB/T 7714', ext: '.txt', mime: 'text/plain;charset=utf-8' },
+  { id: 'apa', label: 'APA 7th', ext: '.txt', mime: 'text/plain;charset=utf-8' },
+  { id: 'ieee', label: 'IEEE', ext: '.txt', mime: 'text/plain;charset=utf-8' },
+]
+
+function openCitationsModal(tab = 'export') {
+  const m = state.citationsModal
+  m.open = true
+  m.tab = tab
+  if (!state.current && m.scope === 'current') m.scope = 'all'
+  renderModals()
+  if (tab === 'export' && (state.current || state.papers.length > 0)) {
+    void runCitationExport()
+  }
+}
+
+async function runCitationExport() {
+  const m = state.citationsModal
+  m.exportBusy = true
+  m.exportError = ''
+  renderModals()
+  try {
+    const ids = m.scope === 'current' && state.current ? [state.current.meta.id] : undefined
+    const res = await rpc('citations.export', { ...(ids ? { ids } : {}), format: m.format })
+    m.exportText = String(res?.text || '')
+    m.exportCount = Number(res?.count) || 0
+  } catch (error) {
+    m.exportError = error.message
+  } finally {
+    m.exportBusy = false
+    if (m.open) renderModals()
+  }
+}
+
+async function runBibImport(dryRun) {
+  const m = state.citationsModal
+  if (!String(m.bibText || '').trim()) {
+    m.bibError = '请先粘贴或选择 .bib / .ris 文件内容'
+    renderModals()
+    return
+  }
+  m.bibBusy = true
+  m.bibError = ''
+  renderModals()
+  try {
+    const res = await rpc('citations.importBib', {
+      text: m.bibText,
+      format: m.bibFormat,
+      ...(String(m.bibTopic || '').trim() ? { topic: String(m.bibTopic).trim() } : {}),
+      dryRun: Boolean(dryRun),
+      allowMetadataOnly: Boolean(m.bibAllowMetadataOnly),
+    })
+    m.bibResult = { ...res, dryRun: Boolean(dryRun) }
+    if (!dryRun && Number(res?.imported) > 0) {
+      await loadLibrary()
+      render()
+    }
+  } catch (error) {
+    m.bibError = error.message
+  } finally {
+    m.bibBusy = false
+    if (m.open) renderModals()
+  }
+}
+
+async function runZoteroImport(dryRun) {
+  const m = state.citationsModal
+  const dbPath = String(m.zoteroDbPath || '').trim()
+  if (!dbPath) {
+    m.zoteroError = '请输入本地 zotero.sqlite 路径'
+    renderModals()
+    return
+  }
+  m.zoteroBusy = true
+  m.zoteroError = ''
+  renderModals()
+  try {
+    const res = await rpc('citations.importZotero', {
+      dbPath,
+      ...(String(m.zoteroStorageDir || '').trim() ? { storageDir: String(m.zoteroStorageDir).trim() } : {}),
+      ...(String(m.zoteroCollection || '').trim() ? { collection: String(m.zoteroCollection).trim() } : {}),
+      dryRun: Boolean(dryRun),
+      allowMetadataOnly: Boolean(m.zoteroAllowMetadataOnly),
+    })
+    m.zoteroResult = { ...res, dryRun: Boolean(dryRun) }
+    if (!dryRun && Number(res?.imported) > 0) {
+      await loadLibrary()
+      render()
+    }
+  } catch (error) {
+    m.zoteroError = error.message
+  } finally {
+    m.zoteroBusy = false
+    if (m.open) renderModals()
+  }
+}
+
+function renderImportSummary(res) {
+  if (!res) return null
+  const skippedCount = Number(res.skipped ?? res.missingPdf ?? 0)
+  const warnings = Array.isArray(res.warnings) ? res.warnings : []
+  const items = Array.isArray(res.items) ? res.items : []
+  return h(
+    'div',
+    { class: 'v2-import-summary' },
+    h(
+      'div',
+      { class: 'row' },
+      h('strong', {}, res.dryRun ? '预览结果（未写入文库）' : '导入完成'),
+      h('span', { class: 'badge' }, '新增 ' + (Number(res.imported) || 0)),
+      h('span', { class: 'badge' }, '重复 ' + (Number(res.duplicates) || 0)),
+      h('span', { class: 'badge' }, '跳过 ' + skippedCount),
+    ),
+    warnings.length > 0
+      ? h(
+          'div',
+          { class: 'v2-warn-list' },
+          h('div', { class: 'muted' }, '告警 (' + warnings.length + ')：'),
+          h('ul', {}, warnings.slice(0, 12).map((w) => h('li', {}, w))),
+        )
+      : null,
+    items.length > 0
+      ? h(
+          'div',
+          { class: 'v2-import-items' },
+          items.slice(0, 20).map((it) =>
+            h(
+              'div',
+              { class: 'v2-import-item' },
+              h('span', { class: 'badge' }, it.status || 'unknown'),
+              h('span', { class: 'v2-import-title' }, it.title || it.citekey || '未命名条目'),
+              it.reason ? h('span', { class: 'muted' }, it.reason) : null,
+            ),
+          ),
+        )
+      : null,
+  )
+}
+
+function renderCitationsModal() {
+  const m = state.citationsModal
+  const close = () => {
+    m.open = false
+    renderModals()
+  }
+  const activeFmt = CITATION_FORMAT_META.find((f) => f.id === m.format) || CITATION_FORMAT_META[0]
+
+  let body
+  if (m.tab === 'export') {
+    body = h(
+      'div',
+      { class: 'v2-modal-section' },
+      h(
+        'div',
+        { class: 'field-row' },
+        h('span', { class: 'muted' }, '引用格式：'),
+        ...CITATION_FORMAT_META.map((fmt) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'topic-pill' + (m.format === fmt.id ? ' active' : ''),
+              onclick: () => {
+                m.format = fmt.id
+                void runCitationExport()
+              },
+            },
+            fmt.label,
+          ),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'field-row' },
+        h('span', { class: 'muted' }, '导出范围：'),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'topic-pill' + (m.scope === 'current' ? ' active' : ''),
+            disabled: !state.current,
+            onclick: () => {
+              m.scope = 'current'
+              void runCitationExport()
+            },
+          },
+          '当前论文',
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'topic-pill' + (m.scope === 'all' ? ' active' : ''),
+            onclick: () => {
+              m.scope = 'all'
+              void runCitationExport()
+            },
+          },
+          '全库 (' + state.papers.length + ' 篇)',
+        ),
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', class: 'ghost', disabled: m.exportBusy, onclick: () => void runCitationExport() }, m.exportBusy ? '生成中…' : '刷新'),
+      ),
+      m.exportError ? h('div', { class: 'error', role: 'alert' }, m.exportError) : null,
+      h(
+        'div',
+        { class: 'field' },
+        h('label', {}, '引用文本（共 ' + m.exportCount + ' 条）'),
+        h('textarea', {
+          id: 'citations-export-text',
+          rows: 11,
+          readonly: true,
+          value: m.exportText,
+        }),
+      ),
+      h(
+        'div',
+        { class: 'row' },
+        h('button', { type: 'button', class: 'primary', disabled: !m.exportText, onclick: () => copyText(m.exportText) }, '一键复制'),
+        h(
+          'button',
+          {
+            type: 'button',
+            disabled: !m.exportText,
+            onclick: () => {
+              const name = (m.scope === 'current' && state.current ? state.current.meta.id : 'library') + activeFmt.ext
+              triggerDownload(name, m.exportText, activeFmt.mime)
+            },
+          },
+          '下载 ' + activeFmt.ext,
+        ),
+      ),
+    )
+  } else if (m.tab === 'importBib') {
+    body = h(
+      'div',
+      { class: 'v2-modal-section' },
+      h(
+        'div',
+        { class: 'field-row' },
+        h('span', { class: 'muted' }, '格式：'),
+        h('button', { type: 'button', class: 'topic-pill' + (m.bibFormat === 'bibtex' ? ' active' : ''), onclick: () => { m.bibFormat = 'bibtex'; renderModals() } }, 'BibTeX (.bib)'),
+        h('button', { type: 'button', class: 'topic-pill' + (m.bibFormat === 'ris' ? ' active' : ''), onclick: () => { m.bibFormat = 'ris'; renderModals() } }, 'RIS (.ris)'),
+        h('span', { class: 'spacer' }),
+        h(
+          'button',
+          {
+            type: 'button',
+            onclick: () => {
+              const input = h('input', { type: 'file', accept: '.bib,.ris,.txt,text/plain' })
+              input.onchange = async () => {
+                const file = input.files && input.files[0]
+                if (!file) return
+                m.bibText = await file.text()
+                if (/\.ris$/i.test(file.name)) m.bibFormat = 'ris'
+                else if (/\.bib$/i.test(file.name)) m.bibFormat = 'bibtex'
+                m.bibError = ''
+                renderModals()
+              }
+              input.click()
+            },
+          },
+          '选择 .bib / .ris 文件',
+        ),
+      ),
+      h(
+        'div',
+        { class: 'field' },
+        h('label', { for: 'citations-bib-text' }, '粘贴 BibTeX / RIS 内容'),
+        h('textarea', {
+          id: 'citations-bib-text',
+          rows: 8,
+          placeholder: '@inproceedings{vaswani2017attention, title={Attention Is All You Need}, ...}',
+          value: m.bibText,
+          oninput: (event) => { m.bibText = event.target.value },
+        }),
+      ),
+      h(
+        'div',
+        { class: 'field-row' },
+        h('input', {
+          type: 'text',
+          placeholder: '导入分类（可选）',
+          value: m.bibTopic,
+          oninput: (event) => { m.bibTopic = event.target.value },
+        }),
+        h(
+          'label',
+          { class: 'v2-check-label' },
+          h('input', {
+            type: 'checkbox',
+            checked: Boolean(m.bibAllowMetadataOnly),
+            onchange: (event) => { m.bibAllowMetadataOnly = Boolean(event.target.checked) },
+          }),
+          h('span', {}, '无本地 PDF 时仅导入元数据'),
+        ),
+      ),
+      m.bibError ? h('div', { class: 'error', role: 'alert' }, m.bibError) : null,
+      h(
+        'div',
+        { class: 'row' },
+        h('button', { id: 'citations-bib-preview', type: 'button', disabled: m.bibBusy, onclick: () => void runBibImport(true) }, m.bibBusy ? '解析中…' : '预览导入 (Dry Run)'),
+        h('button', { id: 'citations-bib-import', type: 'button', class: 'primary', disabled: m.bibBusy, onclick: () => void runBibImport(false) }, '正式导入'),
+      ),
+      renderImportSummary(m.bibResult),
+    )
+  } else {
+    body = h(
+      'div',
+      { class: 'v2-modal-section' },
+      h('div', { class: 'hint' }, '安全说明：插件会复制 zotero.sqlite 到临时只读副本后再读取，绝不修改原始 Zotero 数据库。'),
+      h(
+        'div',
+        { class: 'field' },
+        h('label', { for: 'zotero-db-path' }, 'zotero.sqlite 路径（必填）'),
+        h('input', {
+          id: 'zotero-db-path',
+          type: 'text',
+          placeholder: '例如 C:\\Users\\name\\Zotero\\zotero.sqlite',
+          value: m.zoteroDbPath,
+          oninput: (event) => { m.zoteroDbPath = event.target.value },
+        }),
+      ),
+      h(
+        'div',
+        { class: 'field' },
+        h('label', { for: 'zotero-storage-dir' }, 'storage 目录路径（可选，默认取同级 storage/）'),
+        h('input', {
+          id: 'zotero-storage-dir',
+          type: 'text',
+          placeholder: '例如 C:\\Users\\name\\Zotero\\storage',
+          value: m.zoteroStorageDir,
+          oninput: (event) => { m.zoteroStorageDir = event.target.value },
+        }),
+      ),
+      h(
+        'div',
+        { class: 'field' },
+        h('label', { for: 'zotero-collection' }, '限定集合名称（可选）'),
+        h('input', {
+          id: 'zotero-collection',
+          type: 'text',
+          placeholder: '例如 Agents / Survey',
+          value: m.zoteroCollection,
+          oninput: (event) => { m.zoteroCollection = event.target.value },
+        }),
+      ),
+      h(
+        'label',
+        { class: 'v2-check-label' },
+        h('input', {
+          type: 'checkbox',
+          checked: Boolean(m.zoteroAllowMetadataOnly),
+          onchange: (event) => { m.zoteroAllowMetadataOnly = Boolean(event.target.checked) },
+        }),
+        h('span', {}, '缺失本地 PDF 附件时仅导入题录元数据'),
+      ),
+      m.zoteroError ? h('div', { class: 'error', role: 'alert' }, m.zoteroError) : null,
+      h(
+        'div',
+        { class: 'row', style: { marginTop: '8px' } },
+        h('button', { id: 'zotero-preview', type: 'button', disabled: m.zoteroBusy, onclick: () => void runZoteroImport(true) }, m.zoteroBusy ? '读取中…' : '预览导入 (Dry Run)'),
+        h('button', { id: 'zotero-import', type: 'button', class: 'primary', disabled: m.zoteroBusy, onclick: () => void runZoteroImport(false) }, '只读安全导入'),
+      ),
+      renderImportSummary(m.zoteroResult),
+    )
+  }
+
+  return h(
+    'div',
+    { class: 'overlay', onclick: (event) => { if (event.target === event.currentTarget) close() } },
+    h(
+      'div',
+      { class: 'modal v2-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '引用与导入导出' },
+      h(
+        'div',
+        { class: 'modal-head' },
+        h('strong', {}, '引用 / 导入导出'),
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', onclick: close }, '关闭'),
+      ),
+      h(
+        'div',
+        { class: 'prompts-tabs' },
+        [
+          ['export', '导出引用'],
+          ['importBib', '导入 BibTeX / RIS'],
+          ['importZotero', '从 Zotero 导入'],
+        ].map(([tabId, label]) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'prompts-tab' + (m.tab === tabId ? ' active' : ''),
+              onclick: () => openCitationsModal(tabId),
+            },
+            label,
+          ),
+        ),
+      ),
+      body,
+    ),
+  )
+}
+
+// --- Epic 2C：双语 PDF 模式选择弹窗
+
+const ZHPDF_MODES = [
+  { id: 'zh-only', label: '中文覆盖版 (zh-only)', desc: '按原文行框覆盖中文译文，可在「原文页」就地切换阅读' },
+  { id: 'interleaved', label: '逐页交替对照 (interleaved)', desc: '第 2p-1 页英文原页 + 第 2p 页中文译页，自动重映射目录书签' },
+  { id: 'side-by-side', label: '左右分栏拼版 (side-by-side)', desc: '单页双倍宽度矢量化左右对照，保留原版图公式清晰度' },
+]
+
+let zhModalPollTimer = 0
+
+function openZhPdfModal(mode) {
+  const id = state.current?.meta?.id
+  if (!id) { toast('先打开一篇论文'); return }
+  const zm = state.zhModal
+  zm.open = true
+  zm.paperId = id
+  if (mode) zm.mode = mode
+  zm.error = ''
+  renderModals()
+  void refreshZhPdfModalStatus()
+}
+
+async function refreshZhPdfModalStatus() {
+  const zm = state.zhModal
+  const id = state.current?.meta?.id
+  if (!zm.open || !id || zm.paperId !== id) return
+  const seq = state.openSeq
+  const targetMode = zm.mode
+  zm.loading = true
+  renderModals()
+  try {
+    const status = await rpc('zhpdf.status', { id, mode: targetMode })
+    if (!zm.open || seq !== state.openSeq || state.current?.meta?.id !== id || zm.mode !== targetMode) return
+    zm.status = status
+    zm.error = ''
+    if (status?.job?.status === 'running') {
+      clearTimeout(zhModalPollTimer)
+      zhModalPollTimer = setTimeout(() => { void refreshZhPdfModalStatus() }, 1500)
+    }
+  } catch (error) {
+    if (zm.open && seq === state.openSeq && zm.mode === targetMode) zm.error = error.message
+  } finally {
+    if (zm.open && seq === state.openSeq && zm.mode === targetMode) {
+      zm.loading = false
+      renderModals()
+    }
+  }
+}
+
+async function startZhPdfModal() {
+  const zm = state.zhModal
+  const id = state.current?.meta?.id
+  if (!id || zm.busy) return
+  const seq = state.openSeq
+  const mode = zm.mode
+  const autoFit = Boolean(zm.autoFit)
+  const minFontSize = clampNumber(zm.minFontSize, 3, 13, 5.5)
+  zm.minFontSize = minFontSize
+  zm.busy = true
+  zm.error = ''
+  renderModals()
+  try {
+    try {
+      await rpc('zhpdf.start', { id, mode, autoFit, minFontSize })
+    } catch (err) {
+      if (/no such method/i.test(String(err?.message || ''))) {
+        await rpc('zhpdf.prepare', { id, mode, autoFit, minFontSize })
+      } else {
+        throw err
+      }
+    }
+    if (seq !== state.openSeq || !zm.open || zm.paperId !== id) return
+    toast('已启动双语 PDF 生成任务（' + mode + '）')
+    await refreshZhPdfModalStatus()
+  } catch (error) {
+    if (seq === state.openSeq && zm.open) {
+      zm.error = error.message
+      renderModals()
+    }
+  } finally {
+    if (seq === state.openSeq) {
+      zm.busy = false
+      if (zm.open) renderModals()
+    }
+  }
+}
+
+function renderZhPdfModal() {
+  const zm = state.zhModal
+  const id = state.current?.meta?.id || ''
+  const st = zm.status || {}
+  const job = st.job || null
+  const showJob = !st.exists && job?.status === 'done' ? null : job
+  const result = st.exists ? (showJob?.result || st) : null
+  const autoScaled = st.exists ? (Number(result?.autoScaledBlocks ?? st.autoScaledBlocks ?? 0) || 0) : 0
+  const overflowBlocks = Array.isArray(result?.overflowBlocks)
+    ? result.overflowBlocks
+    : Array.isArray(showJob?.overflowBlocks)
+      ? showJob.overflowBlocks
+      : Array.isArray(st.overflowBlocks) && st.exists
+        ? st.overflowBlocks
+        : []
+  const close = () => {
+    clearTimeout(zhModalPollTimer)
+    zm.open = false
+    renderModals()
+  }
+  const downloadHref = API + 'zhpdf?id=' + encodeURIComponent(id) + '&mode=' + encodeURIComponent(zm.mode)
+
+  return h(
+    'div',
+    { class: 'overlay', onclick: (event) => { if (event.target === event.currentTarget) close() } },
+    h(
+      'div',
+      { class: 'modal v2-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '双语 PDF 导出与防溢出设置' },
+      h(
+        'div',
+        { class: 'modal-head' },
+        h('strong', {}, '双语 / 中文版 PDF 模式'),
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', onclick: close }, '关闭'),
+      ),
+      h(
+        'div',
+        { class: 'v2-mode-list' },
+        ZHPDF_MODES.map((m) =>
+          h(
+            'label',
+            { class: 'v2-mode-card' + (zm.mode === m.id ? ' active' : '') },
+            h('input', {
+              type: 'radio',
+              name: 'zhpdf-mode',
+              value: m.id,
+              checked: zm.mode === m.id,
+              onchange: () => {
+                zm.mode = m.id
+                zm.status = null
+                void refreshZhPdfModalStatus()
+              },
+            }),
+            h('div', {}, h('strong', {}, m.label), h('div', { class: 'muted' }, m.desc)),
+          ),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'field-row', style: { marginTop: '10px' } },
+        h(
+          'label',
+          { class: 'v2-check-label' },
+          h('input', {
+            id: 'zhmodal-autofit',
+            type: 'checkbox',
+            checked: Boolean(zm.autoFit),
+            onchange: (event) => { zm.autoFit = Boolean(event.target.checked) },
+          }),
+          h('span', {}, '自适应防溢出 (autoFit)'),
+        ),
+        h('label', { for: 'zhmodal-min-font', class: 'muted' }, '最小字号 (pt)：'),
+        h('input', {
+          id: 'zhmodal-min-font',
+          type: 'number',
+          step: '0.5',
+          min: '3',
+          max: '13',
+          style: { width: '76px' },
+          value: String(zm.minFontSize),
+          oninput: (event) => { zm.minFontSize = Number(event.target.value) || 5.5 },
+        }),
+      ),
+      zm.error ? h('div', { class: 'error', role: 'alert' }, zm.error) : null,
+      h(
+        'div',
+        { class: 'v2-status-box' },
+        h(
+          'div',
+          { class: 'row' },
+          h('span', { class: 'badge' }, st.exists ? (st.stale ? '已有产物（需更新）' : '已生成') : '未生成'),
+          showJob ? h('span', { class: 'badge' }, '任务：' + showJob.status + (zhProgress(showJob) ? ' · ' + zhProgress(showJob) : '')) : null,
+          st.pages ? h('span', { class: 'muted' }, st.pages + ' 页') : null,
+          st.writtenBlocks !== undefined ? h('span', { class: 'muted' }, '写入 ' + st.writtenBlocks + ' 块') : null,
+          autoScaled > 0 ? h('span', { class: 'badge' }, '自适应缩字 ' + autoScaled + ' 块') : null,
+        ),
+        showJob?.error ? h('div', { class: 'error', style: { marginTop: '6px' } }, showJob.error) : null,
+        overflowBlocks.length > 0
+          ? h(
+              'div',
+              { class: 'v2-warn-list', style: { marginTop: '8px' } },
+              h('strong', {}, '溢出告警清单 (' + overflowBlocks.length + ' 块即使缩至最小字号仍超出框高)：'),
+              h(
+                'ul',
+                {},
+                overflowBlocks.slice(0, 15).map((ov) =>
+                  h(
+                    'li',
+                    {},
+                    'p.' + (ov.page || '?') + ' · ' + (ov.blockId || 'block') + ' (' + (ov.kind || 'body') + ') · 需要高度 ' +
+                      Number(ov.requiredHeight || 0).toFixed(1) + 'pt / 框高 ' + Number(ov.boxHeight || 0).toFixed(1) + 'pt',
+                  ),
+                ),
+              ),
+            )
+          : null,
+      ),
+      h(
+        'div',
+        { class: 'row', style: { marginTop: '10px' } },
+        h('button', { id: 'zhmodal-start', type: 'button', class: 'primary', disabled: zm.busy || showJob?.status === 'running', onclick: () => void startZhPdfModal() }, zm.busy ? '启动中…' : st.exists && !st.stale ? '重新生成' : '开始生成'),
+        showJob?.status === 'running'
+          ? h('button', { type: 'button', onclick: () => void rpc('zhpdf.pause', { id, mode: zm.mode }).then(() => refreshZhPdfModalStatus()).catch((e) => toast(e.message)) }, '暂停')
+          : null,
+        showJob?.status === 'paused'
+          ? h('button', { type: 'button', onclick: () => void rpc('zhpdf.resume', { id, mode: zm.mode }).then(() => refreshZhPdfModalStatus()).catch((e) => toast(e.message)) }, '继续')
+          : null,
+        h('button', { type: 'button', class: 'ghost', disabled: zm.loading, onclick: () => void refreshZhPdfModalStatus() }, zm.loading ? '刷新中…' : '刷新状态'),
+        st.exists
+          ? h('a', { id: 'zhmodal-download', class: 'btn-link primary', href: downloadHref, target: '_blank', rel: 'noopener', download: id + '-' + zm.mode + '.pdf' }, '下载 PDF')
+          : null,
+        st.exists && zm.mode === 'zh-only' && !st.stale
+          ? h(
+              'button',
+              {
+                type: 'button',
+                onclick: () => {
+                  state.tab = 'page'
+                  state.zhMode = true
+                  close()
+                  render()
+                },
+              },
+              '在原文页查看',
+            )
+          : null,
+        st.exists
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'danger',
+                onclick: () => void rpc('zhpdf.clear', { id, mode: zm.mode }).then(() => refreshZhPdfModalStatus()).catch((e) => toast(e.message)),
+              },
+              '清除缓存',
+            )
+          : null,
+      ),
+    ),
+  )
+}
+
+// --- Epic 2D：跨论文全库检索弹窗
+
+let globalSearchSeq = 0
+
+function openGlobalSearch() {
+  state.globalSearch.open = true
+  state.globalSearch.error = ''
+  renderModals()
+}
+
+async function runGlobalSearch() {
+  const gs = state.globalSearch
+  const q = String(gs.q || '').trim()
+  if (!q) {
+    gs.hits = []
+    gs.total = 0
+    gs.error = ''
+    renderModals()
+    return
+  }
+  const req = ++globalSearchSeq
+  gs.loading = true
+  gs.error = ''
+  renderModals()
+  try {
+    const res = await rpc('library.search', { query: q, scope: gs.scope, limit: Number(gs.limit) || 20 })
+    if (req !== globalSearchSeq || !gs.open) return
+    gs.engine = String(res?.engine || '').toUpperCase()
+    gs.total = Number(res?.total) || 0
+    gs.hits = Array.isArray(res?.hits) ? res.hits : []
+  } catch (error) {
+    if (req === globalSearchSeq && gs.open) gs.error = error.message
+  } finally {
+    if (req === globalSearchSeq) {
+      gs.loading = false
+      if (gs.open) renderModals()
+    }
+  }
+}
+
+async function rebuildGlobalIndex() {
+  const gs = state.globalSearch
+  gs.reindexing = true
+  gs.error = ''
+  renderModals()
+  try {
+    const res = await rpc('library.reindex', {})
+    toast('索引重建完成：' + (res?.papers || 0) + ' 篇 / ' + (res?.chunks || 0) + ' 段')
+    if (String(gs.q || '').trim()) await runGlobalSearch()
+  } catch (error) {
+    gs.error = error.message
+  } finally {
+    gs.reindexing = false
+    if (gs.open) renderModals()
+  }
+}
+
+function renderGlobalSearchModal() {
+  const gs = state.globalSearch
+  const close = () => {
+    gs.open = false
+    renderModals()
+  }
+  const sourceLabels = { doc: '原文', trans: '译文', notes: '笔记' }
+  return h(
+    'div',
+    { class: 'overlay', onclick: (event) => { if (event.target === event.currentTarget) close() } },
+    h(
+      'div',
+      { class: 'modal v2-modal v2-modal-wide', role: 'dialog', 'aria-modal': 'true', 'aria-label': '跨论文全库检索' },
+      h(
+        'div',
+        { class: 'modal-head' },
+        h('strong', {}, '全库检索'),
+        gs.engine ? h('span', { class: 'badge', id: 'global-search-engine' }, gs.engine) : null,
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', class: 'ghost', disabled: gs.reindexing, onclick: () => void rebuildGlobalIndex() }, gs.reindexing ? '重建中…' : '重建索引'),
+        h('button', { type: 'button', onclick: close }, '关闭'),
+      ),
+      h(
+        'div',
+        { class: 'field-row' },
+        h('input', {
+          id: 'global-search-input',
+          type: 'search',
+          style: { flex: '1' },
+          placeholder: '搜索全库中英文原文、译文与研读笔记…',
+          value: gs.q,
+          oninput: (event) => { gs.q = event.target.value },
+          onkeydown: (event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              void runGlobalSearch()
+            }
+          },
+        }),
+        h(
+          'select',
+          {
+            id: 'global-search-scope',
+            value: gs.scope,
+            onchange: (event) => { gs.scope = event.target.value; void runGlobalSearch() },
+          },
+          h('option', { value: 'all', selected: gs.scope === 'all' }, '全部范围'),
+          h('option', { value: 'doc', selected: gs.scope === 'doc' }, '仅原文'),
+          h('option', { value: 'trans', selected: gs.scope === 'trans' }, '仅译文'),
+          h('option', { value: 'notes', selected: gs.scope === 'notes' }, '仅笔记'),
+        ),
+        h('button', { id: 'global-search-submit', type: 'button', class: 'primary', disabled: gs.loading, onclick: () => void runGlobalSearch() }, gs.loading ? '检索中…' : '检索'),
+      ),
+      gs.error ? h('div', { class: 'error', role: 'alert' }, gs.error) : null,
+      h('div', { class: 'muted', style: { marginBottom: '8px' } }, gs.hits.length > 0 ? '共命中 ' + gs.total + ' 条（引擎 ' + (gs.engine || 'AUTO') + '）' : '支持中英文混合关键词检索，点击命中定位按钮可直接打开论文并跳转对应页/节。'),
+      h(
+        'div',
+        { class: 'v2-hit-list' },
+        gs.hits.map((hit) =>
+          h(
+            'div',
+            { class: 'v2-hit-card' },
+            h(
+              'div',
+              { class: 'v2-hit-head' },
+              h('strong', {}, hit.title || hit.paperId),
+              h('span', { class: 'badge' }, sourceLabels[hit.source] || hit.source || 'doc'),
+              h('span', { class: 'spacer' }),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'primary-soft global-hit-jump',
+                  onclick: () => {
+                    close()
+                    void jumpToDocTarget({ paperId: hit.paperId, page: hit.page || 1, blockId: hit.blockId || null, sectionId: hit.sectionId || null })
+                  },
+                },
+                hit.citationRef || ('[' + hit.paperId + ' / p.' + (hit.page || 1) + ']'),
+              ),
+            ),
+            h('div', { class: 'v2-hit-snippet' }, hit.snippet || ''),
+          ),
+        ),
+      ),
+    ),
+  )
+}
+
+// --- Epic 2D：引文谱系 SVG 图谱弹窗
+
+let graphReqSeq = 0
+
+function svgNode(tag, attrs = {}, text) {
+  const el = typeof document.createElementNS === 'function'
+    ? document.createElementNS('http://www.w3.org/2000/svg', tag)
+    : document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v !== undefined && v !== null) el.setAttribute(k, String(v))
+  }
+  if (text !== undefined && text !== null) el.textContent = String(text)
+  return el
+}
+
+function openGraphModal() {
+  const id = state.current?.meta?.id
+  if (!id) { toast('先打开一篇论文'); return }
+  const gm = state.graphModal
+  gm.open = true
+  gm.paperId = id
+  gm.error = ''
+  renderModals()
+  if (!gm.data || gm.data._forPaper !== id) {
+    void loadCitationGraph(false)
+  }
+}
+
+async function loadCitationGraph(forceRefresh = false) {
+  const gm = state.graphModal
+  const id = state.current?.meta?.id
+  if (!id) return
+  const seq = state.openSeq
+  const req = ++graphReqSeq
+  gm.loading = true
+  gm.error = ''
+  renderModals()
+  try {
+    const res = await rpc('graph.build', {
+      id,
+      depth: Number(gm.depth) || 1,
+      maxNodes: Number(gm.maxNodes) || 60,
+      forceRefresh: Boolean(forceRefresh),
+    })
+    if (req !== graphReqSeq || seq !== state.openSeq || state.current?.meta?.id !== id || !gm.open) return
+    gm.data = { ...res, _forPaper: id }
+    gm.selectedNode = (res?.nodes || []).find((n) => n.id === res.rootId) || (res?.nodes || [])[0] || null
+  } catch (error) {
+    if (req === graphReqSeq && seq === state.openSeq && gm.open) gm.error = error.message
+  } finally {
+    if (req === graphReqSeq && seq === state.openSeq) {
+      gm.loading = false
+      if (gm.open) renderModals()
+    }
+  }
+}
+
+function buildGraphLayout(data, width = 860, height = 500) {
+  const nodes = Array.isArray(data?.nodes) ? data.nodes : []
+  const edges = Array.isArray(data?.edges) ? data.edges : []
+  const cx = width / 2
+  const cy = height / 2
+  const pos = new Map()
+  const rootId = data?.rootId || (nodes[0] && nodes[0].id)
+
+  const citesIds = new Set()
+  const citedByIds = new Set()
+  for (const e of edges) {
+    if (e.from === rootId && e.relation === 'cites') citesIds.add(e.to)
+    else if (e.from === rootId && e.relation === 'cited_by') citedByIds.add(e.to)
+  }
+
+  const leftNodes = nodes.filter((n) => n.id !== rootId && citesIds.has(n.id))
+  const rightNodes = nodes.filter((n) => n.id !== rootId && !citesIds.has(n.id) && citedByIds.has(n.id))
+  const otherNodes = nodes.filter((n) => n.id !== rootId && !citesIds.has(n.id) && !citedByIds.has(n.id))
+
+  if (rootId) pos.set(rootId, { x: cx, y: cy })
+
+  const placeArc = (list, angleStart, angleEnd, rx, ry) => {
+    const count = list.length
+    list.forEach((n, idx) => {
+      const t = count === 1 ? 0.5 : idx / (count - 1)
+      const angle = angleStart + (angleEnd - angleStart) * t
+      const ringOffset = count > 10 && idx % 2 === 1 ? 0.76 : 1
+      pos.set(n.id, {
+        x: Math.max(46, Math.min(width - 46, cx + Math.cos(angle) * rx * ringOffset)),
+        y: Math.max(40, Math.min(height - 40, cy + Math.sin(angle) * ry * ringOffset)),
+      })
+    })
+  }
+
+  placeArc(leftNodes, Math.PI * 0.65, Math.PI * 1.35, 290, 195)
+  placeArc(rightNodes, -Math.PI * 0.35, Math.PI * 0.35, 290, 195)
+  if (otherNodes.length > 0) {
+    placeArc(otherNodes, -Math.PI * 0.9, Math.PI * 0.9, 365, 215)
+  }
+
+  // 轻量确定性斥力迭代，减少节点重叠
+  const ids = nodes.map((n) => n.id).filter((id) => id !== rootId && pos.has(id))
+  for (let iter = 0; iter < 8; iter += 1) {
+    for (let i = 0; i < ids.length; i += 1) {
+      for (let j = i + 1; j < ids.length; j += 1) {
+        const a = pos.get(ids[i])
+        const b = pos.get(ids[j])
+        const dx = b.x - a.x
+        const dy = b.y - a.y
+        const dist = Math.hypot(dx, dy) || 0.1
+        if (dist < 56) {
+          const push = (56 - dist) * 0.28
+          const ux = dx / dist
+          const uy = dy / dist
+          a.x = Math.max(46, Math.min(width - 46, a.x - ux * push))
+          a.y = Math.max(40, Math.min(height - 40, a.y - uy * push))
+          b.x = Math.max(46, Math.min(width - 46, b.x + ux * push))
+          b.y = Math.max(40, Math.min(height - 40, b.y + uy * push))
+        }
+      }
+    }
+  }
+  return pos
+}
+
+function renderGraphSvg(data) {
+  const width = 860
+  const height = 500
+  const svg = svgNode('svg', { class: 'citation-graph-svg', viewBox: '0 0 ' + width + ' ' + height, role: 'img', 'aria-label': '引文谱系有向图' })
+  const defs = svgNode('defs')
+  const makeMarker = (id, color) => {
+    const marker = svgNode('marker', { id, viewBox: '0 0 10 10', refX: '18', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' })
+    marker.append(svgNode('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: color }))
+    return marker
+  }
+  defs.append(makeMarker('pb-arrow-cites', '#3b82f6'), makeMarker('pb-arrow-cited', '#10b981'))
+  svg.append(defs)
+
+  const pos = buildGraphLayout(data, width, height)
+  const edges = Array.isArray(data?.edges) ? data.edges : []
+  const edgeLayer = svgNode('g', { class: 'graph-edges' })
+  for (const edge of edges) {
+    const p1 = pos.get(edge.from)
+    const p2 = pos.get(edge.to)
+    if (!p1 || !p2) continue
+    const isCites = edge.relation === 'cites'
+    edgeLayer.append(
+      svgNode('line', {
+        x1: p1.x.toFixed(1),
+        y1: p1.y.toFixed(1),
+        x2: p2.x.toFixed(1),
+        y2: p2.y.toFixed(1),
+        class: 'graph-edge ' + (isCites ? 'cites' : 'cited-by'),
+        'marker-end': isCites ? 'url(#pb-arrow-cites)' : 'url(#pb-arrow-cited)',
+      }),
+    )
+  }
+  svg.append(edgeLayer)
+
+  const gm = state.graphModal
+  const currentPaperId = state.current?.meta?.id
+  const nodeLayer = svgNode('g', { class: 'graph-nodes' })
+  for (const node of data?.nodes || []) {
+    const pt = pos.get(node.id)
+    if (!pt) continue
+    const isRoot = node.id === data.rootId
+    const isSelected = gm.selectedNode && gm.selectedNode.id === node.id
+    const radius = isRoot ? 20 : Math.max(10, Math.min(18, 9 + Math.log10((node.citations || 0) + 10) * 2.5))
+    const cls = ['graph-node', isRoot ? 'root' : '', node.inLibrary ? 'in-library' : 'external', isSelected ? 'selected' : ''].filter(Boolean).join(' ')
+    const g = svgNode('g', {
+      class: cls,
+      transform: 'translate(' + pt.x.toFixed(1) + ',' + pt.y.toFixed(1) + ')',
+      tabindex: '0',
+      role: 'button',
+      'data-node-id': node.id,
+      ...(node.inLibrary ? { 'data-in-library': 'true' } : {}),
+    })
+    g.append(svgNode('title', {}, (node.title || node.id) + (node.year ? ' (' + node.year + ')' : '') + ' · 被引 ' + (node.citations || 0)))
+    g.append(svgNode('circle', { r: String(radius) }))
+    const shortTitle = String(node.title || node.id).slice(0, 20) + (String(node.title || '').length > 20 ? '…' : '')
+    g.append(svgNode('text', { y: String(radius + 13), 'text-anchor': 'middle', class: 'graph-label' }, shortTitle))
+    g.addEventListener('click', () => {
+      if (node.inLibrary && node.paperId && node.paperId !== currentPaperId) {
+        gm.open = false
+        renderModals()
+        void openPaper(node.paperId)
+        return
+      }
+      gm.selectedNode = node
+      renderModals()
+    })
+    nodeLayer.append(g)
+  }
+  svg.append(nodeLayer)
+  return svg
+}
+
+function renderGraphModal() {
+  const gm = state.graphModal
+  const close = () => {
+    gm.open = false
+    renderModals()
+  }
+  const sel = gm.selectedNode
+  const doiUrl = sel?.doi ? 'https://doi.org/' + String(sel.doi).replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').split('/').map((seg) => encodeURIComponent(seg)).join('/') : ''
+  const arxivUrl = sel?.arxivId ? 'https://arxiv.org/abs/' + encodeURIComponent(sel.arxivId) : ''
+  const openalexUrl = sel?.openalexId ? 'https://openalex.org/' + encodeURIComponent(sel.openalexId) : ''
+
+  return h(
+    'div',
+    { class: 'overlay', onclick: (event) => { if (event.target === event.currentTarget) close() } },
+    h(
+      'div',
+      { class: 'modal v2-modal v2-modal-wide', role: 'dialog', 'aria-modal': 'true', 'aria-label': '引文谱系图谱' },
+      h(
+        'div',
+        { class: 'modal-head' },
+        h('strong', {}, '引文谱系 SVG 图谱'),
+        gm.data?.cached ? h('span', { class: 'badge' }, '缓存') : null,
+        gm.data?.truncated ? h('span', { class: 'badge' }, '已截断至上限') : null,
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', onclick: close }, '关闭'),
+      ),
+      h(
+        'div',
+        { class: 'field-row' },
+        h('label', { class: 'muted' }, '深度：'),
+        h(
+          'select',
+          {
+            value: String(gm.depth),
+            onchange: (event) => { gm.depth = Number(event.target.value) || 1; void loadCitationGraph(false) },
+          },
+          h('option', { value: '1', selected: gm.depth === 1 }, '1 跳'),
+          h('option', { value: '2', selected: gm.depth === 2 }, '2 跳'),
+        ),
+        h('label', { class: 'muted' }, '节点上限：'),
+        h(
+          'select',
+          {
+            value: String(gm.maxNodes),
+            onchange: (event) => { gm.maxNodes = Number(event.target.value) || 60; void loadCitationGraph(false) },
+          },
+          h('option', { value: '30', selected: gm.maxNodes === 30 }, '30'),
+          h('option', { value: '60', selected: gm.maxNodes === 60 }, '60'),
+          h('option', { value: '80', selected: gm.maxNodes === 80 }, '80'),
+        ),
+        h('button', { type: 'button', disabled: gm.loading, onclick: () => void loadCitationGraph(true) }, gm.loading ? '构建中…' : '刷新图谱'),
+        h('span', { class: 'spacer' }),
+        h('span', { class: 'muted' }, '实心高亮 = 已在本地库（点击直接打开） · 虚线 = 未入库（点击查看元数据，不自动入库）'),
+      ),
+      gm.error ? h('div', { class: 'error', role: 'alert' }, gm.error) : null,
+      gm.loading && !gm.data ? h('div', { class: 'hint' }, '正在向 OpenAlex 查询引文谱系…') : null,
+      gm.data ? renderGraphSvg(gm.data) : null,
+      sel
+        ? h(
+            'div',
+            { class: 'v2-graph-detail' },
+            h(
+              'div',
+              { class: 'row' },
+              h('strong', {}, sel.title || sel.id),
+              sel.year ? h('span', { class: 'badge' }, String(sel.year)) : null,
+              h('span', { class: 'badge' }, '被引 ' + (sel.citations || 0)),
+              h('span', { class: 'badge' }, sel.inLibrary ? '已入库' : '未入库'),
+            ),
+            h(
+              'div',
+              { class: 'row', style: { marginTop: '6px' } },
+              sel.inLibrary && sel.paperId
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      class: 'primary',
+                      onclick: () => {
+                        close()
+                        void openPaper(sel.paperId)
+                      },
+                    },
+                    '在工作台打开论文',
+                  )
+                : null,
+              openalexUrl ? h('a', { href: openalexUrl, target: '_blank', rel: 'noopener' }, 'OpenAlex') : null,
+              doiUrl ? h('a', { href: doiUrl, target: '_blank', rel: 'noopener' }, 'DOI: ' + sel.doi) : null,
+              arxivUrl ? h('a', { href: arxivUrl, target: '_blank', rel: 'noopener' }, 'arXiv: ' + sel.arxivId) : null,
+            ),
+          )
+        : null,
+    ),
+  )
+}
+
+// --- Epic 2D：审稿 / Rebuttal / 组会 PPT 一键导出
+
+const ACADEMIC_EXPORT_DEFS = [
+  { template: 'review', label: '审稿报告' },
+  { template: 'rebuttal', label: 'Rebuttal 框架' },
+  { template: 'slides', label: '组会 PPT (Marp)' },
+]
+
+function renderAcademicExportButtons(cls = '') {
+  return ACADEMIC_EXPORT_DEFS.map((item) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        ...(cls ? { class: cls } : {}),
+        'data-export-template': item.template,
+        onclick: () => void openAcademicExport(item.template),
+      },
+      item.label,
+    ),
+  )
+}
+
+let exportReqSeq = 0
+
+async function openAcademicExport(template = 'review') {
+  const id = state.current?.meta?.id
+  if (!id) { toast('先打开一篇论文'); return }
+  const seq = state.openSeq
+  const req = ++exportReqSeq
+  const em = state.exportModal
+  em.open = true
+  em.paperId = id
+  em.template = template
+  em.loading = true
+  em.error = ''
+  em.data = null
+  renderModals()
+  try {
+    const res = await rpc('explain.export', {
+      id,
+      template,
+      includeNotes: true,
+      includeHighlights: true,
+    })
+    if (req !== exportReqSeq || seq !== state.openSeq || state.current?.meta?.id !== id || !em.open) return
+    em.data = res
+  } catch (error) {
+    if (req === exportReqSeq && seq === state.openSeq && em.open) em.error = error.message
+  } finally {
+    if (req === exportReqSeq && seq === state.openSeq) {
+      em.loading = false
+      if (em.open) renderModals()
+    }
+  }
+}
+
+function renderExportModal() {
+  const em = state.exportModal
+  const close = () => {
+    em.open = false
+    renderModals()
+  }
+  const md = em.data?.markdown || ''
+  const stats = em.data?.stats || {}
+  return h(
+    'div',
+    { class: 'overlay', onclick: (event) => { if (event.target === event.currentTarget) close() } },
+    h(
+      'div',
+      { class: 'modal v2-modal v2-modal-wide', role: 'dialog', 'aria-modal': 'true', 'aria-label': '学术成果一键导出' },
+      h(
+        'div',
+        { class: 'modal-head' },
+        h('strong', {}, '学术模板导出（含 R0/R1/R2 证据分级）'),
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', onclick: close }, '关闭'),
+      ),
+      h(
+        'div',
+        { class: 'prompts-tabs' },
+        ACADEMIC_EXPORT_DEFS.map((item) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'prompts-tab' + (em.template === item.template ? ' active' : ''),
+              onclick: () => void openAcademicExport(item.template),
+            },
+            item.label,
+          ),
+        ),
+      ),
+      em.error ? h('div', { class: 'error', role: 'alert' }, em.error) : null,
+      em.loading ? h('div', { class: 'hint' }, '正在组装结构化模板与笔记证据…') : null,
+      em.data
+        ? h(
+            'div',
+            { class: 'v2-modal-section' },
+            h(
+              'div',
+              { class: 'row', style: { marginBottom: '8px' } },
+              h('span', { class: 'badge' }, '章节 ' + (stats.sectionsCount || 0)),
+              h('span', { class: 'badge' }, '图表 ' + (stats.figuresCount || 0)),
+              h('span', { class: 'badge' }, '笔记 ' + (stats.notesCount || 0)),
+              h('span', { class: 'badge' }, '标注 ' + (stats.highlightsCount || 0)),
+            ),
+            h('textarea', { id: 'academic-export-preview', rows: 15, readonly: true, value: md }),
+            h(
+              'div',
+              { class: 'row', style: { marginTop: '8px' } },
+              h('button', { type: 'button', class: 'primary', disabled: !md, onclick: () => copyText(md) }, '一键复制'),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  disabled: !md,
+                  onclick: () => triggerDownload((em.paperId || 'paper') + '-' + em.template + '.md', md, 'text/markdown;charset=utf-8'),
+                },
+                '下载 .md',
+              ),
+            ),
+          )
+        : null,
+    ),
+  )
+}
+
 // 启动失败不能静默：以前 boot 里任何一步抛错，界面就停在「还没有论文」而没有任何提示。
 async function boot() {
   try {
@@ -10012,17 +11712,38 @@ async function boot() {
 async function bootInner() {
   applyDark()
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && state.cropMode) {
-      state.cropMode = false
-      render(true)
-      return
+    if (event.key === 'Escape') {
+      if (state.cropSelection) {
+        state.cropSelection = null
+        render(true)
+        return
+      }
+      if (state.cropMode) {
+        state.cropMode = false
+        render(true)
+        return
+      }
+      if (state.exportModal.open) { state.exportModal.open = false; renderModals(); return }
+      if (state.graphModal.open) { state.graphModal.open = false; renderModals(); return }
+      if (state.globalSearch.open) { state.globalSearch.open = false; renderModals(); return }
+      if (state.zhModal.open) { state.zhModal.open = false; renderModals(); return }
+      if (state.citationsModal.open) { state.citationsModal.open = false; renderModals(); return }
     }
     if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || String(event.key).toLowerCase() !== 'f') return
     if (event.isComposing) return
     const target = event.target
     // 输入框 / 可编辑区 / 设置与回收站弹层里的 Ctrl+F 交给浏览器自己的查找
     if (target && (target.isContentEditable || (target.closest && target.closest('input, textarea, select, [contenteditable="true"]')))) return
-    if (state.showSettings || state.trash.open || state.convPicker.open) return
+    if (
+      state.showSettings ||
+      state.trash.open ||
+      state.convPicker.open ||
+      state.citationsModal.open ||
+      state.zhModal.open ||
+      state.globalSearch.open ||
+      state.graphModal.open ||
+      state.exportModal.open
+    ) return
     // 旧宿主没有文内搜索接口：不 preventDefault，让浏览器的查找照常可用
     if (!state.current || !hostReady()) return
     event.preventDefault()
@@ -10152,6 +11873,14 @@ window.__pb = {
   sectionsOf,
   saveSession,
   loadSession,
+  openCitationsModal,
+  openZhPdfModal,
+  openGlobalSearch,
+  openGraphModal,
+  openAcademicExport,
+  loadFormulas,
+  saveCropToNote,
+  sendCropToAgent,
 }
 
 boot()

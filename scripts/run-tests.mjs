@@ -73,6 +73,12 @@ export const SUITES = {
     { id: 'scripts/test-layout-table.mjs', runtime: 'node', args: ['scripts/test-layout-table.mjs'] },
     { id: 'scripts/test-review.mjs', runtime: 'node', args: ['scripts/test-review.mjs'] },
     { id: 'scripts/test-native-client.mjs', runtime: 'node', args: ['scripts/test-native-client.mjs'] },
+    { id: 'scripts/test-citations.mjs', runtime: 'node', args: ['scripts/test-citations.mjs'] },
+    { id: 'scripts/test-clips-and-formulas.mjs', runtime: 'node', args: ['scripts/test-clips-and-formulas.mjs'] },
+    { id: 'scripts/test-bilingual-pdf.mjs', runtime: 'node', args: ['scripts/test-bilingual-pdf.mjs'] },
+    { id: 'scripts/test-rag-and-graph.mjs', runtime: 'node', args: ['scripts/test-rag-and-graph.mjs'] },
+    { id: 'scripts/test-v2-wiring.mjs', runtime: 'node', args: ['scripts/test-v2-wiring.mjs'] },
+    { id: 'scripts/test-v2-ui.mjs', runtime: 'node', args: ['scripts/test-v2-ui.mjs'] },
   ],
   posttest: [
     { id: 'scripts/test-zhpdf-lifecycle.mjs', runtime: 'node', args: ['scripts/test-zhpdf-lifecycle.mjs'] },

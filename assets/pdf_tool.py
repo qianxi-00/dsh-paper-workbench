@@ -3,7 +3,7 @@
 """DSH 论文工作台 · Python 侧 PDF 工具（单文件）。
 宿主以子进程调用（python assets/pdf_tool.py <command>，参数走 stdin JSON），
 stdout 只写一行 JSON；失败也尽量 exit 0。输入 PDF 只读，依赖标准库 + PyMuPDF。"""
-import contextlib, difflib, hashlib, json, os, queue, re, statistics, sys, tempfile, threading, time, traceback
+import contextlib, difflib, hashlib, json, math, os, queue, re, statistics, sys, tempfile, threading, time, traceback
 from collections import OrderedDict
 from pathlib import Path
 try:
@@ -2068,6 +2068,9 @@ def _zh_font():
     return picked
 
 
+PROTECTED_ZH_KINDS = {"formula", "figure", "table", "algorithm", "byline", "author"}
+
+
 def _fit_text(page, box, text, start_size, lineheight, fontname="china-s", font_file=""):
     """从原字号往下试，返回 (字号, 是否放得下)。"""
     size = max(6.5, min(float(start_size), 13.0))
@@ -2090,34 +2093,86 @@ def _fit_text(page, box, text, start_size, lineheight, fontname="china-s", font_
     return 6.5, False
 
 
-def cmd_zhpdf(args):
-    """把译文写回原版面，产出中文版 PDF（右栏渲染它就和原文逐页对齐）。
+def _measure_required_height(probe_page, width, text, fontsize, lineheight, fontname="china-s"):
+    tall_h = 100000.0
+    tall = fitz.Rect(0, 0, max(1.0, float(width)), tall_h)
+    rc = probe_page.insert_textbox(tall, text, fontname=fontname, fontsize=fontsize,
+                                   lineheight=lineheight, align=0)
+    return max(0.0, tall_h - rc)
 
-    参数：{path, out, pages:[{n, blocks:[{rect:[x,y,x2,y2], text, source?}]}], lineheight?}
-    做法：每个块先用 PDF 自己的文本行定位（不信版面模型 bbox 的几 pt 偏移），
-    先在草稿页上确认译文放得下，再 redact 掉那些行（保留图片/矢量图）并写回中文。
-    先擦后试是不可逆的：放不下就整段跳过，绝不让英文被擦掉而中文没写上。
+
+def _fit_text_adaptive(probe_page, box, text, start_size, lineheight, fontname="china-s",
+                       min_font_size=5.5):
+    """自适应防溢出重排：二分查找最优字号（下限 min_font_size）+ 行高微调。
+
+    返回 (fontsize, lineheight, fits, was_scaled)。
     """
-    doc = open_doc(args)
+    min_fs = max(3.0, min(float(min_font_size), 13.0))
+    max_fs = max(min_fs, min(float(start_size), 13.0))
+    base_lh = max(1.05, float(lineheight))
+    min_lh = min(base_lh, 1.05)
+
+    if probe_page.insert_textbox(box, text, fontname=fontname, fontsize=max_fs,
+                                 lineheight=base_lh, align=0) >= 0:
+        return max_fs, base_lh, True, False
+
+    if probe_page.insert_textbox(box, text, fontname=fontname, fontsize=min_fs,
+                                 lineheight=base_lh, align=0) >= 0:
+        lo, hi = min_fs, max_fs
+        for _ in range(12):
+            mid = (lo + hi) / 2.0
+            if probe_page.insert_textbox(box, text, fontname=fontname, fontsize=mid,
+                                         lineheight=base_lh, align=0) >= 0:
+                lo = mid
+            else:
+                hi = mid
+        chosen = max(min_fs, math.floor(lo * 20.0) / 20.0)
+        if probe_page.insert_textbox(box, text, fontname=fontname, fontsize=chosen,
+                                     lineheight=base_lh, align=0) < 0:
+            chosen = min_fs
+        return chosen, base_lh, True, chosen < max_fs - 1e-4
+
+    if min_lh < base_lh - 1e-4 and probe_page.insert_textbox(
+        box, text, fontname=fontname, fontsize=min_fs, lineheight=min_lh, align=0
+    ) >= 0:
+        lo_lh, hi_lh = min_lh, base_lh
+        for _ in range(10):
+            mid_lh = (lo_lh + hi_lh) / 2.0
+            if probe_page.insert_textbox(box, text, fontname=fontname, fontsize=min_fs,
+                                         lineheight=mid_lh, align=0) >= 0:
+                lo_lh = mid_lh
+            else:
+                hi_lh = mid_lh
+        chosen_lh = max(min_lh, math.floor(lo_lh * 100.0) / 100.0)
+        if probe_page.insert_textbox(box, text, fontname=fontname, fontsize=min_fs,
+                                     lineheight=chosen_lh, align=0) < 0:
+            chosen_lh = min_lh
+        return min_fs, chosen_lh, True, True
+
+    return min_fs, min_lh, False, False
+
+
+def _apply_zh_overlay(doc, pages, *, lineheight=1.3, auto_fit=False, min_font_size=5.5):
+    """将译文按块匹配回 PDF 行并覆盖写入 doc（原地修改传入的 doc）。"""
+    font_file = _zh_font()
+    font_name = "zhbody" if font_file else "china-s"
+    failures = []
+    overflow_blocks = []
+    auto_scaled = 0
+
+    def skip(page_number, reason, count=1):
+        if len(failures) < 12:
+            failures.append({"page": page_number, "reason": reason})
+        return count
+
+    written = 0
+    skipped = 0
+    min_fs = max(3.0, min(float(min_font_size), 13.0))
+    base_lh = max(1.05, float(lineheight))
+    min_lh = min(base_lh, 1.05)
+
+    probe_doc = fitz.open()
     try:
-        out = str(args.get("out") or "").strip()
-        if out == "":
-            raise ArgsError("缺少 out 参数")
-        pages = args.get("pages")
-        if not isinstance(pages, list) or not pages:
-            raise ArgsError("缺少 pages 参数")
-        lineheight = float(args.get("lineheight") or 1.3)
-        font_file = _zh_font()
-        font_name = "zhbody" if font_file else "china-s"
-        failures = []
-
-        def skip(page_number, reason, count=1):
-            if len(failures) < 12:
-                failures.append({"page": page_number, "reason": reason})
-            return count
-
-        written = 0
-        skipped = 0
         for item in pages:
             if not isinstance(item, dict):
                 continue
@@ -2132,15 +2187,18 @@ def cmd_zhpdf(args):
             blocks = item.get("blocks")
             if not isinstance(blocks, list) or not blocks:
                 continue
-            # 先把块规范化（坏 rect 在这里就丢掉），再按 y 排序 —— 排序键不能先于校验
             prepared = []
             for block in blocks:
                 if not isinstance(block, dict):
                     skipped += 1
                     continue
+                kind = str(block.get("kind") or "body").strip().lower()
+                if kind in PROTECTED_ZH_KINDS:
+                    continue
                 rect = block.get("rect")
                 text = str(block.get("text") or "").strip()
                 source = str(block.get("source") or "").strip() or text
+                block_id = str(block.get("blockId") or block.get("id") or "")
                 if not isinstance(rect, list) or len(rect) != 4 or text == "":
                     skipped += 1
                     continue
@@ -2149,19 +2207,47 @@ def cmd_zhpdf(args):
                 except (TypeError, ValueError):
                     skipped += 1
                     continue
-                prepared.append({"rect": values, "text": text, "source": source})
+                prepared.append({
+                    "rect": values,
+                    "text": text,
+                    "source": source,
+                    "blockId": block_id,
+                    "kind": kind or "body",
+                })
             prepared.sort(key=lambda block: (block["rect"][1], block["rect"][0]))
             if not prepared:
                 continue
 
             native = fitz.Rect(0, 0, *_native_size(page))
             lines = _page_text_lines(page)
-            claimed = set()          # 行下标：一行只归一个块，避免两块抢同一行（文字叠在一起）
+            image_rects = []
+            try:
+                for img_info in page.get_image_info() or []:
+                    bbox = img_info.get("bbox")
+                    if bbox and len(bbox) == 4:
+                        ir = fitz.Rect(*bbox)
+                        if not ir.is_empty and ir.width > 1 and ir.height > 1:
+                            image_rects.append(ir)
+            except Exception:
+                pass
+
+            probe_page = probe_doc.new_page(
+                width=max(native.width, page.rect.width, 1.0),
+                height=max(native.height, page.rect.height, 1.0),
+            )
+            probe_font_name = font_name
+            if font_file:
+                try:
+                    probe_page.insert_font(fontname="zhbody", fontfile=font_file)
+                except Exception:
+                    probe_font_name = "china-s"
+
+            claimed = set()
             erases = []
             draws = []
             for block in prepared:
                 box = fitz.Rect(*block["rect"]) * page.derotation_matrix
-                box = box & native          # 收口用原生页框（旋转页的 page.rect 是显示尺寸）
+                box = box & native
                 if box.is_empty or box.width <= 1 or box.height <= 1:
                     skipped += skip(page_number, "文字框不在有效页内")
                     continue
@@ -2169,45 +2255,106 @@ def cmd_zhpdf(args):
                 if not cluster:
                     skipped += skip(page_number, "无法定位原文行")
                     continue
+                cluster_indices = set()
                 for index, line in enumerate(lines):
                     if any(line is picked for picked in cluster):
                         claimed.add(index)
-                union = cluster[0]["rect"]
+                        cluster_indices.add(index)
+                union = fitz.Rect(cluster[0]["rect"])
                 for line in cluster[1:]:
                     union |= line["rect"]
-                # 同一基线上的其它片断（大标题常被拆成多个 span/line）一起算进擦除范围，
-                # 否则会剩下半截字母，中文就叠在残字上
-                for line in lines:
+                for index, line in enumerate(lines):
+                    if index in claimed:
+                        continue
                     center_line = (line["rect"].y0 + line["rect"].y1) / 2
                     center_union = (union.y0 + union.y1) / 2
                     if abs(center_line - center_union) <= max(2.5, line["rect"].height * 0.25):
                         if line["rect"].x1 > union.x0 - 2 and line["rect"].x0 < union.x1 + 2:
                             union |= line["rect"]
-                erase = fitz.Rect(union.x0 - 1.2, union.y0 - 1.2, union.x1 + 1.2, union.y1 + 1.2)
+                            claimed.add(index)
+                            cluster_indices.add(index)
+                erase = fitz.Rect(union.x0 - 1.2, union.y0 - 1.2, union.x1 + 1.2, union.y1 + 1.2) & native
+                for other in prepared:
+                    if other is block:
+                        continue
+                    other_box = (fitz.Rect(*other["rect"]) * page.derotation_matrix) & native
+                    if other_box.is_empty:
+                        continue
+                    if other_box.y1 > erase.y0 + 1 and other_box.y0 < erase.y1 - 1:
+                        if other_box.x0 >= union.x1 - 1:
+                            erase.x1 = min(erase.x1, other_box.x0 - 1.0)
+                        elif other_box.x1 <= union.x0 + 1:
+                            erase.x0 = max(erase.x0, other_box.x1 + 1.0)
+                if erase.is_empty or erase.width <= 1 or erase.height <= 1:
+                    for index in cluster_indices:
+                        claimed.discard(index)
+                    skipped += skip(page_number, "文字框不在有效页内")
+                    continue
+
                 sizes = [line["size"] for line in cluster if line["size"] > 0]
                 base = sum(sizes) / len(sizes) if sizes else max(7.5, union.height / len(cluster) * 0.75)
-                # 先试排：排不下就不擦（擦除不可逆，宁可留着英文）
-                size, fits = _fit_text(page, erase, block["text"], base, lineheight, font_name, font_file)
+
                 target = erase
+                chosen_lh = lineheight
+                was_scaled = False
+                if auto_fit:
+                    size, chosen_lh, fits, was_scaled = _fit_text_adaptive(
+                        probe_page, erase, block["text"], base, lineheight, probe_font_name, min_fs
+                    )
+                else:
+                    size, fits = _fit_text(page, erase, block["text"], base, lineheight, font_name, font_file)
+
                 if not fits:
-                    # 往下借空白，但不能压到已经算好的下一块
-                    limit = native.y1 - 6
+                    limit = native.y1 - 6.0
                     for other in prepared:
-                        other_box = fitz.Rect(*other["rect"]) * page.derotation_matrix
-                        if other_box.y0 > erase.y1 + 1:
-                            limit = min(limit, other_box.y0 - 2)
+                        other_box = (fitz.Rect(*other["rect"]) * page.derotation_matrix) & native
+                        if other_box.is_empty:
+                            continue
+                        if (other_box.x1 > erase.x0 + 1 and other_box.x0 < erase.x1 - 1
+                                and other_box.y0 > erase.y1 + 1):
+                            limit = min(limit, other_box.y0 - 2.0)
+                    for idx, line in enumerate(lines):
+                        if idx in claimed:
+                            continue
+                        lr = line["rect"]
+                        if lr.x1 > erase.x0 + 1 and lr.x0 < erase.x1 - 1 and lr.y0 > erase.y1 - 1:
+                            limit = min(limit, lr.y0 - 2.0)
+                    for ir in image_rects:
+                        if ir.x1 > erase.x0 + 1 and ir.x0 < erase.x1 - 1 and ir.y0 > erase.y1 - 1:
+                            limit = min(limit, ir.y0 - 2.0)
                     extra = min(28.0, max(0.0, limit - erase.y1))
-                    if extra > 2:
+                    if extra > 2.0:
                         target = fitz.Rect(erase.x0, erase.y0, erase.x1, erase.y1 + extra)
-                        size, fits = _fit_text(page, target, block["text"], base, lineheight, font_name, font_file)
+                        if auto_fit:
+                            size, chosen_lh, fits, was_scaled = _fit_text_adaptive(
+                                probe_page, target, block["text"], base, lineheight, probe_font_name, min_fs
+                            )
+                        else:
+                            size, fits = _fit_text(page, target, block["text"], base, lineheight, font_name, font_file)
+
                 if not fits:
-                    # 擦不了也放不下：整段跳过，保留英文，并在统计里体现出来
+                    if auto_fit:
+                        req_h = _measure_required_height(
+                            probe_page, target.width, block["text"], min_fs, min_lh, probe_font_name
+                        )
+                        overflow_blocks.append({
+                            "page": page_number,
+                            "blockId": block["blockId"],
+                            "kind": block["kind"],
+                            "minFontSize": round(min_fs, 2),
+                            "requiredHeight": round(req_h, 2),
+                            "boxHeight": round(target.height, 2),
+                        })
                     skipped += skip(page_number, "译文放不进原版面")
-                    for index in [i for i, line in enumerate(lines) if any(line is picked for picked in cluster)]:
+                    for index in cluster_indices:
                         claimed.discard(index)
                     continue
+
+                if auto_fit and was_scaled:
+                    auto_scaled += 1
                 erases.append(erase)
-                draws.append((target, block["text"], size))
+                draws.append((target, block["text"], size, chosen_lh, block["blockId"], block["kind"]))
+
             if not draws:
                 continue
             for erase in erases:
@@ -2216,54 +2363,221 @@ def cmd_zhpdf(args):
                 page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
             except TypeError:
                 page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE)
-            # 有些 PDF 把标题画成了路径/内嵌图形，redact 擦不掉（文字层里也没有）。
-            # 在写字前先铺一层白底，残字就不会和中文叠在一起。
-            for box, _text, _size in draws:
+            for box, _text, _size, _lh, _bid, _kind in draws:
                 page.draw_rect(box, color=None, fill=(1, 1, 1), overlay=True)
+            page_font_name = font_name
             if font_file:
                 try:
                     page.insert_font(fontname="zhbody", fontfile=font_file)
                 except Exception:
-                    font_file = ""
-                    font_name = "china-s"
-            for box, text, size in draws:
-                rc = page.insert_textbox(box, text, fontname=font_name, fontsize=size,
-                                         lineheight=lineheight, align=0, color=(0, 0, 0))
+                    page_font_name = "china-s"
+            for box, text, size, lh, bid, kind in draws:
+                rc = page.insert_textbox(box, text, fontname=page_font_name, fontsize=size,
+                                         lineheight=lh, align=0, color=(0, 0, 0))
                 if rc < 0:
-                    # 试排和真页有细微差异时可能出现：别把它算成写成功
+                    if auto_fit:
+                        req_h = _measure_required_height(
+                            probe_page, box.width, text, min_fs, min_lh, probe_font_name
+                        )
+                        overflow_blocks.append({
+                            "page": page_number,
+                            "blockId": bid,
+                            "kind": kind,
+                            "minFontSize": round(min_fs, 2),
+                            "requiredHeight": round(req_h, 2),
+                            "boxHeight": round(box.height, 2),
+                        })
                     skipped += skip(page_number, "实际写入时译文放不进原版面")
                     continue
                 written += 1
-        # 中文字体会整份嵌进去（好几 MB），能子集化就子集化；PyMuPDF 版本差异大，失败就算了
+    finally:
+        probe_doc.close()
+    return written, skipped, failures, auto_scaled, overflow_blocks
+
+
+def _save_pdf_atomic(doc, out_path, expected_pages):
+    try:
+        doc.subset_fonts()
+    except Exception:
+        pass
+    target = Path(out_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        doc.save(str(tmp), garbage=3, deflate=True)
+    except Exception as exc:
+        raise ArgsError(f"保存中文版失败：{exc}") from exc
+    try:
+        os.replace(tmp, target)
+        _evict_cached_path(target)
+    except OSError as exc:
+        raise ArgsError(f"写入中文版失败：{exc}") from exc
+    with fitz.open(str(target)) as verified:
+        if verified.page_count != expected_pages:
+            raise ArgsError("中文版 PDF 页数与预期不一致")
+    return target
+
+
+def _apply_toc_safe(out_doc, toc_items):
+    if not toc_items:
+        return
+    try:
+        out_doc.set_toc(toc_items)
+        return
+    except Exception:
+        pass
+    simple = [[int(item[0]), str(item[1]), int(item[2])] for item in toc_items if len(item) >= 3]
+    if simple:
         try:
-            doc.subset_fonts()
+            out_doc.set_toc(simple)
         except Exception:
             pass
-        target = Path(out)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_name(target.name + ".tmp")
-        try:
-            doc.save(str(tmp), garbage=3, deflate=True)
-        except Exception as exc:
-            raise ArgsError(f"保存中文版失败：{exc}") from exc
-        try:
-            os.replace(tmp, target)
-            _evict_cached_path(target)
-        except OSError as exc:
-            raise ArgsError(f"写入中文版失败：{exc}") from exc
-        with fitz.open(str(target)) as verified:
-            if verified.page_count != doc.page_count:
-                raise ArgsError("中文版 PDF 页数与原文不一致")
-        return {"ok": True, "path": str(target), "blocks": written, "skipped": skipped,
-                "pages": int(doc.page_count), "failures": failures}
+
+
+def _remap_interleaved_toc(orig_doc, out_doc, orig_pages):
+    raw_toc = orig_doc.get_toc(simple=False) or []
+    remapped = []
+    for item in raw_toc:
+        if len(item) < 3:
+            continue
+        lvl, title, page_no = item[0], item[1], int(item[2])
+        new_page = (2 * page_no - 1) if 1 <= page_no <= orig_pages else page_no
+        if len(item) > 3 and isinstance(item[3], dict):
+            dest = dict(item[3])
+            dest.pop("xref", None)
+            if isinstance(dest.get("page"), int) and 0 <= dest["page"] < orig_pages:
+                dest["page"] = 2 * dest["page"]
+            remapped.append([lvl, title, new_page, dest])
+        else:
+            remapped.append([lvl, title, new_page])
+    _apply_toc_safe(out_doc, remapped)
+
+
+def _copy_toc(orig_doc, out_doc, orig_pages):
+    raw_toc = orig_doc.get_toc(simple=False) or []
+    copied = []
+    for item in raw_toc:
+        if len(item) < 3:
+            continue
+        lvl, title, page_no = item[0], item[1], int(item[2])
+        if len(item) > 3 and isinstance(item[3], dict):
+            dest = dict(item[3])
+            dest.pop("xref", None)
+            copied.append([lvl, title, page_no, dest])
+        else:
+            copied.append([lvl, title, page_no])
+    _apply_toc_safe(out_doc, copied)
+
+
+def cmd_zhpdf(args):
+    """把译文写回原版面，产出中文版 PDF（右栏渲染它就和原文逐页对齐）。
+
+    参数：{path, out, pages:[{n, blocks:[{rect:[x,y,x2,y2], text, source?, blockId?, kind?}]}], lineheight?, autoFit?, minFontSize?}
+    """
+    doc = open_doc(args)
+    try:
+        out = str(args.get("out") or "").strip()
+        if out == "":
+            raise ArgsError("缺少 out 参数")
+        pages = args.get("pages")
+        if not isinstance(pages, list) or not pages:
+            raise ArgsError("缺少 pages 参数")
+        lineheight = float(args.get("lineheight") or 1.3)
+        auto_fit = bool(args.get("autoFit", False))
+        min_font_size = float(args.get("minFontSize") if args.get("minFontSize") is not None else 5.5)
+        written, skipped, failures, auto_scaled, overflow_blocks = _apply_zh_overlay(
+            doc, pages, lineheight=lineheight, auto_fit=auto_fit, min_font_size=min_font_size
+        )
+        target = _save_pdf_atomic(doc, out, doc.page_count)
+        return {
+            "ok": True,
+            "mode": "zh-only",
+            "path": str(target),
+            "blocks": written,
+            "writtenBlocks": written,
+            "skipped": skipped,
+            "pages": int(doc.page_count),
+            "origPages": int(doc.page_count),
+            "failures": failures,
+            "autoScaledBlocks": auto_scaled,
+            "overflowBlocks": overflow_blocks,
+        }
     finally:
         doc.close()
+
+
+def cmd_build_bilingual_pdf(args):
+    """生成双语 PDF：zh-only / interleaved（2N 逐页交替）/ side-by-side（N 双倍宽并排）。"""
+    out = str(args.get("out") or "").strip()
+    if out == "":
+        raise ArgsError("缺少 out 参数")
+    pages = args.get("pages")
+    if not isinstance(pages, list) or not pages:
+        raise ArgsError("缺少 pages 参数")
+    mode = str(args.get("mode") or "zh-only").strip().lower()
+    if mode not in ("zh-only", "interleaved", "side-by-side"):
+        raise ArgsError(f"不支持的双语导出模式：{mode}")
+    lineheight = float(args.get("lineheight") or 1.3)
+    auto_fit = True if args.get("autoFit") is None else bool(args.get("autoFit"))
+    min_font_size = float(args.get("minFontSize") if args.get("minFontSize") is not None else 5.5)
+
+    if mode == "zh-only":
+        return cmd_zhpdf({**args, "autoFit": auto_fit, "minFontSize": min_font_size})
+
+    zh_doc = open_doc(args)
+    out_doc = None
+    try:
+        written, skipped, failures, auto_scaled, overflow_blocks = _apply_zh_overlay(
+            zh_doc, pages, lineheight=lineheight, auto_fit=auto_fit, min_font_size=min_font_size
+        )
+        try:
+            zh_doc.subset_fonts()
+        except Exception:
+            pass
+        with use_doc(args) as orig_doc:
+            orig_pages = int(orig_doc.page_count)
+            out_doc = fitz.open()
+            if mode == "interleaved":
+                for idx in range(orig_pages):
+                    out_doc.insert_pdf(orig_doc, from_page=idx, to_page=idx)
+                    out_doc.insert_pdf(zh_doc, from_page=idx, to_page=idx)
+                _remap_interleaved_toc(orig_doc, out_doc, orig_pages)
+                expected_pages = orig_pages * 2
+            else:
+                for idx in range(orig_pages):
+                    orig_page = orig_doc[idx]
+                    orig_w = float(orig_page.rect.width)
+                    orig_h = float(orig_page.rect.height)
+                    out_page = out_doc.new_page(width=orig_w * 2.0, height=orig_h)
+                    out_page.show_pdf_page(fitz.Rect(0, 0, orig_w, orig_h), orig_doc, idx)
+                    out_page.show_pdf_page(fitz.Rect(orig_w, 0, orig_w * 2.0, orig_h), zh_doc, idx)
+                _copy_toc(orig_doc, out_doc, orig_pages)
+                expected_pages = orig_pages
+            target = _save_pdf_atomic(out_doc, out, expected_pages)
+            return {
+                "ok": True,
+                "mode": mode,
+                "path": str(target),
+                "blocks": written,
+                "writtenBlocks": written,
+                "skipped": skipped,
+                "pages": expected_pages,
+                "origPages": orig_pages,
+                "failures": failures,
+                "autoScaledBlocks": auto_scaled,
+                "overflowBlocks": overflow_blocks,
+            }
+    finally:
+        if out_doc is not None:
+            _close_doc_quietly(out_doc)
+        _close_doc_quietly(zh_doc)
 
 
 HANDLERS = {"info": cmd_info, "text": cmd_text, "outline": cmd_outline,
             "render": cmd_render, "figures": cmd_figures,
             "clip_text": cmd_clip_text, "page_lines": cmd_page_lines, "split": cmd_split,
             "tables": cmd_tables, "zhpdf": cmd_zhpdf,
+            "build_bilingual_pdf": cmd_build_bilingual_pdf,
             "crop_region": cmd_crop_region, "page_bundle": cmd_page_bundle}
 
 
@@ -2386,7 +2700,7 @@ def main(argv):
         if "--self-test" in argv[1:]:
             payload = self_test()
         elif not command:
-            payload = fail("缺少命令（info | text | outline | render | figures | clip_text | page_lines | split | tables | zhpdf | crop_region | page_bundle）")
+            payload = fail("缺少命令（info | text | outline | render | figures | clip_text | page_lines | split | tables | zhpdf | build_bilingual_pdf | crop_region | page_bundle）")
         elif command not in HANDLERS:
             payload = fail(f"未知命令：{command}")
         else:

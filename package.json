@@ -15,6 +15,18 @@
     "./prompts": {
       "default": "./lib/prompts.js"
     },
+    "./citations": {
+      "default": "./lib/citations.js"
+    },
+    "./clips": {
+      "default": "./lib/clips.js"
+    },
+    "./rag": {
+      "default": "./lib/rag.js"
+    },
+    "./graph": {
+      "default": "./lib/graph.js"
+    },
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
