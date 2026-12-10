@@ -272,3 +272,33 @@ test('进程重启后接续已持久化生成阶段', async () => {
   assert.equal(done.id, 'zj-restart')
   assert.equal(await fs.readFile(store.paperFile('restart', 'paper-zh.pdf'), 'utf8'), 'complete-pdf')
 })
+
+test('jobs.clear 同步清除产物、zhpdf*.job.json 与内存记录，运行中拒绝清理', async () => {
+  await paper('clear-job', { body1: { zh: '一段正文。' }, 't:title1': { zh: '引言' } })
+  const { jobs, zhpdf } = manager()
+  await jobs.prepare('clear-job')
+  const done = await waitFor(jobs, 'clear-job', value => value.status === 'done')
+  assert.equal(done.status, 'done')
+  assert.equal((await zhpdf.status('clear-job')).exists, true)
+
+  await jobs.clear('clear-job')
+  assert.equal((await zhpdf.status('clear-job')).exists, false)
+  assert.equal(await jobs.status('clear-job'), null)
+  await assert.rejects(fs.stat(store.paperFile('clear-job', 'zhpdf.job.json')), { code: 'ENOENT' })
+  // 新建管理器实例也不应读到残留任务记录
+  assert.equal(await manager().jobs.status('clear-job'), null)
+
+  // 运行中任务调用 clear 应被 withIdle 拒绝
+  await paper('clear-busy')
+  let releaseBusy
+  const gateBusy = new Promise(resolve => { releaseBusy = resolve })
+  const busyMgr = manager(makeAi({ gate: gateBusy }))
+  try {
+    await busyMgr.jobs.prepare('clear-busy')
+    await waitFor(busyMgr.jobs, 'clear-busy', value => value.phase === 'translating')
+    await assert.rejects(() => busyMgr.jobs.clear('clear-busy'), /正在运行/)
+  } finally {
+    releaseBusy()
+    await busyMgr.jobs.pause('clear-busy').catch(() => {})
+  }
+})

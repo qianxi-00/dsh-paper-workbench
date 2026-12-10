@@ -35,8 +35,22 @@ const {
   importZoteroLibrary,
 } = citations
 
+let hasSqlite = false
+try {
+  const sqliteMod = await import('node:sqlite')
+  hasSqlite = typeof sqliteMod?.DatabaseSync === 'function'
+} catch {
+  hasSqlite = false
+}
+
 let passed = 0
+let skipped = 0
 let failed = 0
+
+function skip(name, reason) {
+  skipped += 1
+  console.log('SKIP  ' + name + (reason ? ' -> ' + reason : ''))
+}
 
 async function test(name, fn) {
   try {
@@ -422,57 +436,65 @@ async function main() {
   })
 
   // 5. Zotero SQLite 只读安全读取（锁占用 + SHA-256/mtime 不变 + 临时目录清理）
-  await test('readZoteroLibrary 复制到临时副本只读打开，原文件字节与 mtime 不变且支持并发写锁', async () => {
-    const zDir = path.join(tmpRoot, 'zotero-profile')
-    const storageDir = path.join(zDir, 'storage')
-    await fsp.mkdir(storageDir, { recursive: true })
-    const dbFile = path.join(zDir, 'zotero.sqlite')
+  if (hasSqlite) {
+    await test('readZoteroLibrary 复制到临时副本只读打开，原文件字节与 mtime 不变且支持并发写锁', async () => {
+      const zDir = path.join(tmpRoot, 'zotero-profile')
+      const storageDir = path.join(zDir, 'storage')
+      await fsp.mkdir(storageDir, { recursive: true })
+      const dbFile = path.join(zDir, 'zotero.sqlite')
 
-    const { db, pdf1, pdf2 } = await buildSyntheticZoteroDb(dbFile, storageDir)
-    try {
-      // 让另一个连接持有一个活跃的 BEGIN IMMEDIATE 写锁
-      db.exec("BEGIN IMMEDIATE; INSERT INTO tags VALUES (99, 'uncommitted-lock');")
+      const { db, pdf1, pdf2 } = await buildSyntheticZoteroDb(dbFile, storageDir)
+      try {
+        // 让另一个连接持有一个活跃的 BEGIN IMMEDIATE 写锁
+        db.exec("BEGIN IMMEDIATE; INSERT INTO tags VALUES (99, 'uncommitted-lock');")
 
-      const beforeStat = await fsp.stat(dbFile)
-      const beforeSha = sha256Buffer(await fsp.readFile(dbFile))
+        const beforeStat = await fsp.stat(dbFile)
+        const beforeSha = sha256Buffer(await fsp.readFile(dbFile))
 
-      const res = await readZoteroLibrary(dbFile)
-      assert.equal(res.entries.length, 3, '应排除 deletedItems 中的第 4 条')
-      assert.equal(res.collections.length, 2)
+        const res = await readZoteroLibrary(dbFile)
+        assert.equal(res.entries.length, 3, '应排除 deletedItems 中的第 4 条')
+        assert.equal(res.collections.length, 2)
 
-      assert.equal(res.entries[0].title, 'Attention Is All You Need')
-      assert.deepEqual(res.entries[0].authors, ['Ashish Vaswani', 'Google Brain'])
-      assert.equal(res.entries[0].pdfPath, pdf1.path)
-      assert.deepEqual(res.entries[0].keywords, ['nlp', 'attention'])
-      assert.deepEqual(res.entries[0].collection, ['Transformers'])
+        assert.equal(res.entries[0].title, 'Attention Is All You Need')
+        assert.deepEqual(res.entries[0].authors, ['Ashish Vaswani', 'Google Brain'])
+        assert.equal(res.entries[0].pdfPath, pdf1.path)
+        assert.deepEqual(res.entries[0].keywords, ['nlp', 'attention'])
+        assert.deepEqual(res.entries[0].collection, ['Transformers'])
 
-      assert.equal(res.entries[1].title, 'Scaling Laws for Neural Language Models')
-      assert.equal(res.entries[1].arxivId, '2001.08361')
-      assert.equal(res.entries[1].pdfPath, pdf2.path)
+        assert.equal(res.entries[1].title, 'Scaling Laws for Neural Language Models')
+        assert.equal(res.entries[1].arxivId, '2001.08361')
+        assert.equal(res.entries[1].pdfPath, pdf2.path)
 
-      // 原文件 mtime 与内容 SHA-256 必须纹丝不动
-      const afterStat = await fsp.stat(dbFile)
-      const afterSha = sha256Buffer(await fsp.readFile(dbFile))
-      assert.equal(afterSha, beforeSha)
-      assert.equal(afterStat.mtimeMs, beforeStat.mtimeMs)
+        // 原文件 mtime 与内容 SHA-256 必须纹丝不动
+        const afterStat = await fsp.stat(dbFile)
+        const afterSha = sha256Buffer(await fsp.readFile(dbFile))
+        assert.equal(afterSha, beforeSha)
+        assert.equal(afterStat.mtimeMs, beforeStat.mtimeMs)
 
-      // 集合过滤与 limit
-      const filtered = await readZoteroLibrary(dbFile, { collections: 'Scaling', limit: 1 })
-      assert.equal(filtered.entries.length, 1)
-      assert.equal(filtered.entries[0].title, 'Scaling Laws for Neural Language Models')
+        // 集合过滤与 limit
+        const filtered = await readZoteroLibrary(dbFile, { collections: 'Scaling', limit: 1 })
+        assert.equal(filtered.entries.length, 1)
+        assert.equal(filtered.entries[0].title, 'Scaling Laws for Neural Language Models')
 
-      // 验证 os.tmpdir() 中没有残留 pb-zotero-copy-* 临时目录
-      const tmpEntries = await fsp.readdir(os.tmpdir())
-      assert.equal(tmpEntries.some((n) => n.startsWith('pb-zotero-copy-')), false)
-    } finally {
-      try { db.exec('ROLLBACK;') } catch {}
-      db.close()
-    }
-  })
+        // 验证 os.tmpdir() 中没有残留 pb-zotero-copy-* 临时目录
+        const tmpEntries = await fsp.readdir(os.tmpdir())
+        assert.equal(tmpEntries.some((n) => n.startsWith('pb-zotero-copy-')), false)
+      } finally {
+        try { db.exec('ROLLBACK;') } catch {}
+        db.close()
+      }
+    })
+  } else {
+    skip('readZoteroLibrary 复制到临时副本只读打开，原文件字节与 mtime 不变且支持并发写锁', '当前 Node 缺少 node:sqlite')
+  }
 
   // 6. Node < 22.5 降级模拟与非法路径/非 SQLite 拒绝
   await test('Node < 22.5 缺失 node:sqlite 抛清晰中文错误且 BibTeX/RIS 不受影响；非法路径被拒绝', async () => {
     const zDb = path.join(tmpRoot, 'zotero-profile', 'zotero.sqlite')
+    if (!hasSqlite) {
+      await fsp.mkdir(path.dirname(zDb), { recursive: true })
+      await fsp.writeFile(zDb, 'SQLite format 3\0synthetic-node20-placeholder')
+    }
     process.env.PB_CITATIONS_DISABLE_SQLITE = '1'
     try {
       await assert.rejects(
@@ -502,11 +524,19 @@ async function main() {
     await assert.rejects(() => readZoteroLibrary(emptySqlite), /为空/)
 
     const nonZotero = path.join(tmpRoot, 'random.sqlite')
-    const { DatabaseSync } = await import('node:sqlite')
-    const rdb = new DatabaseSync(nonZotero)
-    rdb.exec('CREATE TABLE foo (id INTEGER PRIMARY KEY);')
-    rdb.close()
-    await assert.rejects(() => readZoteroLibrary(nonZotero), /不是有效的 Zotero 数据库/)
+    if (hasSqlite) {
+      const { DatabaseSync } = await import('node:sqlite')
+      const rdb = new DatabaseSync(nonZotero)
+      rdb.exec('CREATE TABLE foo (id INTEGER PRIMARY KEY);')
+      rdb.close()
+      await assert.rejects(() => readZoteroLibrary(nonZotero), /不是有效的 Zotero 数据库/)
+    } else {
+      await fsp.writeFile(nonZotero, 'SQLite format 3\0non-zotero')
+      await assert.rejects(
+        () => readZoteroLibrary(nonZotero),
+        (err) => /Node\.js >= 22\.5/.test(err.message) && /BibTeX/.test(err.message),
+      )
+    }
 
     // 异常退出后也必须清理临时目录
     const tmpEntries = await fsp.readdir(os.tmpdir())
@@ -579,34 +609,38 @@ async function main() {
   })
 
   // 8. importZoteroLibrary（dryRun + 真实导入 + 缺 PDF 统计 + 与 BibTeX 去重）
-  await test('importZoteroLibrary 支持 dryRun、缺 PDF 统计与跨导入源 DOI 去重', async () => {
-    const zDb = path.join(tmpRoot, 'zotero-profile', 'zotero.sqlite')
-    const dry = await importZoteroLibrary(store, { dbPath: zDb, dryRun: true })
-    assert.equal(dry.imported, 2)
-    assert.equal(dry.duplicates, 0)
-    assert.equal(dry.missingPdf, 1)
-    assert.equal((await store.listPapers()).length, 2)
+  if (hasSqlite) {
+    await test('importZoteroLibrary 支持 dryRun、缺 PDF 统计与跨导入源 DOI 去重', async () => {
+      const zDb = path.join(tmpRoot, 'zotero-profile', 'zotero.sqlite')
+      const dry = await importZoteroLibrary(store, { dbPath: zDb, dryRun: true })
+      assert.equal(dry.imported, 2)
+      assert.equal(dry.duplicates, 0)
+      assert.equal(dry.missingPdf, 1)
+      assert.equal((await store.listPapers()).length, 2)
 
-    const real = await importZoteroLibrary(store, { dbPath: zDb })
-    assert.equal(real.imported, 2)
-    assert.equal(real.duplicates, 0)
-    assert.equal(real.missingPdf, 1)
-    assert.equal((await store.listPapers()).length, 4)
+      const real = await importZoteroLibrary(store, { dbPath: zDb })
+      assert.equal(real.imported, 2)
+      assert.equal(real.duplicates, 0)
+      assert.equal(real.missingPdf, 1)
+      assert.equal((await store.listPapers()).length, 4)
 
-    // 重复导入同一 Zotero 库，全部命中去重（含前两条重复 + 1 条缺 PDF）
-    const again = await importZoteroLibrary(store, { dbPath: zDb })
-    assert.equal(again.imported, 0)
-    assert.equal(again.duplicates, 2)
-    assert.equal(again.missingPdf, 1)
+      // 重复导入同一 Zotero 库，全部命中去重（含前两条重复 + 1 条缺 PDF）
+      const again = await importZoteroLibrary(store, { dbPath: zDb })
+      assert.equal(again.imported, 0)
+      assert.equal(again.duplicates, 2)
+      assert.equal(again.missingPdf, 1)
 
-    // allowMetadataOnly 允许补齐缺失 PDF 的第 3 条
-    const withMissing = await importZoteroLibrary(store, { dbPath: zDb, allowMetadataOnly: true })
-    assert.equal(withMissing.imported, 1)
-    assert.equal(withMissing.duplicates, 2)
-    assert.equal(withMissing.missingPdf, 0)
-  })
+      // allowMetadataOnly 允许补齐缺失 PDF 的第 3 条
+      const withMissing = await importZoteroLibrary(store, { dbPath: zDb, allowMetadataOnly: true })
+      assert.equal(withMissing.imported, 1)
+      assert.equal(withMissing.duplicates, 2)
+      assert.equal(withMissing.missingPdf, 0)
+    })
+  } else {
+    skip('importZoteroLibrary 支持 dryRun、缺 PDF 统计与跨导入源 DOI 去重', '当前 Node 缺少 node:sqlite')
+  }
 
-  console.log(`\nSUMMARY: ${passed} passed, ${failed} failed`)
+  console.log(`\nSUMMARY: ${passed} passed, ${skipped} skipped, ${failed} failed`)
   if (failed > 0) process.exitCode = 1
 }
 

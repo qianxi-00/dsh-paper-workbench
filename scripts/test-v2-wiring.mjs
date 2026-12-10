@@ -28,7 +28,16 @@ const { createTools } = await import('../lib/tools.js')
 const { findPython } = await import('../lib/pdf.js')
 const rag = await import('../lib/rag.js')
 
+let hasSqlite = false
+try {
+  const sqliteMod = await import('node:sqlite')
+  hasSqlite = typeof sqliteMod?.DatabaseSync === 'function'
+} catch {
+  hasSqlite = false
+}
+
 let pass = 0
+let skipCount = 0
 let fail = 0
 function check(name, cond, detail = '') {
   if (cond) {
@@ -38,6 +47,10 @@ function check(name, cond, detail = '') {
     fail += 1
     console.log('FAIL  ' + name + (detail ? '  ' + detail : ''))
   }
+}
+function skip(name, detail = '') {
+  skipCount += 1
+  console.log('SKIP  ' + name + (detail ? '  ' + detail : ''))
 }
 
 async function createSamplePdf(outPath, title = 'Wiring Probe Paper') {
@@ -212,12 +225,27 @@ async function main() {
     check('citations.importBib 导入后自动同步 RAG', bibRag.total >= 1 && bibRag.hits.some((h) => h.paperId === realBib.items[0].paperId))
 
     const zotDb = path.join(tmpRoot, 'zotero.sqlite')
-    const zotStorage = path.join(tmpRoot, 'zotero-storage')
-    const pdf2 = path.join(tmpRoot, 'sample2.pdf')
-    await createSamplePdf(pdf2, 'Zotero Wired Attention')
-    await buildSyntheticZoteroDb(zotDb, zotStorage, pdf2)
-    const zotRes = await rpc('citations.importZotero', { dbPath: zotDb, storageDir: zotStorage, collection: 'Systems' })
-    check('citations.importZotero 导入 Zotero 文献并同步 RAG', zotRes.imported === 1 && (await rpc('library.search', { query: 'Zotero Wired Attention' })).total >= 1)
+    if (hasSqlite) {
+      const zotStorage = path.join(tmpRoot, 'zotero-storage')
+      const pdf2 = path.join(tmpRoot, 'sample2.pdf')
+      await createSamplePdf(pdf2, 'Zotero Wired Attention')
+      await buildSyntheticZoteroDb(zotDb, zotStorage, pdf2)
+      const zotRes = await rpc('citations.importZotero', { dbPath: zotDb, storageDir: zotStorage, collection: 'Systems' })
+      check('citations.importZotero 导入 Zotero 文献并同步 RAG', zotRes.imported === 1 && (await rpc('library.search', { query: 'Zotero Wired Attention' })).total >= 1)
+    } else {
+      await fsp.writeFile(zotDb, 'SQLite format 3\0node20-placeholder')
+      const zotErrRes = await fetch(`${baseUrl}/api/citations.importZotero`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dbPath: zotDb }),
+      })
+      const zotErrBody = await zotErrRes.json()
+      check(
+        'citations.importZotero 在无 node:sqlite 时返回 Node >= 22.5 中文提示',
+        zotErrRes.status === 200 && zotErrBody.ok === false && /Node\.js >= 22\.5/.test(zotErrBody.error || ''),
+      )
+      skip('citations.importZotero 合成 SQLite 导入并同步 RAG', '当前 Node 缺少 node:sqlite')
+    }
 
     // 5. Epic 2C: zhpdf.* (zh-only / interleaved / side-by-side) + /api/zhpdf?mode=...
     const docBuilt = await rpc('doc.get', { id: paperId })
@@ -271,7 +299,14 @@ async function main() {
 
     await rpc('zhpdf.clear', { id: paperId, mode: 'interleaved' })
     const zhMissingInter = await fetch(`${baseUrl}/api/zhpdf?id=${encodeURIComponent(paperId)}&mode=interleaved`)
-    check('zhpdf.clear 指定 mode 后该模式 /api/zhpdf 返回 404 且不影响 zh-only', zhMissingInter.status === 404 && (await fetch(`${baseUrl}/api/zhpdf?id=${encodeURIComponent(paperId)}`)).status === 200)
+    const zhStatusAfterClear = await rpc('zhpdf.status', { id: paperId, mode: 'interleaved' })
+    check(
+      'zhpdf.clear 指定 mode 后该模式 /api/zhpdf 返回 404、清理任务状态且不影响 zh-only',
+      zhMissingInter.status === 404 &&
+        zhStatusAfterClear.exists === false &&
+        zhStatusAfterClear.job === null &&
+        (await fetch(`${baseUrl}/api/zhpdf?id=${encodeURIComponent(paperId)}`)).status === 200,
+    )
 
     // 6. graph.build (offline via api['graph.build'] with injected fetchJson)
     const graphRes = await api['graph.build']({
@@ -349,7 +384,7 @@ async function main() {
     if (ownTmp) await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => {})
   }
 
-  console.log(`\n结果：${pass} PASS / ${fail} FAIL`)
+  console.log(`\n结果：${pass} PASS / ${skipCount} SKIP / ${fail} FAIL`)
   if (fail > 0) process.exitCode = 1
 }
 

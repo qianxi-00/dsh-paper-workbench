@@ -23,8 +23,30 @@ const graph = await import('../lib/graph.js')
 const explain = await import('../lib/explain.js')
 const prompts = await import('../lib/prompts.js')
 
+let hasFts5 = false
+try {
+  const sqliteMod = await import('node:sqlite')
+  if (sqliteMod && typeof sqliteMod.DatabaseSync === 'function') {
+    const probe = new sqliteMod.DatabaseSync(':memory:')
+    try {
+      probe.exec('CREATE VIRTUAL TABLE _fts5_probe USING fts5(x)')
+      hasFts5 = true
+    } finally {
+      probe.close()
+    }
+  }
+} catch {
+  hasFts5 = false
+}
+
 let passed = 0
+let skipped = 0
 let failed = 0
+
+function skip(name, reason) {
+  skipped += 1
+  console.log('SKIP  ' + name + (reason ? ' -> ' + reason : ''))
+}
 
 function ok(condition, message) {
   if (!condition) throw new Error(message || 'assertion failed')
@@ -206,7 +228,22 @@ async function main() {
     eq(built.papers, 2)
     ok(built.chunks >= 9, 'chunks 数量过少：' + built.chunks)
 
-    for (const engine of ['fts5', 'bm25']) {
+    const engines = hasFts5 ? ['fts5', 'bm25'] : ['bm25']
+    if (!hasFts5) {
+      skip('rag: FTS5 引擎检索与双引擎对比', '当前 Node 缺少 node:sqlite FTS5')
+      const autoRes = await rag.searchLibrary({ query: 'warp partitioning', engine: 'auto' })
+      eq(autoRes.engine, 'bm25', 'Node 20 缺少 FTS5 时 engine=auto 应自动回落为 bm25')
+      ok(autoRes.total >= 1 && autoRes.hits[0].paperId === 'flash-attn-2')
+      let ftsRejected = false
+      try {
+        await rag.searchLibrary({ query: 'warp partitioning', engine: 'fts5' })
+      } catch (err) {
+        ftsRejected = /FTS5/.test(err?.message || '')
+      }
+      ok(ftsRejected, '缺少 FTS5 时显式传 engine=fts5 应抛清晰中文提示')
+    }
+
+    for (const engine of engines) {
       const enRes = await rag.searchLibrary({ query: 'warp partitioning', engine })
       eq(enRes.engine, engine)
       ok(enRes.total >= 1 && enRes.hits.length >= 1, engine + ' 英文检索无结果')
@@ -226,7 +263,9 @@ async function main() {
   })
 
   await check('rag: scope (doc/trans/notes) 与 topics 过滤在双引擎下均准确生效', async () => {
-    for (const engine of ['fts5', 'bm25']) {
+    const engines = hasFts5 ? ['fts5', 'bm25'] : ['bm25']
+    if (!hasFts5) skip('rag: FTS5 scope/topics 过滤', '当前 Node 缺少 node:sqlite FTS5')
+    for (const engine of engines) {
       const notesOnly = await rag.searchLibrary({ query: '键值缓存', scope: 'notes', engine })
       ok(notesOnly.hits.length >= 1 && notesOnly.hits.every((h) => h.source === 'notes'), engine + ' scope=notes 混入了其他来源')
       eq(notesOnly.hits[0].paperId, 'flash-attn-2')
@@ -255,13 +294,15 @@ async function main() {
     const syncRes = await rag.syncPaperIndex(p2.id)
     eq(syncRes.paperId, p2.id)
 
-    for (const engine of ['fts5', 'bm25']) {
+    const engines = hasFts5 ? ['fts5', 'bm25'] : ['bm25']
+    if (!hasFts5) skip('rag: FTS5 增量 sync/remove 同步', '当前 Node 缺少 node:sqlite FTS5')
+    for (const engine of engines) {
       const hitNew = await rag.searchLibrary({ query: 'speculative decoding', scope: 'notes', engine })
       ok(hitNew.hits.some((h) => h.paperId === p2.id && h.page === 9), engine + ' 增量 sync 未召回新笔记')
     }
 
     await rag.removePaperIndex(p2.id)
-    for (const engine of ['fts5', 'bm25']) {
+    for (const engine of engines) {
       const afterRemove = await rag.searchLibrary({ query: 'PagedAttention', engine })
       ok(!afterRemove.hits.some((h) => h.paperId === p2.id), engine + ' removePaperIndex 后仍残留已删论文')
     }
@@ -546,7 +587,7 @@ async function main() {
   })
 
   console.log('')
-  console.log('检查 ' + (passed + failed) + ' 项：通过 ' + passed + '，失败 ' + failed)
+  console.log('检查 ' + (passed + failed) + ' 项：通过 ' + passed + '，跳过 ' + skipped + '，失败 ' + failed)
   if (failed === 0) {
     console.log('ALL PASS')
   } else {

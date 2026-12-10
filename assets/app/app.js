@@ -10940,7 +10940,7 @@ async function startZhPdfModal() {
   const seq = state.openSeq
   const mode = zm.mode
   const autoFit = Boolean(zm.autoFit)
-  const minFontSize = clampNumber(zm.minFontSize, 3, 14, 5.5)
+  const minFontSize = clampNumber(zm.minFontSize, 3, 13, 5.5)
   zm.minFontSize = minFontSize
   zm.busy = true
   zm.error = ''
@@ -10976,13 +10976,14 @@ function renderZhPdfModal() {
   const id = state.current?.meta?.id || ''
   const st = zm.status || {}
   const job = st.job || null
-  const result = job?.result || st
-  const autoScaled = Number(result?.autoScaledBlocks ?? st.autoScaledBlocks ?? 0) || 0
+  const showJob = !st.exists && job?.status === 'done' ? null : job
+  const result = st.exists ? (showJob?.result || st) : null
+  const autoScaled = st.exists ? (Number(result?.autoScaledBlocks ?? st.autoScaledBlocks ?? 0) || 0) : 0
   const overflowBlocks = Array.isArray(result?.overflowBlocks)
     ? result.overflowBlocks
-    : Array.isArray(job?.overflowBlocks)
-      ? job.overflowBlocks
-      : Array.isArray(st.overflowBlocks)
+    : Array.isArray(showJob?.overflowBlocks)
+      ? showJob.overflowBlocks
+      : Array.isArray(st.overflowBlocks) && st.exists
         ? st.overflowBlocks
         : []
   const close = () => {
@@ -11047,7 +11048,7 @@ function renderZhPdfModal() {
           type: 'number',
           step: '0.5',
           min: '3',
-          max: '14',
+          max: '13',
           style: { width: '76px' },
           value: String(zm.minFontSize),
           oninput: (event) => { zm.minFontSize = Number(event.target.value) || 5.5 },
@@ -11061,12 +11062,12 @@ function renderZhPdfModal() {
           'div',
           { class: 'row' },
           h('span', { class: 'badge' }, st.exists ? (st.stale ? '已有产物（需更新）' : '已生成') : '未生成'),
-          job ? h('span', { class: 'badge' }, '任务：' + job.status + (zhProgress(job) ? ' · ' + zhProgress(job) : '')) : null,
+          showJob ? h('span', { class: 'badge' }, '任务：' + showJob.status + (zhProgress(showJob) ? ' · ' + zhProgress(showJob) : '')) : null,
           st.pages ? h('span', { class: 'muted' }, st.pages + ' 页') : null,
           st.writtenBlocks !== undefined ? h('span', { class: 'muted' }, '写入 ' + st.writtenBlocks + ' 块') : null,
           autoScaled > 0 ? h('span', { class: 'badge' }, '自适应缩字 ' + autoScaled + ' 块') : null,
         ),
-        job?.error ? h('div', { class: 'error', style: { marginTop: '6px' } }, job.error) : null,
+        showJob?.error ? h('div', { class: 'error', style: { marginTop: '6px' } }, showJob.error) : null,
         overflowBlocks.length > 0
           ? h(
               'div',
@@ -11090,11 +11091,11 @@ function renderZhPdfModal() {
       h(
         'div',
         { class: 'row', style: { marginTop: '10px' } },
-        h('button', { id: 'zhmodal-start', type: 'button', class: 'primary', disabled: zm.busy || job?.status === 'running', onclick: () => void startZhPdfModal() }, zm.busy ? '启动中…' : st.exists && !st.stale ? '重新生成' : '开始生成'),
-        job?.status === 'running'
+        h('button', { id: 'zhmodal-start', type: 'button', class: 'primary', disabled: zm.busy || showJob?.status === 'running', onclick: () => void startZhPdfModal() }, zm.busy ? '启动中…' : st.exists && !st.stale ? '重新生成' : '开始生成'),
+        showJob?.status === 'running'
           ? h('button', { type: 'button', onclick: () => void rpc('zhpdf.pause', { id, mode: zm.mode }).then(() => refreshZhPdfModalStatus()).catch((e) => toast(e.message)) }, '暂停')
           : null,
-        job?.status === 'paused'
+        showJob?.status === 'paused'
           ? h('button', { type: 'button', onclick: () => void rpc('zhpdf.resume', { id, mode: zm.mode }).then(() => refreshZhPdfModalStatus()).catch((e) => toast(e.message)) }, '继续')
           : null,
         h('button', { type: 'button', class: 'ghost', disabled: zm.loading, onclick: () => void refreshZhPdfModalStatus() }, zm.loading ? '刷新中…' : '刷新状态'),
@@ -11479,7 +11480,7 @@ function renderGraphModal() {
     renderModals()
   }
   const sel = gm.selectedNode
-  const doiUrl = sel?.doi ? 'https://doi.org/' + encodeURI(sel.doi) : ''
+  const doiUrl = sel?.doi ? 'https://doi.org/' + String(sel.doi).replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').split('/').map((seg) => encodeURIComponent(seg)).join('/') : ''
   const arxivUrl = sel?.arxivId ? 'https://arxiv.org/abs/' + encodeURIComponent(sel.arxivId) : ''
   const openalexUrl = sel?.openalexId ? 'https://openalex.org/' + encodeURIComponent(sel.openalexId) : ''
 
