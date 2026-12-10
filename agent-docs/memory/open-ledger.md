@@ -1504,3 +1504,19 @@
 
 <!-- loop-v4-open:open-20261210T153005Z fingerprint:rag-annotation-mutations-not-synchronized -->
 <!-- loop-v4-open:open-20261210T153005Z fingerprint:citation-graph-unmatched-title-fallback-publishes-unrelated-root -->
+
+## 2026-12-11 Open123 · open-20261210T163005Z
+
+- **固定基线**：`dev@4922f6a6ddfd2020912422a75e6c887cc1bfe8d6`，tree `4d73e0e19edac6c2e471d2fe367fdf8fc158216e`。两专属角色均显式新开 codex / xingchiapi/gpt-6.1-sol / xhigh chat，无嵌套 Agent；本轮并发观测最高 4/6。
+- **本轮唯一新单**：[#224](https://github.com/qianxi-00/dsh-paper-workbench/issues/224)，OPEN + `bug`；Leader 已回读确认正文与原稿一致。指纹 `citations-export-output-not-bound-to-format-and-scope`，P2，尚未修复。
+- **Open B · NEW_FINDING / done**：引用导出切换 RIS 后仍可下载旧 BibTeX；新 RIS 回包先成功、旧 BibTeX 后返回时，旧文本覆盖新选择；全库两篇结果也会被旧单篇结果覆盖，下载 `library.bib` 仅含 A。根因 `assets/app/app.js:10498,10504,10506,10509,10511` 未绑定请求及结果身份，`:10700,10704-10708` 按旧文本启用交付、按当前选择决定文件名/MIME。
+- **B 证据**：完整原 app DOM/VM + 真实 createApi/citations.export/store，两篇隔离合成书目；`node b/probe.mjs` 42 PASS / 7 FAIL / 0 fixtureErrors、exit1，失败均为需求断言。五格式串行文本与下载、单篇/全库顺序切换及文库保留正常。Open-B 与 Leader 分别核对导出源码 68/68 Git blob 一致。
+- **B 验收**：生成期间不得交付与当前格式/范围不符的旧内容；新旧成功、旧失败及 finally 只影响所属请求；覆盖单篇/全库、五格式、关闭重开与选择 ABA；保留正常对照。真实浏览器/DSH 的慢回包及实际下载需补验，关闭重开尚未动态验证。
+- **Open A · retry1 NO_NEW_FINDING / done**：限定书目只读检索；真实 API/store/paper_library 与完整 app 原 DOM/VM，题名、字面标点、Unicode/CJK、标签、主/次专题、年份、arXiv、同名独立条目、无命中和清空恢复均一致。暖25/25、独立冷8/8，0 FAIL/0 SKIP，两进程及 wrapper exit0；合成文件字节不变、真实网络0，源码248/248原blob前后相符。
+- **A 首次中断与重试边界**：首轮 chat `8d1761e7-3b02-4261-9aaf-f6613621d18a` 以 `Codex stopped this response after a safety check. Review your request and send again.` 结束；回收站并发线索未完成、未计为发现。新 chat `682e0a1d-96f3-4996-a80e-437a5ac6ebd2` 改做独立只读检索，未续原探针。首次重试夹具 URL ENOENT 已修正并保留日志，非产品失败；不改变安全门禁。
+- **终态全量去重**：刷新99张业务Issue、124张全状态PR、105条评论，含49张CLOSED+fixed-in-dev、0 needs-human；读取 dev 与 agent/loop-memory 两支 ledger/LESSONS。指纹首次v4登记 `duplicate:false`；建单后再次登记返回本轮同指纹，未新建第二张Issue。#213/PR219为功能实现，#222为导入字段丢失，#160/B为降级交付反馈，#121/B为文内搜索结果身份；#78七项、关闭#87及开放#221均不同入口或根因。
+- **边界**：无真实DSH/浏览器/用户库/PDF/Vault、真实网络响应、系统剪贴板、第三方文献管理器导入、外置DB、其他OS/Node与完整npm/CI验收；Leader仅核证据/源码身份、去重建单与写账本，未代跑业务测试或改业务代码。
+- **调度与日更**：父事项586；A贡献587、B贡献588均Done且分别释放自身guard。B chat `4aa47c78-9ce4-4a52-96a5-56652569a0f4`；Leader末尾精确释放本chat guard并回读，不触碰Close/Release守卫。最近账本PR173于 `2026-12-10T02:44:21Z` 合入，距本轮未满24h，仅更新滚动分支，无日更PR；两支LESSONS严格Seen字段最高2，无晋升AGENTS条目。
+- **证据索引**：本轮 `a-retry1/REPORT.txt`、`b/REPORT.txt`、`leader-b-source-check.json`、`created-issue.json`，精简原始探针/结果随对应贡献事项与本轮临时目录保留；GitHub #224 含不依赖本机路径的复现步骤、实际下载证据、永久源码链接和验收清单。
+
+<!-- loop-v4-open:open-20261210T163005Z fingerprint:citations-export-output-not-bound-to-format-and-scope -->
