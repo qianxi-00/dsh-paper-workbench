@@ -1438,3 +1438,19 @@
 - **最终去重与建单**：2026-12-10T06:58:26.896Z重新完整读取89业务Issue（37 OPEN、44 CLOSED+fixed-in-dev、0 needs-human）、115全状态PR、101评论及`dev` / `agent/loop-memory`四份当前记忆，含#78全部七项、已关闭#87；开放PR0。指纹与容量上限同根因无匹配；v4 dedupe首次返回duplicate:false。仅Leader单次创建#205并逐字节核验Issue正文，包含完整离线复现脚本；#109/#144/#145/#182/#186等不重复报单。
 - **滚动同步与日更门槛**：仅追加固定分支`agent/loop-memory`本文件，保留历史字节前缀，写后读回核验。最近日更PR#173于2026-12-10T02:44:21Z合入，距离本轮不足24h，因此不新建日更PR。两个固定LESSONS最高Seen2，无Seen≥3晋升项，不覆写LESSONS。
 - **精简原件与收口**：研究目录`~/loop/dsh-paper-workbench/open-20261210T063100Z/a/`的list-check.mjs/list-result.json、`b/`的probe.mjs/四份业务JSON/integrity.json；完整B脚本已随#205内联留存。收口顺序为读回滚动账本、按精确session释放Leader/A各重试/B/预留guard槽位，再将父事项547关闭；最终写入与释放结果记录于父事项。
+
+
+## Open117 — open-20261210T073252Z（2026-12-10 15:30 +08:00）
+
+| 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
+| --- | --- | --- | --- | --- |
+| `feed-merge-stale-title-slot-after-identity-bridge` | OPEN / P2 | [#208](https://github.com/qianxi-00/dsh-paper-workbench/issues/208) | 普通跨订阅书目合并后旧题名索引指向空槽，第四条正常观察使整批search.latest拒绝；直接合并与两独立进程同错，真实来源/宿主未验 | 2026-12-10 |
+
+- **固定基线与执行**：dev `261fd681078a32bef783e6591b1060ebe257e6e8` / tree `186dcc1e08342de800c073d5e7af48f62bbe7456`；启动滚动记忆 `11136dd73921f254387c9ae7a6af39a942a1f85d`。Leader `ea2da654-80d5-48ac-aa45-6f20b7b54148`、父事项554；专属Bot均以显式codex / xingchiapi/gpt-6.1-sol / xhigh新开chat，正式turn_context已核；无子代理/裸worker。守卫观测最高5/6，未知快照按上限重试，无放宽门禁。
+- **A恢复与终态**：原chat `50280d7c-9567-46c9-ba7d-f2bab7a316ae` 在形成候选后中断；第1次新chat `94333674-8c38-4f00-af3b-aeed4a9d31b5` 完成既有普通书目合并复核，贡献555 Done，NEW_FINDING/P2。四条响应依次为A/arXiv长题名+ID、A/OpenAlex短题名+DOI、B/arXiv同ID短题名、B/OpenAlex同短题名无DOI；原解析器及公开API接收合法可选字段，均HTTP200。
+- **A证据**：直接合并8 PASS/1 FAIL，正常公开检索5 PASS/0 FAIL，两独立候选进程各4 PASS/1 FAIL，最终21 PASS/3 FAIL/0 fixtureErrors；外层exit1，三次异常均为`Cannot read properties of null (reading 'authors')`。删除任一记录不抛错，反序得到一条，正常同题名/完整DOI对照保留两来源/两订阅；配置/文库索引字节不变，控制论文保留，无结果缓存、业务网络0。不将早期`2 !== 1`数量断言计独立缺陷；首轮误用不存在的store.getPaper已纠正并单独保留原件。
+- **A根因与验收**：`lib/arxiv.js:1785`清空额外槽，`:1748/:1791`未重定向旧题名，`:1767/:1782`把空槽交给`:1702`的合并函数；原`search.latest`经`lib/index.js:1593`→原Feed收集/合并/错误包装拒绝。修复须保留全部合法观察，并让旧arXiv/DOI/题名别名继续指向有效记录；直接与公开入口均返回一条且保留DOI/两来源/两订阅，继续验证移除/反序及配置文库不变。没有观察到文库数据丢失。
+- **B恢复与终态**：初始chat `20be5de7-7559-4e7f-ab72-5ff78d397635`仅参数预检，正式guard连续未知后未执行业务；第1次新chat `7088f351-c4f4-4aaa-9c60-a0210b454608`恢复完整核验，贡献556 Done，NO_NEW_FINDING/fingerprint=null。原完整app/同SHA DOM/VM验证对照页目录点击/Enter/空格、同页异节/重复标题/中文及三级标题、活动项/章节消息、目录重开/无目录、脚注选区的page/sectionId/blockId/revision；专项107 PASS/0 FAIL/0 SKIP/0 fixtureErrors，业务/包装exit0；原reader专项139 PASS/0 FAIL/exit0另列，业务网络0。两次平台夹具观察偏差已纠正，不计产品失败。
+- **终态去重与建单**：Leader重新读取90张全状态Issue、117张全状态PR、101评论及dev/agent-loop-memory两份ledger与LESSONS；包含44 CLOSED+fixed-in-dev、0 needs-human、#78七项/#87，开放PR206/207不改。A与#21分页预算、#193来源错误投影、#57字段类型、#105关键词、#137筛选、#204编辑索引根因不同；B与#109/#177边界不混报。v4首次dedupe返回duplicate=false，仅创建[#208](https://github.com/qianxi-00/dsh-paper-workbench/issues/208)，回读OPEN+bug、正文规范化后与原稿完全一致。
+- **完整性与原件**：两侧完整固定副本各232/232跟踪文件；Leader独立逐文件Git blob核验两侧均232/232、差异0，主仓clean。根`C:/Users/15146/loop/dsh-paper-workbench/open-20261210T0730Z/`；A的REPORT.md/recheck.mjs/recheck-results.json/recheck.log/dedupe-audit.json，B的REPORT.md/probe.mjs/results.json/reader-regression原日志/integrity.json/dedupe.json，及leader-source-check.json；报告≤40行，证据已附贡献项，不打包封卷。
+- **未验与日更**：均为临时合成数据与离线响应，未验真实来源发生率、真实浏览器/DSH/PDF/模型/OCR/Vault/用户库、外置DB/其他平台、并发/故障、全套npm/CI；不外推真实用户损失。两支LESSONS最高Seen2，无晋升。上次日更PR173于2026-12-10T02:44:21Z合入，未满24h，本轮仅推滚动分支，不新提日更PR。两贡献已Done并释放自有guard，Leader读回远端账本后释放本轮余槽并关闭父事项。
