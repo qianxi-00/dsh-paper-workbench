@@ -711,6 +711,142 @@ async function main() {
       zhTest = null
     })
 
+    // 通过真实 HTTP API 和未改写的目录按钮复现第五层遗漏；PDF 字节各异以免内容去重掩盖范围问题。
+    async function seedImportTree(name) {
+      const root = path.join(dataRoot, name)
+      const deepDir = path.join(root, 'A', 'B', 'C', 'D', 'E')
+      await fsp.mkdir(deepDir, { recursive: true })
+      const shallow = path.join(root, 'shallow.pdf')
+      const deep = path.join(deepDir, 'deep.pdf')
+      const shallowBytes = Buffer.concat([samplePdfBytes, Buffer.from('% ' + name + ' shallow\n')])
+      const deepBytes = Buffer.concat([samplePdfBytes, Buffer.from('% ' + name + ' deep\n')])
+      await fsp.writeFile(shallow, shallowBytes)
+      await fsp.writeFile(deep, deepBytes)
+      return { root, shallow, deep, deepDir, shallowBytes, deepBytes }
+    }
+    await check('library.importDir：深度截断披露未扫描子树，重复与改选起点的统计和真实文库一致', async () => {
+      const tree = await seedImportTree('api-depth')
+      const first = await rpcCall(baseUrl, 'library.importDir', { dir: tree.root })
+      assert.equal(first.scanned, 1)
+      assert.equal(first.imported.length, 1)
+      assert.equal(first.skipped.length, 0)
+      assert.equal(first.scan.complete, false, '未扫描第五层时不能声称扫描完整')
+      assert.equal(first.scan.recursive, true)
+      assert.equal(first.scan.maxDepth, 4)
+      assert.equal(first.scan.maxFiles, 500)
+      assert.deepEqual(first.scan.unscanned, [{ path: path.relative(tree.root, tree.deepDir), reason: 'max-depth' }])
+      let papers = (await rpcCall(baseUrl, 'library.list')).items
+      assert.equal(papers.some(p => p.srcPath === tree.shallow), true)
+      assert.equal(papers.some(p => p.srcPath === tree.deep), false)
+      const again = await rpcCall(baseUrl, 'library.importDir', { dir: tree.root })
+      assert.equal(again.scanned, 1)
+      assert.equal(again.imported.length, 0)
+      assert.equal(again.skipped.length, 1)
+      assert.deepEqual(again.scan, first.scan, '重复导入仍须披露同一遗漏范围')
+      const shifted = await rpcCall(baseUrl, 'library.importDir', { dir: path.join(tree.root, 'A') })
+      assert.equal(shifted.scanned, 1)
+      assert.equal(shifted.imported.length, 1)
+      assert.equal(shifted.skipped.length, 0)
+      assert.equal(shifted.scan.complete, true)
+      assert.deepEqual(shifted.scan.unscanned, [])
+      papers = (await rpcCall(baseUrl, 'library.list')).items
+      assert.equal(papers.some(p => p.srcPath === tree.deep), true)
+      assert.deepEqual(await fsp.readFile(tree.shallow), tree.shallowBytes)
+      assert.deepEqual(await fsp.readFile(tree.deep), tree.deepBytes)
+    })
+    await check('library.importDir：关闭递归仅扫描起点，隐藏目录保持排除，非法路径仍拒绝', async () => {
+      const tree = await seedImportTree('api-nonrecursive')
+      await fsp.mkdir(path.join(tree.root, '.hidden'), { recursive: true })
+      await fsp.writeFile(path.join(tree.root, '.hidden', 'excluded.pdf'), samplePdfBytes)
+      const flat = await rpcCall(baseUrl, 'library.importDir', { dir: tree.root, recursive: false })
+      assert.equal(flat.scanned, 1)
+      assert.equal(flat.imported.length, 1)
+      assert.equal(flat.scan.recursive, false)
+      assert.equal(flat.scan.complete, true, '完整性以请求范围为准；关闭递归不属于意外截断')
+      assert.deepEqual(flat.scan.unscanned, [])
+      const papers = (await rpcCall(baseUrl, 'library.list')).items
+      assert.equal(papers.some(p => p.srcPath === tree.deep), false)
+      assert.equal(papers.some(p => p.srcPath.includes('.hidden')), false)
+      const link = path.join(tree.root, 'linked')
+      await fsp.symlink(path.dirname(tree.root), link, 'junction')
+      const recursive = await rpcCall(baseUrl, 'library.importDir', { dir: tree.root })
+      assert.equal(recursive.scanned, 1, '不跟随目录链接，也不扫描隐藏目录')
+      assert.deepEqual(recursive.scan.unscanned, [{ path: path.relative(tree.root, tree.deepDir), reason: 'max-depth' }])
+      await fsp.unlink(link)
+      await assert.rejects(rpcCall(baseUrl, 'library.importDir', { dir: tree.shallow }), /目录不存在/)
+      await assert.rejects(rpcCall(baseUrl, 'library.importDir', { dir: ' ' }), /缺少目录路径/)
+    })
+    await check('UI：原目录按钮持久披露扫描不完整与补导办法，改选起点后深层论文入库', async () => {
+      const tree = await seedImportTree('ui-depth')
+      const clickImport = async dir => {
+        windowObj.prompt = () => dir
+        await document.querySelectorAll('button').find(b => b.textContent === '批量导入目录').emit('click')
+      }
+      await clickImport(tree.root)
+      assert.match(toastEl.textContent, /扫描不完整/)
+      assert.match(toastEl.textContent, /扫描 1 份 PDF，新入库 1 篇，跳过 0 篇/)
+      let report = document.querySelector('[aria-label="目录导入扫描范围"]')
+      assert.ok(report, '范围报告不能随短暂 toast 消失')
+      assert.match(report.textContent, /4 层/)
+      assert.ok(report.textContent.includes(path.relative(tree.root, tree.deepDir)))
+      assert.match(report.textContent, /改选.*目录.*(起点|补导)/)
+      assert.equal(pb.state.papers.some(p => p.srcPath === tree.shallow), true)
+      assert.equal(pb.state.papers.some(p => p.srcPath === tree.deep), false)
+      await report.querySelector('button').emit('click')
+      assert.equal(document.querySelector('[aria-label="目录导入扫描范围"]'), null)
+      await clickImport(tree.root)
+      assert.match(toastEl.textContent, /新入库 0 篇，跳过 1 篇/)
+      report = document.querySelector('[aria-label="目录导入扫描范围"]')
+      assert.ok(report)
+      await report.querySelector('button').emit('click')
+      await clickImport(path.join(tree.root, 'A'))
+      assert.match(toastEl.textContent, /扫描 1 份 PDF，新入库 1 篇，跳过 0 篇/)
+      assert.doesNotMatch(toastEl.textContent, /扫描不完整/)
+      assert.equal(document.querySelector('[aria-label="目录导入扫描范围"]'), null)
+      assert.equal(pb.state.papers.some(p => p.srcPath === tree.deep), true)
+      assert.deepEqual(await fsp.readFile(tree.shallow), tree.shallowBytes)
+      assert.deepEqual(await fsp.readFile(tree.deep), tree.deepBytes)
+      windowObj.prompt = () => ''
+    })
+    await check('library.importDir：保留 500 文件上限，恰好 500 份与仍有剩余文件可区分', async () => {
+      const root = path.join(dataRoot, 'file-cap')
+      await fsp.mkdir(root, { recursive: true })
+      // 准备已有论文，只验证扫描/路径去重，不让 500 次 PDF 子进程拖慢整个套件。
+      for (let i = 0; i < 501; i++) {
+        const file = path.join(root, String(i).padStart(3, '0') + '.pdf')
+        await fsp.writeFile(file, samplePdfBytes)
+        await store.addPaper({ title: 'Known cap paper ' + i, srcPath: file })
+      }
+      const capped = await rpcCall(baseUrl, 'library.importDir', { dir: root })
+      assert.equal(capped.scanned, 500)
+      assert.equal(capped.imported.length, 0)
+      assert.equal(capped.skipped.length, 500)
+      assert.equal(capped.scan.complete, false)
+      assert.deepEqual(capped.scan.unscanned, [{ path: '.', reason: 'max-files' }])
+      await fsp.unlink(path.join(root, '500.pdf'))
+      const exact = await rpcCall(baseUrl, 'library.importDir', { dir: root })
+      assert.equal(exact.scanned, 500)
+      assert.equal(exact.scan.complete, true)
+      assert.deepEqual(exact.scan.unscanned, [])
+    })
+    await check('library.importDir：目录读取失败不会伪装成完整扫描', async () => {
+      const root = path.join(dataRoot, 'unreadable-dir')
+      await fsp.mkdir(root)
+      const readdir = fsp.readdir
+      fsp.readdir = async (dir, options) => {
+        if (dir === root) throw Object.assign(new Error('EACCES synthetic fixture'), { code: 'EACCES' })
+        return readdir(dir, options)
+      }
+      try {
+        const value = await rpcCall(baseUrl, 'library.importDir', { dir: root })
+        assert.equal(value.scanned, 0)
+        assert.equal(value.imported.length, 0)
+        assert.equal(value.skipped.length, 1)
+        assert.equal(value.scan.complete, false)
+        assert.deepEqual(value.scan.unscanned, [{ path: '.', reason: 'read-error' }])
+      } finally { fsp.readdir = readdir }
+    })
+
     console.log('\nPASS ' + passed + ' / FAIL 0')
   } finally {
     server.close()
