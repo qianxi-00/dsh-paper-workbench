@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.0] - 2026-12-10
+
+- **常驻毫秒级 PDF 协处理引擎**：`assets/pdf_tool.py` 新增常驻 JSONL Worker（`--worker`，空闲 300 秒自动退出、`PB_PDF_NO_WORKER=1` 一键回退单次模式、优先 `import pymupdf as fitz`），8 条按 `(realpath, mtime_ns, size, blake2b_16)` 键控的文档 LRU 缓存避免 Windows 文件锁并确保同 stat 替换失效；新增 `crop_region` / `page_bundle` 复合热调用与 `scripts/bench-perf.mjs`（8 页实测 `info` **101.8x**、`pageLines` **68.3x**、`cropRegion` **42.9x**、`pageBundle` **10.1x**、`renderPage` **9.9x**）。
+- **HTTP、存储与数据库 100x 优化**：`lib/server.js` 新增零依赖 `node:zlib` 静态资源内存缓存（预压缩 `br`/`gzip` + 强 `ETag`/`304`）及 `/api/page`、`/api/figure` 强 `ETag`/`304`；`lib/store.js` 新增 O(1) 写穿透 `indexCache`/`metaCache` 与 8 条 `docCache` LRU（严格归档读自动绕过并失效缓存）；SQLite 启用 `busy_timeout`/`cache_size`/`temp_store`/`mmap_size` 调优，并在 SQLite / PostgreSQL / MySQL 幂等补齐复合二级索引。
+- **阅读器渲染与翻页预取**：新增 2,000 条 KaTeX 公式 LRU 缓存（`renderKatexCached`）、CSS 原生虚拟化（`content-visibility: auto`）、独立 `#pb-modal-root` 弹窗层（打开/编辑/关闭弹窗不再重建阅读 DOM）、SSE 译文 `requestAnimationFrame` 合批渲染，以及 `pageImage` 有界去重非阻塞邻页预取（`page+1`/`page-1`）。
+- **公开可配置提示词引擎与多语言/用量看板**：新增零依赖纯模块 `lib/prompts.js`（导出 `./prompts`）与契约文档 `docs/v9-prompts-api.md`，内置 6 套学科预设（`academic-default` 与旧版逐字兼容、`cs-ai`、`biomed`、`math-physics`、`reviewer`、`plain-guide`）、500 条自定义术语表、翻译/标题/审校协议壳只读锁定、Prefix-Cache 固定前缀排序、安全 `{{var}}` 占位符清洗、多目标语言（`zh`/`zh-TW`/`en`/`ja`/自定义 ≤32 字符）、`standard`/`fast` 自适应批大小与纯符号块零成本预跳过；暴露 `prompts.get/set/reset/preview/export/import` 与 `stats.usage` 公开 RPC/HTTP 接口及设置页「提示词与预设」可视化管理与 Token/耗时统计。
+- **备份校验、检索与市场元数据**：拒绝畸形快照导入并忽略迟到的文内搜索回包（PR #207）；`package.json` 声明 `engines.dsh: ">=0.2.0-rc.2"` 与 ≤140 字中文卖点描述；`scripts/loop/market.mjs` 登记 10 个目标 DSH 插件市场并支持双语隐私透明简介同步。
+
 ## [1.3.3] - 2026-12-10
 
 - **目录批量导入**：达到 4 层子目录或每次 500 份 PDF 的扫描上限、目录读取失败时，明确显示扫描不完整，列出未扫描路径、原因及补导办法；完成统计仅覆盖已扫描范围。Refs #199。
