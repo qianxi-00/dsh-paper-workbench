@@ -2438,7 +2438,8 @@ function captureCompareAnchor(scroller) {
     const rect = el.getBoundingClientRect()
     const relTop = rect.top - sRect.top
     const relBottom = rect.bottom !== undefined ? rect.bottom - sRect.top : relTop + (rect.height || 0)
-    if (relTop <= 8 && relBottom > 0) return { key, offset: relTop }
+    // 优先取视口顶部第一段真正可见的段落（跨顶边或紧贴顶边）
+    if (relBottom > 12) return { key, offset: relTop }
     const dist = Math.abs(relTop)
     if (dist < bestDist) {
       bestDist = dist
@@ -2450,16 +2451,17 @@ function captureCompareAnchor(scroller) {
 }
 
 function alignCompareAnchor(scroller, anchor) {
-  if (!scroller || !anchor || !anchor.key) return
-  if (typeof scroller.getBoundingClientRect !== 'function') return
+  if (!scroller || !anchor || !anchor.key) return 0
+  if (typeof scroller.getBoundingClientRect !== 'function') return 0
   const anchorEl = scroller.querySelector('[data-key="' + cssKey(anchor.key) + '"]')
-  if (!anchorEl || typeof anchorEl.getBoundingClientRect !== 'function') return
+  if (!anchorEl || typeof anchorEl.getBoundingClientRect !== 'function') return 0
   const actualRelTop = anchorEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top
   const delta = actualRelTop - (Number(anchor.offset) || 0)
   if (Math.abs(delta) > 1) {
     scroller.scrollTop = Math.max(0, scroller.scrollTop + delta)
     state.compareScrollTop = scroller.scrollTop
   }
+  return delta
 }
 
 function render(force = false) {
@@ -2522,24 +2524,59 @@ function render(force = false) {
   paintAllTranslations()
   const scroller = document.querySelector('.compare-scroll')
   if (scroller) {
+    let restoringAnchor = false
     if (previousScroll) {
       scroller.scrollTop = previousScroll
       if (previousAnchor) {
         alignCompareAnchor(scroller, previousAnchor)
         const seqAtRestore = state.openSeq
         if (typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(() => {
-            if (state.openSeq !== seqAtRestore || state.tab !== 'compare') return
-            if (scroller.isConnected === false) return
-            alignCompareAnchor(scroller, previousAnchor)
-          })
+          restoringAnchor = true
+          let frames = 0
+          let stableFrames = 0
+          let settleTimer = 0
+          const cancelRestore = () => {
+            restoringAnchor = false
+            if (settleTimer) {
+              clearTimeout(settleTimer)
+              settleTimer = 0
+            }
+          }
+          // 用户主动滚轮/拖拽/按键时立刻交还滚动控制权
+          for (const evName of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
+            scroller.addEventListener(evName, cancelRestore, { passive: true, once: true })
+          }
+          // content-visibility: auto 在大文档切回时会逐帧展开新入屏段落高度，多帧收敛直到锚定段落稳定
+          const step = () => {
+            if (!restoringAnchor || state.openSeq !== seqAtRestore || state.tab !== 'compare' || scroller.isConnected === false) {
+              cancelRestore()
+              return
+            }
+            const delta = alignCompareAnchor(scroller, previousAnchor)
+            frames += 1
+            if (Math.abs(delta) <= 2) stableFrames += 1
+            else stableFrames = 0
+            if (stableFrames >= 2 || frames >= 10) {
+              settleTimer = setTimeout(() => {
+                settleTimer = 0
+                if (restoringAnchor && state.openSeq === seqAtRestore && state.tab === 'compare' && scroller.isConnected !== false) {
+                  alignCompareAnchor(scroller, previousAnchor)
+                }
+                restoringAnchor = false
+              }, 160)
+              return
+            }
+            requestAnimationFrame(step)
+          }
+          requestAnimationFrame(step)
         }
       }
     }
-    // 位置变化就记一下，退出再进来或切页签都能回到同一处
+    // 位置变化就记一下，退出再进来或切页签都能回到同一处（锚定收敛期间不覆盖原锚点）
     scroller.addEventListener(
       'scroll',
       () => {
+        if (restoringAnchor) return
         state.compareScrollTop = scroller.scrollTop
         state.compareAnchor = captureCompareAnchor(scroller)
         saveSessionSoon()
