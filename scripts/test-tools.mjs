@@ -325,7 +325,7 @@ async function main() {
 
   if (!sampleInfo.synthetic) {
     const online = await call('paper_search_online', { query: 'prompt tuning', limit: 3 })
-    check('paper_search_online', online.isError === false && JSON.parse(body(online)).length > 0)
+    check('paper_search_online', online.isError === false && JSON.parse(body(online)).items.length > 0)
   } else {
     console.log('PASS  跳过外网 paper_search_online（CI 合成样本模式）')
     pass += 1
