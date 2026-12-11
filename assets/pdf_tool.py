@@ -474,7 +474,7 @@ def _drawing_clusters(page):
 
 
 def _image_boxes(page):
-    """页面上的位图 bbox（旋转页换成渲染坐标系），已过滤图标。"""
+    """页面上的位图 bbox（PDF 原生未旋转坐标系），已过滤图标。"""
     boxes = []
     try:
         infos = page.get_image_info() or []
@@ -554,37 +554,79 @@ def _figure_regions(info, body_size=0.0, repeated=None):
     threshold = (body_size or 10.0) * 0.95
     margin = height * 0.06
     skip = repeated or set()
+    clusters = list(_drawing_clusters(page)) + _image_boxes(page)
+    # 排掉覆盖几乎整页的装饰背景/边框，避免把整页正文都误判为「图内文字」。
+    graphic_clusters = [c for c in clusters if not (c.width > width * 0.92 and c.height > height * 0.85)]
+
+    def _inside_graphic(rect):
+        area = max(1.0, rect.get_area())
+        for cluster in graphic_clusters:
+            inter = rect & cluster
+            if not inter.is_empty and inter.get_area() / area >= 0.5:
+                return True
+        return False
+
     body_lines = [line for line in lines
                   if (line["size"] or 0) >= threshold and not _is_caption_line(line["text"])
                   and _repeat_key(line["text"]) not in skip
+                  and not _inside_graphic(line["rect"])
                   and line["rect"].y0 > margin and line["rect"].y1 < height - margin]
-    clusters = list(_drawing_clusters(page)) + _image_boxes(page)
-    def band_ink(y0, y1):
+    mid = width * 0.5
+    tol = min(8.0, width * 0.015)
+
+    def _on_side(rect, side):
+        cx = (rect.x0 + rect.x1) * 0.5
+        if side == "left":
+            return rect.x1 <= mid + tol and cx < mid
+        return rect.x0 >= mid - tol and cx > mid
+
+    has_left_col = (
+        any(_on_side(item["rect"], "left") and item["rect"].width >= width * 0.15 for item in body_lines)
+        or any(_on_side(item["line"]["rect"], "left") for item in captions)
+    )
+    has_right_col = (
+        any(_on_side(item["rect"], "right") and item["rect"].width >= width * 0.15 for item in body_lines)
+        or any(_on_side(item["line"]["rect"], "right") for item in captions)
+    )
+
+    def band_ink(y0, y1, exclude_side=None):
         if y1 - y0 < 36:
             return []
-        found = [rect for rect in clusters if rect.y0 < y1 and rect.y1 > y0]
-        # 只算「图里的字」：正文大小的行不可能真在图里，多半是页眉/页脚（arxiv 论文每页都印标题），
-        # 把它算进 ink 会让裁出来的图顶上多一条页眉。
+        found = [rect for rect in clusters
+                 if rect.y0 < y1 and rect.y1 > y0
+                 and not (exclude_side and _on_side(rect, exclude_side))]
+        # 只算「图里的字」：正文大小的行除非本身落在绘图/图片簇内（如架构图里的省略号/大号标号），
+        # 否则多半是页眉/页脚，把它算进 ink 会让裁出来的图顶上多一条页眉。
         found += [item["rect"] for item in lines
                   if item["rect"].y0 < y1 and item["rect"].y1 > y0
+                  and not (exclude_side and _on_side(item["rect"], exclude_side))
                   and not _is_caption_line(item["text"])
                   and _repeat_key(item["text"]) not in skip
-                  and (item["size"] or 0) < (body_size or 10.0) * 0.95]
+                  and ((item["size"] or 0) < threshold or _inside_graphic(item["rect"]))]
         return found
 
     regions = []
     for caption in captions:
         line = caption["line"]
-        above = [item for item in body_lines if item["rect"].y1 <= line["rect"].y0 + 1]
+        cap_rect = line["rect"]
+        col = None
+        if cap_rect.width < width * 0.52:
+            if _on_side(cap_rect, "left") and has_right_col:
+                col = "left"
+            elif _on_side(cap_rect, "right") and has_left_col:
+                col = "right"
+        other = "right" if col == "left" else "left" if col == "right" else None
+        col_body = [item for item in body_lines if not _on_side(item["rect"], other)] if other else body_lines
+        above = [item for item in col_body if item["rect"].y1 <= cap_rect.y0 + 1]
         bottom = max((item["rect"].y1 for item in above), default=height * 0.05) + 3
-        below = [item for item in body_lines if item["rect"].y0 >= line["rect"].y1 - 1]
-        top2 = line["rect"].y1 + 3
+        below = [item for item in col_body if item["rect"].y0 >= cap_rect.y1 - 1]
+        top2 = cap_rect.y1 + 3
         bottom2 = min((item["rect"].y0 for item in below), default=height * 0.95) - 3
         # 图注可能在图下方（图在上）、也可能在表格上方（表在下）：两条带都试，取真有东西的那条。
         # 只看「上方带」会让页顶的大表整页丢区域（Table 14 就是把 173 个单元格塞成了 footnote）。
         candidates = []
-        for y0, y1 in ((bottom, line["rect"].y0 - 3), (top2, bottom2)):
-            inside = band_ink(y0, y1)
+        for y0, y1 in ((bottom, cap_rect.y0 - 3), (top2, bottom2)):
+            inside = band_ink(y0, y1, exclude_side=other)
             if not inside:
                 continue
             ink_area = sum(max(1.0, rect.get_area()) for rect in inside)
@@ -600,6 +642,10 @@ def _figure_regions(info, body_size=0.0, repeated=None):
         ink.y1 = min(y1, ink.y1 + 4)
         left = max(24.0, ink.x0 - 12)
         right = min(width - 24, ink.x1 + 12)
+        if col == "left" and ink.x1 <= mid + tol:
+            right = min(right, max(ink.x1, mid))
+        elif col == "right" and ink.x0 >= mid - tol:
+            left = max(left, min(ink.x0, mid))
         rect = fitz.Rect(left, ink.y0, right, ink.y1) & fitz.Rect(0, 0, width, height)
         if rect.width < 60 or rect.height < 24:
             continue
@@ -849,10 +895,13 @@ def cmd_figures(args):
             # 没有图注的位图（照片、示意图、整页扫描）也要算：旧版按 get_image_info 出，
             # 只认图注会让它们从列表里消失。已被现有区域覆盖的就不再加
             for box in _image_boxes(page):
-                if any((box & fitz.Rect(region["rect"])).get_area() / max(1.0, box.get_area()) > 0.6
+                shown = _to_rendered(info, box)
+                if shown.width < 40 or shown.height < 25:
+                    continue
+                if any((shown & fitz.Rect(region["rect"])).get_area() / max(1.0, shown.get_area()) > 0.6
                        for region in regions):
                     continue
-                regions.append({"rect": tuple(box), "kind": "figure", "label": None, "caption": ""})
+                regions.append({"rect": tuple(shown), "kind": "figure", "label": None, "caption": ""})
             # 同一页上重复/相交的区域合并，避免一张图出好几条
             entries, seen = [], set()
             for region in regions:
@@ -877,10 +926,11 @@ def cmd_figures(args):
                 caption = region.get("caption") or None
                 if caption is None:
                     # 位图没配到图注时就近找一行
-                    captions = _caption_lines(info)
+                    captions = [(item, _to_rendered(info, item["line"]["rect"]))
+                                for item in _caption_lines(info)]
                     if captions:
-                        best = min(captions, key=lambda item: _rect_gap(rect, item["line"]["rect"]))
-                        if _rect_gap(rect, best["line"]["rect"]) < page_h * 0.25:
+                        best, best_rect = min(captions, key=lambda pair: _rect_gap(rect, pair[1]))
+                        if _rect_gap(rect, best_rect) < page_h * 0.25:
                             caption = best["line"]["text"]
                             region = {**region, "label": best["label"], "kind": best["kind"]}
                 figures.append({

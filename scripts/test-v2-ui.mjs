@@ -106,7 +106,7 @@ class Element {
   getBoundingClientRect() { return { left: 0, top: 0, width: 500, height: 700 } }
 }
 
-async function createFixture(extraHandlers = {}) {
+async function createFixture(extraHandlers = {}, opts = {}) {
   const downloads = [], blobs = new Map(), calls = [], messages = [], errors = []
   class DownloadURL extends URL {
     static createObjectURL(blob) { const u = 'blob:v2-' + blobs.size; blobs.set(u, blob); return u }
@@ -144,6 +144,15 @@ async function createFixture(extraHandlers = {}) {
     crypto: { randomUUID: () => 'req-' + (calls.length + 1) },
     getSelection: () => null,
     confirm: () => true,
+    ...(opts.prefersDark !== undefined
+      ? {
+          matchMedia: (query) => ({
+            matches: query.includes('dark') ? Boolean(opts.prefersDark) : false,
+            addEventListener() {},
+            removeEventListener() {},
+          }),
+        }
+      : {}),
     katex: {
       renderToString: (tex) => '<span class="katex-mock" data-tex-len="' + tex.length + '">' + tex.replace(/</g, '&lt;') + '</span>',
     },
@@ -181,7 +190,7 @@ async function createFixture(extraHandlers = {}) {
     return { ok: true, json: async () => ({ ok: true, value: defaults[method] }) }
   }
 
-  const ls = new Map()
+  const ls = new Map(opts.seedLocalStorage || [])
   const context = vm.createContext({
     window: windowObj,
     document,
@@ -211,7 +220,7 @@ async function createFixture(extraHandlers = {}) {
   // 模拟宿主原生会话可用
   await windowObj.emit('message', { data: { __pb: true, v: 2, type: 'native-state', available: true, open: true, conversationId: 'c-1' }, source: parent, origin })
   await settle()
-  return { window: windowObj, document, toast, downloads, calls, messages, studyNotes, pb: windowObj.__pb, settle }
+  return { window: windowObj, document, toast, downloads, calls, messages, studyNotes, ls, pb: windowObj.__pb, settle }
 }
 
 let passed = 0
@@ -501,6 +510,451 @@ await check('Epic 2D：全库检索跳转、SVG 引文图谱区分入库状态�
   await f.document.querySelector('[data-export-template="slides"]').emit('click')
   await f.settle()
   assert.match(f.document.getElementById('academic-export-preview').value, /^# Export slides/)
+})
+
+await check('CSS: 悬停/聚焦段落解除 content-visibility paint 裁切，保证 .para-tools 完整可见', async () => {
+  const css = await readFile(new URL('../assets/app/style.css', import.meta.url), 'utf8')
+  assert.match(css, /\.para:hover,\s*\.para:focus-within,[\s\S]*?content-visibility:\s*visible;/)
+})
+
+await check('对照页与原文页来回切换保留各自上次滚动位置，切换新论文时重置到顶部', async () => {
+  const f = await createFixture()
+  await f.pb.openPaper('paper-a')
+  await f.settle()
+  // 对照页滚动到 680
+  const compare1 = f.document.querySelector('.compare-scroll')
+  assert.ok(compare1)
+  compare1.scrollTop = 680
+  await compare1.emit('scroll')
+  // 切到原文页并滚动到 1240
+  await f.document.querySelector('[data-tab="page"]').emit('click')
+  await f.settle()
+  const page1 = f.document.querySelector('.page-scroll')
+  assert.ok(page1)
+  page1.scrollTop = 1240
+  await page1.emit('scroll')
+  // 切回对照页：应恢复 680，而不是回顶 0
+  await f.document.querySelector('[data-tab="compare"]').emit('click')
+  await f.settle()
+  assert.equal(f.document.querySelector('.compare-scroll').scrollTop, 680)
+  // 再切回原文页：应恢复 1240，而不是回顶 0
+  await f.document.querySelector('[data-tab="page"]').emit('click')
+  await f.settle()
+  assert.equal(f.document.querySelector('.page-scroll').scrollTop, 1240)
+  // 在原文页主动滚回顶部 0，再往返切换也应忠实保持 0（不被旧值拉回 1240）
+  f.document.querySelector('.page-scroll').scrollTop = 0
+  await f.document.querySelector('[data-tab="compare"]').emit('click')
+  await f.settle()
+  assert.equal(f.document.querySelector('.compare-scroll').scrollTop, 680)
+  await f.document.querySelector('[data-tab="page"]').emit('click')
+  await f.settle()
+  assert.equal(f.document.querySelector('.page-scroll').scrollTop, 0)
+  // 打开另一篇论文：重置滚动位置到顶部
+  await f.document.querySelector('[data-tab="compare"]').emit('click')
+  await f.settle()
+  await f.pb.openPaper('paper-b')
+  await f.settle()
+  assert.equal(f.document.querySelector('.compare-scroll').scrollTop, 0)
+  assert.equal(f.pb.state.compareScrollTop, 0)
+  assert.equal(f.pb.state.pageScrollTop, 0)
+})
+
+await check('智能分类弹窗：生成规则+AI建议、支持逐篇编辑与勾选后批量落库并刷新侧栏', async () => {
+  const appliedBatches = []
+  let papersState = [
+    { id: 'paper-a', title: 'Attention Paper', pageCount: 6, status: 'reading', topics: [], tags: [] },
+    { id: 'paper-b', title: 'Graph RAG Paper', pageCount: 4, status: 'unread', topics: [], tags: [] },
+  ]
+  const f = await createFixture({
+    'library.list': async () => ({ items: structuredClone(papersState), topics: [] }),
+    'library.classify.suggest': async ({ scope, mode }) => ({
+      scope,
+      mode,
+      engine: 'hybrid',
+      model: 'mock/test',
+      llmError: '',
+      total: 2,
+      matched: 2,
+      existingTopics: [],
+      items: [
+        { id: 'paper-a', title: 'Attention Paper', currentTopics: [], currentTags: [], suggestedTopic: 'LLM 与智能体', suggestedTags: ['Transformer'], source: 'ai', confidence: 'high', reason: '核心架构论文', changed: true },
+        { id: 'paper-b', title: 'Graph RAG Paper', currentTopics: [], currentTags: [], suggestedTopic: '检索增强生成 (RAG)', suggestedTags: ['GraphRAG'], source: 'rule', confidence: 'high', reason: '命中 GraphRAG', changed: true },
+      ],
+    }),
+    'library.classify.apply': async ({ changes }) => {
+      appliedBatches.push(changes)
+      for (const ch of changes) {
+        const p = papersState.find((x) => x.id === ch.id)
+        if (p) {
+          p.topics = ch.topics || []
+          p.tags = ch.tags || []
+        }
+      }
+      return { updatedCount: changes.length, updated: changes.map((c) => ({ id: c.id, topics: c.topics, tags: c.tags })), skipped: [], failed: [], topics: [] }
+    },
+  })
+  await f.document.getElementById('open-auto-classify').emit('click')
+  await f.settle()
+  const modalRoot = f.document.getElementById('pb-modal-root')
+  assert.equal(modalRoot.hidden, false)
+  assert.match(modalRoot.textContent, /论文自动分类管理/)
+  assert.match(modalRoot.textContent, /AI \+ 规则混合/)
+  // 手动改第一篇的建议分类，并取消勾选第二篇
+  const topicInputA = modalRoot.querySelector('[data-classify-topic="paper-a"]')
+  assert.ok(topicInputA)
+  topicInputA.value = '自定义大模型架构'
+  await topicInputA.emit('input')
+  const rowBCheck = modalRoot.querySelector('[data-classify-row="paper-b"] input[type="checkbox"]')
+  assert.ok(rowBCheck)
+  rowBCheck.checked = false
+  await rowBCheck.emit('change')
+  await f.document.getElementById('classify-apply-btn').emit('click')
+  await f.settle()
+  assert.equal(appliedBatches.length, 1)
+  assert.deepEqual(appliedBatches[0], [{ id: 'paper-a', topics: ['自定义大模型架构'], tags: ['Transformer'] }])
+  assert.match(f.document.querySelector('.tree').textContent, /自定义大模型架构/)
+})
+
+await check('全局 UI 暗黑主题：ui-dark 挂载/取消、localStorage/ui.set 持久化、跟随系统与 CSS 零残留 var(--border)', async () => {
+  const css = await readFile(new URL('../assets/app/style.css', import.meta.url), 'utf8')
+  assert.equal(css.includes('var(--border)'), false, 'style.css 不得残留未定义的 var(--border)')
+  assert.match(css, /body\.ui-dark\s*\{[\s\S]*--bg:[\s\S]*--panel:[\s\S]*--bg-raised:[\s\S]*--line:/)
+  assert.match(css, /\.tree-toolbar button\s*\{[^}]*white-space:\s*nowrap;[^}]*flex-shrink:\s*0;/)
+  assert.match(css, /\.crop-caption-input\s*\{[^}]*flex:\s*1 1 120px;[^}]*max-width:\s*100%;/)
+
+  // 1) 默认浅色下点击顶栏一键切换 -> 挂载 ui-dark 并持久化到 localStorage，且与 PDF 深色独立
+  const f = await createFixture({}, { prefersDark: false })
+  assert.equal(f.document.body.classList.contains('ui-dark'), false)
+  assert.equal(f.document.body.classList.contains('pdf-dark'), false)
+
+  const toggleBtn = f.document.getElementById('ui-theme-toggle')
+  assert.ok(toggleBtn, '顶栏必须提供全局 UI 主题切换按钮')
+  await toggleBtn.emit('click')
+  await f.settle()
+  assert.equal(f.document.body.classList.contains('ui-dark'), true, '切换到深色后 body 必须挂载 ui-dark')
+  assert.equal(f.document.documentElement.classList.contains('ui-dark'), true)
+  assert.equal(f.document.body.classList.contains('pdf-dark'), false, '全局深色不得联动改写 PDF 反相开关')
+  assert.equal(f.ls.get('paper-workbench.uiTheme'), 'dark')
+
+  // 显式落盘到 ui.set 时必须携带 uiTheme
+  f.pb.saveSession({ uiTheme: f.pb.state.uiTheme })
+  await f.settle()
+  const uiSetCall = f.calls.findLast((c) => c.method === 'ui.set')
+  assert.equal(uiSetCall?.args?.state?.uiTheme, 'dark')
+
+  // 再点一次切回浅色 -> 移除 ui-dark 并挂载 ui-light
+  await f.document.getElementById('ui-theme-toggle').emit('click')
+  await f.settle()
+  assert.equal(f.document.body.classList.contains('ui-dark'), false)
+  assert.equal(f.document.body.classList.contains('ui-light'), true)
+  assert.equal(f.ls.get('paper-workbench.uiTheme'), 'light')
+
+  // 2) 重开时从 localStorage 恢复 dark
+  const fReopen = await createFixture({}, { prefersDark: false, seedLocalStorage: [['paper-workbench.uiTheme', 'dark']] })
+  assert.equal(fReopen.document.body.classList.contains('ui-dark'), true, '重启后应从 localStorage 自动恢复深色主题')
+
+  // 3) system 模式响应 prefers-color-scheme: dark
+  const fSysDark = await createFixture({}, { prefersDark: true, seedLocalStorage: [['paper-workbench.uiTheme', 'system']] })
+  assert.equal(fSysDark.document.body.classList.contains('ui-dark'), true, 'system 模式在系统深色下应自动挂载 ui-dark')
+  // 在设置中选择浅色应覆盖系统深色
+  fSysDark.pb.setUiTheme('light')
+  assert.equal(fSysDark.document.body.classList.contains('ui-dark'), false)
+  assert.equal(fSysDark.document.body.classList.contains('ui-light'), true)
+})
+
+await check('智能分类弹窗：source=none 不默认勾选；手动输入分类名原地同步 checkbox 与解锁应用按钮且不失焦', async () => {
+  const f = await createFixture({
+    'library.classify.suggest': async () => ({
+      scope: 'all',
+      mode: 'rules',
+      engine: 'rules',
+      model: '',
+      llmError: '',
+      total: 1,
+      matched: 0,
+      existingTopics: [],
+      items: [
+        {
+          id: 'paper-a',
+          title: 'Attention Paper',
+          currentTopics: ['AI', 'NLP'],
+          currentTags: [],
+          suggestedTopic: 'AI',
+          suggestedTags: [],
+          source: 'none',
+          confidence: 'none',
+          reason: '未命中规则',
+          changed: true,
+        },
+      ],
+    }),
+  })
+  await f.document.getElementById('open-auto-classify').emit('click')
+  await f.settle()
+
+  const modalRoot = f.document.getElementById('pb-modal-root')
+  const rowEl = modalRoot.querySelector('[data-classify-row="paper-a"]')
+  const rowCheck = rowEl.querySelector('input[type="checkbox"]')
+  const applyBtn = f.document.getElementById('classify-apply-btn')
+  const topicInput = modalRoot.querySelector('[data-classify-topic="paper-a"]')
+  assert.equal(rowCheck.checked, false, 'source === none 不得默认勾选')
+  assert.equal(rowEl.classList.contains('is-selected'), false)
+  assert.equal(applyBtn.disabled, true, '初始无勾选项时应用按钮必须禁用')
+  assert.equal(applyBtn.textContent, '应用已选（0 篇）')
+
+  // 手动输入分类名：不整弹窗重绘（同一 input 引用保留），且立即勾选行、更新全选与解锁应用按钮
+  topicInput.value = '手动专题'
+  await topicInput.emit('input')
+  assert.strictEqual(modalRoot.querySelector('[data-classify-topic="paper-a"]'), topicInput, 'oninput 不得重建输入框导致失焦')
+  assert.equal(rowCheck.checked, true, '输入非空分类名后应立即勾选行内 checkbox')
+  assert.equal(rowEl.classList.contains('is-selected'), true)
+  assert.equal(f.document.getElementById('classify-select-all').checked, true)
+  assert.equal(applyBtn.disabled, false, '输入非空分类名后必须立即解锁应用按钮')
+  assert.equal(applyBtn.textContent, '应用已选（1 篇）')
+})
+
+await check('P1-9 请求序号竞态守卫：runAutoClassify 与 citations.export 乱序响应丢弃旧请求，关闭弹窗作废在途响应', async () => {
+  const classifyPending = []
+  const citePending = []
+  const f = await createFixture({
+    'library.classify.suggest': async (args) =>
+      new Promise((resolve) => {
+        classifyPending.push({ args, resolve })
+      }),
+    'citations.export': async (args) =>
+      new Promise((resolve) => {
+        citePending.push({ args, resolve })
+      }),
+  })
+
+  // 1) 智能分类并发乱序：先发 slow(hybrid)，再发 fast(rules)；fast 先回，slow 后回必须被丢弃
+  await f.document.getElementById('open-auto-classify').emit('click')
+  await f.settle()
+  assert.equal(classifyPending.length, 1)
+  f.pb.state.classifyModal.mode = 'rules'
+  const secondRun = f.pb.runAutoClassify()
+  await f.settle()
+  assert.equal(classifyPending.length, 2)
+
+  classifyPending[1].resolve({
+    engine: 'rules',
+    items: [{ id: 'paper-b', title: 'New Winner', currentTopics: [], suggestedTopic: 'RAG', suggestedTags: [], source: 'rule', changed: true }],
+  })
+  await secondRun
+  await f.settle()
+  assert.equal(f.pb.state.classifyModal.engine, 'rules')
+  assert.equal(f.pb.state.classifyModal.items[0].topic, 'RAG')
+  assert.equal(f.pb.state.classifyModal.loading, false)
+
+  // 过期的第 1 个慢请求晚到 -> 必须被丢弃
+  classifyPending[0].resolve({
+    engine: 'ai',
+    items: [{ id: 'paper-a', title: 'Stale Loser', currentTopics: [], suggestedTopic: '旧覆盖', suggestedTags: [], source: 'ai', changed: true }],
+  })
+  await f.settle()
+  assert.equal(f.pb.state.classifyModal.engine, 'rules', '旧 classify 响应不得覆盖最新结果')
+  assert.equal(f.pb.state.classifyModal.items[0].topic, 'RAG')
+
+  // 关闭弹窗作废新的在途请求
+  const thirdRun = f.pb.runAutoClassify()
+  await f.settle()
+  assert.equal(classifyPending.length, 3)
+  await f.document.querySelector('#pb-modal-root button').emit('click') // 关闭按钮
+  await f.settle()
+  assert.equal(f.pb.state.classifyModal.open, false)
+  classifyPending[2].resolve({
+    engine: 'ai',
+    items: [{ id: 'paper-a', title: 'After Close', currentTopics: [], suggestedTopic: '关后写入', suggestedTags: [], source: 'ai', changed: true }],
+  })
+  await thirdRun
+  await f.settle()
+  assert.equal(f.pb.state.classifyModal.items[0].topic, 'RAG', '关闭弹窗后在途 classify 响应不得写回')
+
+  // 2) 引用导出切换格式乱序
+  await f.pb.openPaper('paper-a')
+  await f.settle()
+  await f.document.getElementById('open-citations-modal').emit('click')
+  await f.settle()
+  assert.equal(citePending.length, 1)
+  const modalRoot = f.document.getElementById('pb-modal-root')
+  await modalRoot.querySelectorAll('button').find((b) => b.textContent === 'APA 7th').emit('click')
+  await f.settle()
+  assert.equal(citePending.length, 2)
+  citePending[1].resolve({ format: 'apa', count: 1, text: 'APA-LATEST' })
+  await f.settle()
+  assert.equal(f.document.getElementById('citations-export-text').value, 'APA-LATEST')
+  citePending[0].resolve({ format: 'bibtex', count: 1, text: 'BIBTEX-STALE' })
+  await f.settle()
+  assert.equal(f.document.getElementById('citations-export-text').value, 'APA-LATEST', '旧 citations.export 响应不得覆盖最新格式')
+
+  // 3) 提示词槽位预览乱序响应丢弃 + P1-7 {{contextText}} 占位符提示检查
+  const previewPending = []
+  const fPrompts = await createFixture({
+    'settings.get': async () => ({ config: {}, dataRoot: '/tmp/pb' }),
+    'doctor.run': async () => ({ ok: true, checks: [] }),
+    'stats.usage': async () => ({ totals: { calls: 0, totalTokens: 0 } }),
+    'prompts.get': async () => ({
+      schemaVersion: 1,
+      config: { version: 1, preset: 'academic-default', glossary: [] },
+      presets: [{ id: 'academic-default', name: '学术精译' }],
+      slots: [],
+      targetLanguages: [{ code: 'zh', label: '简体中文' }],
+    }),
+    'prompts.preview': async (args) =>
+      new Promise((resolve) => {
+        previewPending.push({ args, resolve })
+      }),
+  })
+  fPrompts.pb.openSettings()
+  await fPrompts.settle()
+  fPrompts.pb.state.promptsUi.open = true
+  fPrompts.pb.renderModals()
+  await fPrompts.settle()
+  const settingsRoot = fPrompts.document.getElementById('pb-modal-root')
+  assert.match(settingsRoot.textContent, /\{\{text\}\}\s+\{\{contextText\}\}\s+\{\{targetLanguage\}\}/, 'P1-7 划词模板提示必须使用 {{contextText}}')
+  const previewBtns = settingsRoot.querySelectorAll('button').filter((b) => b.textContent === '实时预览')
+  assert.ok(previewBtns.length >= 2)
+  const prev1 = previewBtns[0].emit('click')
+  await fPrompts.settle()
+  const previewBtns2 = fPrompts.document.getElementById('pb-modal-root').querySelectorAll('button').filter((b) => b.textContent === '实时预览')
+  const prev2 = previewBtns2[1].emit('click')
+  await fPrompts.settle()
+  assert.equal(previewPending.length, 2)
+  previewPending[1].resolve({ slot: previewPending[1].args.slot, system: 'NEW-PREVIEW', user: 'U2' })
+  await prev2
+  await fPrompts.settle()
+  assert.equal(fPrompts.pb.state.promptsUi.previewResult?.system, 'NEW-PREVIEW')
+  previewPending[0].resolve({ slot: previewPending[0].args.slot, system: 'STALE-PREVIEW', user: 'U1' })
+  await prev1
+  await fPrompts.settle()
+  assert.equal(fPrompts.pb.state.promptsUi.previewResult?.system, 'NEW-PREVIEW', '旧 prompts.preview 响应不得覆盖最新槽位预览')
+})
+
+await check('P2-13 对照页按 data-key 锚定防漂移、pageScrollTop 跨会话持久化与双语弹窗切原文保位', async () => {
+  const f = await createFixture({
+    'zhpdf.status': async () => ({ exists: true, stale: false, pages: 6, writtenBlocks: 2, overflowBlocks: [], job: { status: 'done' } }),
+  })
+  await f.pb.openPaper('paper-a')
+  await f.settle()
+
+  // 模拟超深位（93728）时 p2(data-key="h2") 位于视口顶部 +12px，切往原文页再切回时 scrollTop 被 content-visibility 估高漂移到 54313
+  let simulatedDrift = false
+  const origRect = Element.prototype.getBoundingClientRect
+  Element.prototype.getBoundingClientRect = function () {
+    if (this.classList.contains('compare-scroll')) return { left: 0, top: 50, width: 500, height: 700, bottom: 750 }
+    if (this.getAttribute('data-key') === 'h1') {
+      const top = 50 + 200 - (this.closest('.compare-scroll')?.scrollTop || 0)
+      return { left: 0, top, width: 500, height: 80, bottom: top + 80 }
+    }
+    if (this.getAttribute('data-key') === 'h2') {
+      // h2 真实文档偏移 93740（当 scrollTop=93728 时相对视口 top 为 +12px）
+      const sc = this.closest('.compare-scroll')
+      const top = 50 + 93740 - (sc ? sc.scrollTop : 0)
+      return { left: 0, top, width: 500, height: 100, bottom: top + 100 }
+    }
+    return origRect.call(this)
+  }
+
+  try {
+    const compare1 = f.document.querySelector('.compare-scroll')
+    compare1.scrollTop = 93728
+    await compare1.emit('scroll')
+    assert.deepEqual({ ...f.pb.state.compareAnchor }, { key: 'h2', offset: 12 })
+
+    // 切往原文页并滚动到 1680，验证 saveSession 持久化 pageScrollTop
+    await f.document.querySelector('[data-tab="page"]').emit('click')
+    await f.settle()
+    const page1 = f.document.querySelector('.page-scroll')
+    page1.scrollTop = 1680
+    await page1.emit('scroll')
+    f.pb.saveSession()
+    await f.settle()
+    assert.equal(f.pb.loadSession().pageScrollTop, 1680, 'saveSession 必须持久化 pageScrollTop')
+
+    // 模拟切回对照页时纯像素 scrollTop 发生 content-visibility 估高漂移（93728 被截到 54313）
+    const origScrollDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')
+    simulatedDrift = true
+    let driftedOnce = false
+    Object.defineProperty(Element.prototype, 'scrollTop', {
+      configurable: true,
+      get() { return this._st ?? 0 },
+      set(v) {
+        if (simulatedDrift && !driftedOnce && this.classList?.contains('compare-scroll') && v === 93728) {
+          driftedOnce = true
+          this._st = 54313
+          return
+        }
+        this._st = v
+      },
+    })
+    try {
+      await f.document.querySelector('[data-tab="compare"]').emit('click')
+      await f.settle()
+      assert.equal(driftedOnce, true, '应触发模拟漂移')
+      assert.equal(f.document.querySelector('.compare-scroll').scrollTop, 93728, '按 data-key 锚定应把漂移的 scrollTop 精准校正回 93728')
+    } finally {
+      if (origScrollDesc) Object.defineProperty(Element.prototype, 'scrollTop', origScrollDesc)
+      else delete Element.prototype.scrollTop
+    }
+
+    // 双语弹窗「在原文页查看」走 switchTab('page')，不得丢失对照页滚动位
+    const compareBeforeModal = f.document.querySelector('.compare-scroll')
+    compareBeforeModal.scrollTop = 93728
+    f.pb.openZhPdfModal()
+    await f.settle()
+    const viewPageBtn = f.document.getElementById('pb-modal-root').querySelectorAll('button').find((b) => b.textContent === '在原文页查看')
+    assert.ok(viewPageBtn)
+    await viewPageBtn.emit('click')
+    await f.settle()
+    assert.equal(f.pb.state.tab, 'page')
+    assert.equal(f.pb.state.zhMode, true)
+    assert.equal(f.pb.state.compareScrollTop, 93728, '双语弹窗切原文页不得丢失对照页滚动位')
+
+    // 跨会话恢复 pageScrollTop
+    await f.pb.openPaper('paper-a', { session: { paperId: 'paper-a', tab: 'page', page: 2, pageScrollTop: 1680 } })
+    await f.settle()
+    assert.equal(f.pb.state.pageScrollTop, 1680)
+    assert.equal(f.document.querySelector('.page-scroll').scrollTop, 1680, 'openPaper(restore) 必须恢复 pageScrollTop')
+
+    // 切换新论文必须清空 compareAnchor
+    await f.pb.openPaper('paper-b')
+    await f.settle()
+    assert.equal(f.pb.state.compareAnchor, null, '切换新论文时必须清空 compareAnchor')
+  } finally {
+    Element.prototype.getBoundingClientRect = origRect
+  }
+})
+
+await check('P2-14 底部框选操作条向上定位避免越界遮挡，上部框选维持向下定位', async () => {
+  const f = await createFixture()
+  await f.pb.openPaper('paper-a')
+  await f.settle()
+  await f.document.querySelector('[data-tab="page"]').emit('click')
+  await f.settle()
+
+  // 1) 底部框选（clientY: 560..665 / height=700 => y0=0.80, y1=0.95 > 0.78）-> 向上定位 bottom
+  await f.document.getElementById('page-crop-explain').emit('click')
+  const overlayBottom = f.document.querySelector('.page-wrap[data-page="1"] .crop-overlay')
+  await overlayBottom.emit('pointerdown', { button: 0, clientX: 50, clientY: 560 })
+  await overlayBottom.emit('pointermove', { clientX: 250, clientY: 665 })
+  await overlayBottom.emit('pointerup', { clientX: 250, clientY: 665 })
+  await f.settle()
+  const bottomBar = f.document.querySelector('.crop-action-bar')
+  assert.ok(bottomBar, '底部框选后应出现操作条')
+  assert.ok(bottomBar.classList.contains('place-above'), 'y1 > 0.78 时操作条应带 place-above 类')
+  assert.equal(bottomBar.style.top, undefined, '向上定位时不应设置 top 向下越界')
+  assert.equal(bottomBar.style.bottom, '21.50%', 'bottom 应为 ((1 - 0.80) * 100 + 1.5)%')
+
+  // 2) 上部框选（clientY: 70..280 / height=700 => y0=0.10, y1=0.40 <= 0.78）-> 向下定位 top
+  await overlayBottom.emit('pointerdown', { button: 0, clientX: 50, clientY: 70 })
+  await overlayBottom.emit('pointermove', { clientX: 250, clientY: 280 })
+  await overlayBottom.emit('pointerup', { clientX: 250, clientY: 280 })
+  await f.settle()
+  const topBar = f.document.querySelector('.crop-action-bar')
+  assert.ok(topBar)
+  assert.equal(topBar.classList.contains('place-above'), false)
+  assert.equal(topBar.style.bottom, undefined)
+  assert.equal(topBar.style.top, '41.50%')
 })
 
 console.log('\nPASS ' + passed + ' / FAIL 0')

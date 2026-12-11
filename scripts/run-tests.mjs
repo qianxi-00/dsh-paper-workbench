@@ -80,6 +80,8 @@ export const SUITES = {
     { id: 'scripts/test-v2-wiring.mjs', runtime: 'node', args: ['scripts/test-v2-wiring.mjs'] },
     { id: 'scripts/test-v2-ui.mjs', runtime: 'node', args: ['scripts/test-v2-ui.mjs'] },
     { id: 'scripts/test-search-sources.mjs', runtime: 'node', args: ['scripts/test-search-sources.mjs'] },
+    { id: 'scripts/test-pubmed-recovery.mjs', runtime: 'node', args: ['scripts/test-pubmed-recovery.mjs'] },
+    { id: 'scripts/test-classify.mjs', runtime: 'node', args: ['scripts/test-classify.mjs'] },
   ],
   posttest: [
     { id: 'scripts/test-zhpdf-lifecycle.mjs', runtime: 'node', args: ['scripts/test-zhpdf-lifecycle.mjs'] },
