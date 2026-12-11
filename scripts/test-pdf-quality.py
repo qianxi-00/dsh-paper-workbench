@@ -3,10 +3,12 @@
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 
 import fitz
 
@@ -202,6 +204,175 @@ class PdfQuality(unittest.TestCase):
             doc.save(ref_pdf)
         res = self.command("text", ref_pdf, pages=[1, 2])
         self.assertGreater(len(res["pages"][1]["blocks"]), 0)
+
+    def test_figure_region_not_clipped_by_large_text_inside_diagram(self):
+        # 架构图内部的大字号符号（如 12.6pt 省略号）落在绘图簇内，不能被误当成正文行把图上半截切掉。
+        pdf = self.root / "diagram-large-label.pdf"
+        with fitz.open() as doc:
+            page = doc.new_page(width=600, height=800)
+            # 顶部正文（10pt），再下方是架构图（y=120..260），图内含 12.6pt 符号，图下是 Figure 4 图注
+            page.insert_text((60, 80), "Body paragraph above the diagram with standard ten point font size.", fontsize=10)
+            page.draw_rect(fitz.Rect(70, 120, 530, 260), color=(0.2, 0.2, 0.2), fill=(0.95, 0.95, 0.98), width=1.5)
+            page.draw_rect(fitz.Rect(100, 140, 220, 190), color=(0.1, 0.4, 0.8), width=1.0)
+            page.insert_text((250, 200), "...", fontsize=12.6)
+            page.insert_text((110, 240), "(a) Parallel", fontsize=8.5)
+            page.insert_text((70, 285), "Figure 4 | Two forms of task-level recursion across candidate harnesses.", fontsize=9.5)
+            page.insert_text((60, 340), "Body paragraph below the caption with standard ten point font size.", fontsize=10)
+            doc.save(pdf)
+        figs = self.command("figures", pdf)["figures"]
+        self.assertEqual(len(figs), 1, figs)
+        fig = figs[0]
+        # 完整图形上沿应在 120 附近（允许少量 padding），绝不能被 y=200 的 '...' 切到 190+
+        self.assertLess(fig["y"], 125.0, fig)
+        self.assertGreater(fig["y2"], 255.0, fig)
+        self.assertGreater(fig["y2"] - fig["y"], 130.0, fig)
+
+    @staticmethod
+    def _solid_png(width, height, rgb):
+        def chunk(tag, data):
+            return (struct.pack(">I", len(data)) + tag + data
+                    + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+        raw = (b"\x00" + bytes(rgb) * width) * height
+        return (b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw))
+                + chunk(b"IEND", b""))
+
+    def test_two_column_single_column_figure_extracted_within_column(self):
+        # 标准双栏论文：左栏放图+图注，右栏同高度连续正文（第 2 页反过来测试右栏单栏图）。
+        pdf = self.root / "two-col-single-figure.pdf"
+        with fitz.open() as doc:
+            # 第 1 页：左栏单栏图，右栏同高度满栏正文 + 小矢量装饰
+            p1 = doc.new_page(width=600, height=800)
+            for y in (95, 112, 129):
+                p1.insert_text((50, y), "Left column body text above the figure.", fontsize=10)
+            p1.draw_rect(fitz.Rect(55, 165, 275, 315), color=(0.15, 0.25, 0.55), fill=(0.94, 0.96, 1.0), width=1.2)
+            p1.draw_rect(fitz.Rect(85, 195, 245, 275), color=(0.2, 0.5, 0.3), width=1.0)
+            p1.insert_text((115, 240), "Encoder Block", fontsize=8.5)
+            p1.insert_text((55, 336), "Figure 1: Single-column diagram in left column.", fontsize=9.2)
+            for y in (368, 385, 402, 419):
+                p1.insert_text((50, y), "Left column body text below the caption.", fontsize=10)
+            for y in range(95, 440, 16):
+                p1.insert_text((325, y), "Right column continuous prose at same height.", fontsize=10)
+            # 右栏放一处小装饰线与小号标注，验证不会被并入左栏图的 band_ink
+            p1.draw_rect(fitz.Rect(340, 200, 520, 260), color=(0.7, 0.2, 0.2), width=1.0)
+            p1.insert_text((350, 235), "Right note", fontsize=8.0)
+
+            # 第 2 页：右栏单栏图，左栏同高度满栏正文
+            p2 = doc.new_page(width=600, height=800)
+            for y in range(95, 440, 16):
+                p2.insert_text((50, y), "Left column continuous prose at same height.", fontsize=10)
+            for y in (95, 112, 129):
+                p2.insert_text((325, y), "Right column body text above the figure.", fontsize=10)
+            p2.draw_rect(fitz.Rect(325, 165, 545, 315), color=(0.15, 0.25, 0.55), fill=(0.95, 0.98, 0.95), width=1.2)
+            p2.insert_text((385, 240), "Decoder Block", fontsize=8.5)
+            p2.insert_text((325, 336), "Figure 2: Single-column diagram in right column.", fontsize=9.2)
+            for y in (368, 385, 402, 419):
+                p2.insert_text((325, y), "Right column body text below the caption.", fontsize=10)
+            doc.save(pdf)
+
+        figs = self.command("figures", pdf)["figures"]
+        p1_figs = [f for f in figs if f["page"] == 1]
+        p2_figs = [f for f in figs if f["page"] == 2]
+        self.assertEqual(len(p1_figs), 1, figs)
+        f1 = p1_figs[0]
+        self.assertEqual(f1["label"], 1, f1)
+        self.assertIn("Single-column diagram in left column", f1["caption"] or "")
+        self.assertLessEqual(f1["y"], 170.0, f1)
+        self.assertGreaterEqual(f1["y2"], 310.0, f1)
+        self.assertGreaterEqual(f1["x"], 24.0, f1)
+        self.assertLessEqual(f1["x2"], 300.0, f1)
+
+        self.assertEqual(len(p2_figs), 1, figs)
+        f2 = p2_figs[0]
+        self.assertEqual(f2["label"], 2, f2)
+        self.assertIn("Single-column diagram in right column", f2["caption"] or "")
+        self.assertLessEqual(f2["y"], 170.0, f2)
+        self.assertGreaterEqual(f2["y2"], 310.0, f2)
+        self.assertGreaterEqual(f2["x"], 300.0, f2)
+        self.assertLessEqual(f2["x2"], 576.0, f2)
+
+    def test_rotated_page_bitmaps_not_lost_or_duplicated(self):
+        # 90° 与 270° 旋转页含位图：分别验证无图注位图不裁空丢失、有图注位图不重复且渲染坐标准确。
+        red_png = self._solid_png(180, 120, (255, 0, 0))
+        cases = [
+            # (rotation, captionless_expected_rendered_box, captioned_expected_rendered_box)
+            (90, (60.0, 80.0, 180.0, 260.0), (580.0, 80.0, 700.0, 260.0)),
+            (270, (620.0, 340.0, 740.0, 520.0), (100.0, 340.0, 220.0, 520.0)),
+        ]
+        for rotation, exp_bare, exp_cap in cases:
+            with self.subTest(rotation=rotation, mode="captionless"):
+                pdf = self.root / f"rot-{rotation}-bare.pdf"
+                with fitz.open() as doc:
+                    page = doc.new_page(width=600, height=800)
+                    # 放在原生下半页（y=620..740 > 600），未转渲染坐标时会被 & page.rect 裁空
+                    page.insert_image(fitz.Rect(80, 620, 260, 740), stream=red_png)
+                    page.set_rotation(rotation)
+                    doc.save(pdf)
+                figs = self.command("figures", pdf)["figures"]
+                self.assertEqual(len(figs), 1, figs)
+                fig = figs[0]
+                self.assertAlmostEqual(fig["x"], exp_bare[0], delta=2.0)
+                self.assertAlmostEqual(fig["y"], exp_bare[1], delta=2.0)
+                self.assertAlmostEqual(fig["x2"], exp_bare[2], delta=2.0)
+                self.assertAlmostEqual(fig["y2"], exp_bare[3], delta=2.0)
+                out_png = self.root / f"rot-{rotation}-bare.png"
+                self.command("render", pdf, page=1, scale=1,
+                             clip=[fig["x"], fig["y"], fig["width"], fig["height"]], out=str(out_png))
+                pix = fitz.Pixmap(str(out_png))
+                self.assertEqual(pix.pixel(pix.width // 2, pix.height // 2), (255, 0, 0))
+
+            with self.subTest(rotation=rotation, mode="captioned"):
+                pdf = self.root / f"rot-{rotation}-cap.pdf"
+                with fitz.open() as doc:
+                    page = doc.new_page(width=600, height=800)
+                    page.insert_text((60, 65), "Introductory body paragraph above the bitmap figure.", fontsize=10)
+                    page.insert_image(fitz.Rect(80, 100, 260, 220), stream=red_png)
+                    page.insert_text((80, 244), "Figure 2: Rotated bitmap figure with caption.", fontsize=9.5)
+                    page.insert_text((60, 300), "Body paragraph below the rotated bitmap caption.", fontsize=10)
+                    page.set_rotation(rotation)
+                    doc.save(pdf)
+                figs = self.command("figures", pdf)["figures"]
+                self.assertEqual(len(figs), 1, figs)
+                fig = figs[0]
+                self.assertEqual(fig["label"], 2, fig)
+                self.assertIn("Rotated bitmap figure", fig["caption"] or "")
+                self.assertGreaterEqual(fig["x"], 0.0)
+                self.assertGreaterEqual(fig["y"], 0.0)
+                self.assertLessEqual(fig["x2"], 800.0)
+                self.assertLessEqual(fig["y2"], 600.0)
+                # 渲染坐标应完整覆盖转换后的位图框
+                self.assertLessEqual(fig["x"], exp_cap[0] + 2.0, fig)
+                self.assertLessEqual(fig["y"], exp_cap[1] + 2.0, fig)
+                self.assertGreaterEqual(fig["x2"], exp_cap[2] - 2.0, fig)
+                self.assertGreaterEqual(fig["y2"], exp_cap[3] - 2.0, fig)
+                out_png = self.root / f"rot-{rotation}-cap.png"
+                self.command("render", pdf, page=1, scale=1,
+                             clip=[fig["x"], fig["y"], fig["width"], fig["height"]], out=str(out_png))
+                pix = fitz.Pixmap(str(out_png))
+                self.assertEqual(pix.pixel(pix.width // 2, pix.height // 2), (255, 0, 0))
+
+            with self.subTest(rotation=rotation, mode="fallback-caption-match"):
+                # 构造 _figure_regions 上下带均被正文夹死 (<36pt) 但图注紧邻位图侧边的旋转页，
+                # 验证 cmd_figures 兜底 _rect_gap 使用渲染坐标正确配对图注。
+                pdf = self.root / f"rot-{rotation}-fallback.pdf"
+                with fitz.open() as doc:
+                    page = doc.new_page(width=600, height=800)
+                    page.insert_image(fitz.Rect(80, 620, 260, 740), stream=red_png)
+                    page.insert_text((266, 652), "Upper body text tight above side caption.", fontsize=10)
+                    page.insert_text((266, 678), "Figure 3: Side caption on rotated page.", fontsize=9.5)
+                    page.insert_text((266, 704), "Lower body text tight below side caption.", fontsize=10)
+                    page.set_rotation(rotation)
+                    doc.save(pdf)
+                figs = self.command("figures", pdf)["figures"]
+                self.assertEqual(len(figs), 1, figs)
+                fig = figs[0]
+                self.assertEqual(fig["label"], 3, fig)
+                self.assertIn("Side caption on rotated page", fig["caption"] or "")
+                self.assertAlmostEqual(fig["x"], exp_bare[0], delta=2.0)
+                self.assertAlmostEqual(fig["y"], exp_bare[1], delta=2.0)
+                self.assertAlmostEqual(fig["x2"], exp_bare[2], delta=2.0)
+                self.assertAlmostEqual(fig["y2"], exp_bare[3], delta=2.0)
 
 
 if __name__ == "__main__":

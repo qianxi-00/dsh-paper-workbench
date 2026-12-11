@@ -32,6 +32,7 @@ const ctx = {
 host.apply(ctx)
 assert.equal(route.kind, 'prefix')
 assert.equal(route.path, '/paper-workbench')
+assert.equal(route.auth, 'required')
 const server = http.createServer((req, res) => {
   Promise.resolve(route.handler(req, res)).catch(error => {
     res.writeHead(500)
@@ -163,6 +164,34 @@ try {
       const head = await request('/app', 'HEAD', headers)
       assert.equal(head.status, 200)
       assert.equal(await head.text(), '')
+    })
+    await t.test('DSH 0.2.3+ connection.admit 鉴权契约（放行 Peer、401/403/503 拒绝与异常 fail-closed）', async () => {
+      connection = {
+        admit(req) {
+          assert.equal(this, connection)
+          if (req.headers.cookie === 'fixture=peer') return { peer: { id: 'peer-1' } }
+          if (req.headers.cookie === 'fixture=forbidden') return { rejection: 403 }
+          return { rejection: 401 }
+        },
+      }
+      assert.equal((await request('/app', 'GET', { cookie: 'fixture=peer' })).status, 200)
+      assert.equal((await request('/api/library.list', 'POST', { cookie: 'fixture=peer' })).status, 200)
+      assert.equal((await request('/app', 'GET')).status, 401)
+      assert.equal((await request('/api/library.list', 'POST', { cookie: 'fixture=forbidden' })).status, 403)
+      for (const [name, bad] of [
+        ['admit 抛错', { admit() { throw new Error('admit-secret') } }],
+        ['admit 返回 null', { admit: () => null }],
+        ['admit 返回空对象', { admit: () => ({}) }],
+        ['admit 返回 peer=null', { admit: () => ({ peer: null }) }],
+        ['admit 返回 503', { admit: () => ({ rejection: 503 }) }],
+        ['admit 同时含 peer 与 rejection', { admit: () => ({ peer: { id: 'p' }, rejection: 401 }) }],
+      ]) {
+        connection = bad
+        const res = await request('/app', 'GET')
+        const expected = name === 'admit 同时含 peer 与 rejection' ? 401 : 503
+        assert.equal(res.status, expected, name)
+        assert.ok(!(await res.text()).includes('admit-secret'))
+      }
     })
   })
 } finally {

@@ -79,7 +79,7 @@ class Element {
   getBoundingClientRect() { return { left: 30, top: 80 } }
 }
 
-async function fixture(search = '?embed=1&native=1', transport = async () => undefined) {
+async function fixture(search = '?embed=1&native=1', transport = async () => undefined, seed = []) {
   const downloads = [], blobs = new Map()
   class DownloadURL extends URL {
     static createObjectURL(blob) { const url = 'blob:fixture-' + blobs.size; blobs.set(url, blob); return url }
@@ -98,7 +98,8 @@ async function fixture(search = '?embed=1&native=1', transport = async () => und
   const location = new URL('/paper-workbench/app' + search, origin)
   let selection = null
   const window = Object.assign(new Element('window'), { parent, location, innerWidth: 1200, crypto: { randomUUID: () => 'request-' + (messages.length + 1) }, getSelection: () => selection, confirm: () => true })
-  const values = new Map()
+  const values = new Map(seed), timers = new Map()
+  let nextTimer = 1
   const fetch = async (url, init = {}) => {
     const args = init.body ? JSON.parse(init.body) : {}; requests.push({ url, args })
     const intercepted = await transport(url, init)
@@ -121,14 +122,16 @@ async function fixture(search = '?embed=1&native=1', transport = async () => und
   const context = vm.createContext({ window, document, location, Node: Element, Element, URL: DownloadURL, Blob, URLSearchParams, AbortController, TextDecoder,
     crypto: window.crypto, navigator: { clipboard: { writeText: async () => {} } }, fetch,
     localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
-    setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
+    setTimeout: (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id },
+    clearTimeout: id => timers.delete(id), setInterval: () => 1, clearInterval() {},
     console: { ...console, error: (...args) => errors.push(args) },
     IntersectionObserver: class { constructor(callback, options) { this.callback = callback; this.options = options; this.nodes = []; observers.push(this) } observe(node) { this.nodes.push(node) } disconnect() {} },
   })
   vm.runInContext(source, context, { filename: 'assets/app/app.js' })
   const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); assert.deepEqual(errors, [], 'application boot should succeed') }
   await settle()
-  return { window, document, app, toast, messages, requests, observers, downloads, api: window.__pb, settle,
+  return { window, document, app, toast, messages, requests, observers, downloads, values, api: window.__pb, settle,
+    async flushSave() { for (const [id, timer] of [...timers]) if (timer.ms === 400) { timers.delete(id); timer.fn() } await settle() },
     async receive(data, extra = {}) { await window.emit('message', { data: { __pb: true, v: 2, ...data }, source: parent, origin, ...extra }); await settle() },
     async open(id = paper.id) { await window.__pb.openPaper(id); await settle() },
     button(text) { const node = document.querySelectorAll('button').find(node => node.textContent === text); assert.ok(node, 'button: ' + text); return node },
@@ -148,6 +151,102 @@ async function check(name, run) {
 const chatReply = value => ({ ok: true, json: async () => ({ ok: true, value }) })
 const chatStream = () => ({ ok: true, headers: { get: () => 'text/event-stream' },
   body: { getReader: () => ({ read: async () => ({ done: true }) }) } })
+
+// Search the real application through input/Enter; only the RPC response order is controlled.
+async function searchFixture() {
+  const pending = []
+  const f = await fixture('?embed=1&native=1', async (url, init = {}) => {
+    if (!url.endsWith('/api/search.doc')) return
+    return new Promise((resolve, reject) => pending.push({ args: JSON.parse(init.body), resolve, reject }))
+  })
+  await f.open()
+  await f.button('🔍').emit('click')
+  const submit = async query => {
+    const input = f.document.getElementById('search-input')
+    input.value = query
+    await input.emit('input')
+    await input.emit('keydown', { key: 'Enter' })
+    await f.settle()
+  }
+  const complete = async (index, outcome = 'second') => {
+    if (outcome === 'failure') pending[index].reject(new Error('search failure ' + index))
+    else pending[index].resolve(chatReply({ hits: outcome === 'empty' ? [] : [{
+      kind: 'paragraph', key: outcome === 'first' ? 'hash-one' : 'hash-two', page: outcome === 'first' ? 1 : 3,
+      text: outcome === 'first' ? doc.paragraphs[0].text : doc.paragraphs[1].text, at: 0,
+    }] }))
+    await f.settle()
+  }
+  return { ...f, pending, submit, complete }
+}
+
+for (const staleOutcome of ['first', 'failure']) {
+  for (const action of ['newer success', 'newer failure', 'clear', 'newer pending', 'switch paper', 'ABA']) {
+    await check('search ' + action + ' rejects stale ' + staleOutcome + ' result/error/busy/render/navigation', async () => {
+      const f = await searchFixture()
+      await f.submit('First')
+      assert.equal(f.pending[0].args.query, 'First')
+      if (action.startsWith('newer')) {
+        await f.submit('Second')
+        assert.equal(f.pending[1].args.query, 'Second')
+        if (action === 'newer success') {
+          await f.complete(1)
+          assert.equal(f.api.state.search.hits[0].key, 'hash-two')
+          assert.ok(f.document.getElementById('para-p2').classList.contains('flash'))
+        }
+        if (action === 'newer failure') {
+          await f.complete(1, 'failure')
+          assert.equal(f.api.state.search.error, 'search failure 1')
+        }
+      } else if (action === 'clear') {
+        await f.submit('')
+        assert.equal(f.pending.length, 1, 'empty query sends no RPC')
+        assert.equal(f.api.state.search.busy, false, 'clear ends the pending search state')
+        assert.equal(f.api.state.search.active, 0)
+        assert.equal(f.api.state.search.hits.length, 0)
+      } else {
+        await f.open(other.id)
+        if (action === 'ABA') await f.open(paper.id)
+      }
+      const before = JSON.stringify(f.api.state.search)
+      const rendered = f.app.children[0]
+      const paragraph = f.document.getElementById('para-p1')
+      await f.complete(0, staleOutcome)
+      assert.equal(JSON.stringify(f.api.state.search), before, 'stale completion leaves current search intact')
+      assert.equal(f.app.children[0], rendered, 'stale completion does not repaint')
+      assert.equal(paragraph.scrolled, undefined, 'stale completion never navigates to the old paragraph')
+      assert.equal(paragraph.classList.contains('flash'), false)
+      if (action === 'newer pending') {
+        assert.equal(f.api.state.search.busy, true, 'old completion cannot end newer busy')
+        await f.complete(1)
+        assert.equal(f.api.state.search.busy, false)
+        assert.equal(f.api.state.search.hits[0].key, 'hash-two')
+      }
+    })
+  }
+}
+
+await check('search normal success, no hits, current error and recovery remain usable', async () => {
+  const f = await searchFixture()
+  await f.submit('First')
+  await f.complete(0, 'first')
+  assert.equal(f.api.state.search.hits[0].key, 'hash-one')
+  assert.equal(f.api.state.search.busy, false)
+  assert.ok(f.document.getElementById('para-p1').scrolled)
+  await f.submit('absent')
+  await f.complete(1, 'empty')
+  assert.equal(f.api.state.search.hits.length, 0)
+  assert.equal(f.api.state.search.error, '没有命中')
+  await f.submit('failed')
+  await f.complete(2, 'failure')
+  assert.equal(f.api.state.search.error, 'search failure 2')
+  assert.equal(f.api.state.search.busy, false)
+  await f.submit('Second')
+  await f.complete(3)
+  assert.equal(f.api.state.search.error, '')
+  assert.equal(f.api.state.search.hits[0].key, 'hash-two')
+  assert.ok(f.document.getElementById('para-p2').scrolled)
+})
+
 const chatKeys = [
   { name: 'composing Enter', key: 'Enter', isComposing: true, keyCode: 13, composing: true },
   { name: 'composing Enter 229', key: 'Enter', isComposing: true, keyCode: 229, composing: true },
@@ -679,6 +778,120 @@ const { closeDb } = await import('../lib/db.js')
 const { childEnvironment } = await import('./loop/env.mjs')
 const annotationApi = createApi()
 const response = value => ({ ok: true, json: async () => ({ ok: true, value }) })
+
+// Real boot, buttons, ui RPC and disk; only browser storage and document APIs are doubled.
+const preferenceKeys = Object.fromEntries([...source.matchAll(/const (SESSION|AI|LAYOUT|TREE|DARK)_KEY = '([^']+)'/g)].map(m => [m[1], m[2]]))
+async function preferenceFixture(seed = [], remote = 'normal') {
+  let pending = 0
+  const f = await fixture(undefined, async (url, init = {}) => {
+    const method = url.split('/api/')[1]
+    if (!['ui.get', 'ui.set'].includes(method)) return
+    pending++
+    try {
+      if (method === 'ui.get' && remote === 'failure') throw new Error('synthetic remote unavailable')
+      if (method === 'ui.get' && remote === 'missing') return response({ state: {} })
+      return response(await annotationApi[method](init.body ? JSON.parse(init.body) : {}))
+    } finally { pending-- }
+  }, seed)
+  const drain = async () => {
+    for (let i = 0; i < 1000; i++) {
+      await f.settle()
+      if (!pending && f.api.state.current && !f.api.state.busy && !f.api.state.docBusy) {
+        await f.settle()
+        if (!pending) return
+      }
+      await new Promise(resolve => setTimeout(resolve, 1))
+    }
+    throw new Error('preference boot/save did not drain')
+  }
+  await drain()
+  return { ...f, drain }
+}
+const readModes = [
+  ['原文', { translateOn: false, onlyZh: false, hideZh: true, sideBySide: false }],
+  ['双语', { translateOn: false, onlyZh: false, hideZh: false, sideBySide: false }],
+  ['只看译文', { translateOn: false, onlyZh: true, hideZh: false, sideBySide: false }],
+  ['并排', { translateOn: false, onlyZh: false, hideZh: false, sideBySide: true }],
+]
+for (const [label, want] of readModes) {
+  await check('newer remote ' + label + ' wins over stale origin keys through DOM, autosave and reopen', async () => {
+    await annotationApi['ui.set']({ state: { paperId: 'paper-a', tab: 'compare', readerAi: readModes[1][1] } })
+    const a = await preferenceFixture()
+    await a.button(label === '原文' ? '只看译文' : '原文').emit('click')
+    await a.flushSave(); await a.drain()
+    const oldSeed = [...a.values]
+    const oldSession = JSON.parse(a.values.get(preferenceKeys.SESSION))
+    await new Promise(resolve => setTimeout(resolve, 3))
+    const b = await preferenceFixture()
+    await b.open('paper-b')
+    await b.button(label).emit('click')
+    await b.flushSave(); await b.drain()
+    const remoteBefore = (await annotationApi['ui.get']()).state
+    assert.ok(remoteBefore.updatedAt > oldSession.at)
+    assert.deepEqual(remoteBefore.readerAi, want, 'actual mode button saves expected flags')
+    const restored = await preferenceFixture(oldSeed)
+    assert.equal(restored.api.state.current.meta.id, 'paper-b')
+    assert.deepEqual({ ...restored.api.state.ai }, want)
+    assert.equal(restored.button(label).getAttribute('aria-checked'), 'true')
+    const compare = restored.document.querySelector('.compare')
+    assert.equal(compare.classList.contains('only-zh'), want.onlyZh)
+    assert.equal(compare.classList.contains('show-zh'), !want.hideZh)
+    assert.equal(compare.classList.contains('side-by-side'), want.sideBySide)
+    assert.deepEqual((await annotationApi['ui.get']()).state.readerAi, want, 'boot autosave cannot restore stale flags')
+    assert.deepEqual(JSON.parse(restored.values.get(preferenceKeys.AI)), want, 'dedicated cache is refreshed')
+    assert.deepEqual(JSON.parse(restored.values.get(preferenceKeys.SESSION)).readerAi, want)
+    const reopened = await preferenceFixture([...restored.values])
+    assert.deepEqual({ ...reopened.api.state.ai }, want)
+    assert.equal(reopened.button(label).getAttribute('aria-checked'), 'true')
+    const cold = spawnSync(process.execPath, ['--input-type=module', '-e',
+      `import {createApi} from ${JSON.stringify(new URL('../lib/index.js', import.meta.url).href)};console.log(JSON.stringify((await createApi()['ui.get']()).state))`],
+    { env: { ...process.env, DSH_PAPER_WORKBENCH_DATA: dataRoot }, encoding: 'utf8', windowsHide: true, timeout: 15000 })
+    assert.equal(cold.status, 0, cold.stderr || cold.error?.message)
+    assert.deepEqual(JSON.parse(cold.stdout).readerAi, want)
+  })
+}
+for (const remote of ['older', 'missing', 'failure', 'empty-local']) {
+  await check('preference source fallback: ' + remote, async () => {
+    await annotationApi['ui.set']({ state: { paperId: 'paper-a', tab: 'compare' } })
+    const a = await preferenceFixture()
+    await a.button('并排').emit('click'); await a.flushSave(); await a.drain()
+    const seed = [...a.values]
+    const session = JSON.parse(seed.find(([key]) => key === preferenceKeys.SESSION)[1])
+    session.at = '2099-01-01T00:00:00.000Z'
+    seed.find(([key]) => key === preferenceKeys.SESSION)[1] = JSON.stringify(session)
+    await annotationApi['ui.set']({ state: { paperId: 'paper-b', readerAi: readModes[2][1] } })
+    const f = await preferenceFixture(remote === 'empty-local' ? [] : seed, remote)
+    assert.equal(f.api.state.current.meta.id, remote === 'empty-local' ? 'paper-b' : 'paper-a')
+    assert.deepEqual({ ...f.api.state.ai }, remote === 'empty-local' ? readModes[2][1] : readModes[3][1])
+    assert.equal(f.button(remote === 'empty-local' ? '只看译文' : '并排').getAttribute('aria-checked'), 'true')
+  })
+}
+await check('newer remote layout, tree and dark override old dedicated caches and stay normalized', async () => {
+  const layout = { side: 300, outline: 240, chat: 500, sideOpen: true, outlineOpen: false, chatOpen: false }
+  const seed = [
+    [preferenceKeys.SESSION, JSON.stringify({ paperId: 'paper-a', at: '2000-01-01T00:00:00.000Z' })],
+    [preferenceKeys.LAYOUT, JSON.stringify({ ...layout, side: 220, outlineOpen: true })],
+    [preferenceKeys.TREE, JSON.stringify(['old-topic'])], [preferenceKeys.DARK, '0'],
+  ]
+  await annotationApi['ui.set']({ state: { paperId: 'paper-b', layout, expanded: ['new-topic'], dark: 2 } })
+  const f = await preferenceFixture(seed)
+  assert.deepEqual({ ...f.api.state.layout }, layout)
+  assert.deepEqual([...f.api.state.expanded], ['new-topic'])
+  assert.equal(f.api.state.dark, 2)
+  assert.ok(f.document.body.classList.contains('pdf-dark-strong'))
+  assert.deepEqual(JSON.parse(f.values.get(preferenceKeys.LAYOUT)), layout)
+  assert.deepEqual(JSON.parse(f.values.get(preferenceKeys.TREE)), ['new-topic'])
+  assert.equal(f.values.get(preferenceKeys.DARK), '2')
+  const state = (await annotationApi['ui.get']()).state
+  assert.deepEqual(state.layout, layout)
+  assert.deepEqual(state.expanded, ['new-topic'])
+  assert.equal(state.dark, 2)
+  await assert.rejects(annotationApi['ui.set']({}), /缺少 state/)
+  await annotationApi['ui.set']({ state: { readerAi: { onlyZh: 'true', hideZh: null, sideBySide: 1, unknown: true }, dark: 3 } })
+  const normalized = (await annotationApi['ui.get']()).state
+  assert.deepEqual(normalized.readerAi, state.readerAi)
+  assert.equal(normalized.dark, 2)
+})
 const annotation = (id, paragraphKey, quote, note) => ({ id, paragraphKey, quote, note, kind: 'comment', target: 'orig', startOffset: 0, endOffset: quote.length, page: 1 })
 const annA = annotation('ann-a', 'hash-one', 'First', 'A private note')
 const annB = annotation('ann-b', 'hash-b-unrelated', 'Unrelated', 'B original note')
@@ -1031,18 +1244,23 @@ try {
     })
   }
   // fingerprint: reader-pdf-cross-page-highlight-normalized-to-start-page
-  for (const scenario of ['forward', 'backward', 'collapsed-forward', 'collapsed-backward', 'changed-selection', 'single', 'bottom', 'tiny-edge', 'outside']) {
+  for (const scenario of ['forward', 'backward', 'collapsed-forward', 'collapsed-backward', 'changed-selection', 'single', 'save-failure', 'bottom', 'tiny-edge', 'outside']) {
     await check(`original-page highlight geometry and real persistence: ${scenario}`, async () => {
       const existing = { page: 2, text: 'Existing highlight', note: 'Keep this note', color: 'yellow', rects: [{ x: .2, y: .2, w: .3, h: .02 }] }
       await annotationApi['notes.save']({ id: paper.id, highlights: [existing] })
       const before = JSON.stringify(await annotationApi['notes.get']({ id: paper.id }))
-      const cross = !['single', 'bottom', 'tiny-edge', 'outside'].includes(scenario)
+      const saveFailure = scenario === 'save-failure'
+      const cross = !['single', 'save-failure', 'bottom', 'tiny-edge', 'outside'].includes(scenario)
       let writes = 0, prompts = 0
       const pendingSaves = []
       const f = await fixture(undefined, async (url, init = {}) => {
         const method = String(url).split('/api/')[1], args = init.body ? JSON.parse(init.body) : {}
         if (method === 'library.get') return response({ meta: { ...paper, hasText: true }, notes: await annotationApi['notes.get']({ id: args.id }) })
-        if (method === 'notes.save') { writes++; const pending = annotationApi[method](args); pendingSaves.push(pending); return response(await pending) }
+        if (method === 'notes.save') {
+          writes++
+          if (saveFailure) return { ok: true, json: async () => ({ ok: false, error: 'SYNTHETIC_NOTES_SAVE_FAILURE' }) }
+          const pending = annotationApi[method](args); pendingSaves.push(pending); return response(await pending)
+        }
       })
       f.window.prompt = () => { prompts++; return 'New selection note' }
       await f.open()
@@ -1084,14 +1302,22 @@ try {
         assert.equal(JSON.stringify(saved), before, 'rejection leaves existing notes byte-equivalent')
       } else {
         assert.equal(writes, 1); assert.equal(prompts, 1)
-        assert.equal(f.requests.findLast(r => r.url.endsWith('/notes.save')).args.highlights.length, 2, 'UI submits old and new highlights')
-        assert.equal(saved.highlights.length, 2)
-        assert.equal(saved.highlights[1].text, text)
-        assert.equal(saved.highlights[1].note, 'New selection note')
-        assert.equal(saved.highlights[1].page, 1)
-        assert.equal(saved.highlights[1].rects[0].y, (top - 100) / 800)
-        assert.match(f.toast.textContent, /已保存高亮/)
-        assert.equal(f.document.querySelector('.page-wrap[data-page="1"]').querySelectorAll('.hl').length, 1)
+        const submitted = f.requests.findLast(r => r.url.endsWith('/notes.save')).args.highlights
+        assert.equal(submitted.length, 2, 'UI submits old and new highlights')
+        assert.equal(submitted[1].text, text)
+        assert.equal(submitted[1].note, 'New selection note')
+        assert.equal(submitted[1].page, 1)
+        assert.equal(submitted[1].rects[0].y, (top - 100) / 800)
+        if (saveFailure) {
+          assert.match(f.toast.textContent, /保存笔记失败.*SYNTHETIC_NOTES_SAVE_FAILURE/)
+          assert.doesNotMatch(f.toast.textContent, /已保存高亮/)
+          assert.deepEqual(JSON.parse(JSON.stringify(f.api.state.current.notes.highlights)), [existing], 'failed highlight is not published locally')
+        } else {
+          assert.equal(saved.highlights.length, 2)
+          assert.deepEqual(saved.highlights[1], submitted[1])
+          assert.match(f.toast.textContent, /已保存高亮/)
+        }
+        assert.equal(f.document.querySelector('.page-wrap[data-page="1"]').querySelectorAll('.hl').length, saveFailure ? 0 : 1)
       }
       assert.deepEqual(saved.highlights[0], existing)
       assert.ok(saved.highlights.every(h => h.rects.every(r => Number.isFinite(r.x + r.y + r.w + r.h) && r.x >= 0 && r.y >= 0 && r.x < 1 && r.y < 1 && r.w > 0 && r.h > 0 && r.x + r.w <= 1 && r.y + r.h <= 1)))
@@ -1105,7 +1331,7 @@ try {
       assert.deepEqual(JSON.parse(restart.stdout), saved)
       await f.open(); await f.document.querySelector('[data-tab="page"]').emit('click'); await f.settle()
       assert.equal(f.document.querySelector('.page-wrap[data-page="2"]').querySelectorAll('.hl').length, 1, 'existing highlighter survives reopen')
-      assert.equal(f.document.querySelector('.page-wrap[data-page="1"]').querySelectorAll('.hl').length, cross || scenario === 'outside' ? 0 : 1)
+      assert.equal(f.document.querySelector('.page-wrap[data-page="1"]').querySelectorAll('.hl').length, cross || scenario === 'outside' || saveFailure ? 0 : 1)
     })
   }
   // fingerprint: reader-annotation-content-hash-conflates-distinct-occurrences

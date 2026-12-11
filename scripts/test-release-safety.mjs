@@ -2,12 +2,14 @@
 // 仅使用临时 DSH_HOME、真实 tar 包和本地命令桩；绝不访问网络或真实文献库。
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync } from 'node:crypto'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, chmodSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 
+// Native named lists declare their count; each row has a stable native ID.
+const nativeList = (field, rows) => ({ total_count: rows.length, [field]: rows.map((row, i) => ({ id: i + 1, ...row })) })
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const temp = mkdtempSync(path.join(os.tmpdir(), 'pb-release-safety-'))
 process.env.DSH_PAPER_WORKBENCH_DATA = path.join(temp, 'data')
@@ -31,6 +33,36 @@ function run(bin, args, cwd, env = {}) {
   const result = spawnSync(bin, args, { cwd, env: { ...process.env, ...env }, encoding: 'utf8', timeout: 30000 })
   if (result.error) throw result.error
   return { ...result, output: result.stdout + result.stderr }
+}
+function runAsync(bin, args, cwd, env = {}) {
+  return new Promise((resolve, reject) => {
+    let stdout = ''
+    let stderr = ''
+    const child = spawn(bin, args, { cwd, env: { ...process.env, ...env }, windowsHide: true })
+    const timer = setTimeout(() => { try { child.kill() } catch {} }, 30000)
+    child.stdout?.setEncoding('utf8')
+    child.stderr?.setEncoding('utf8')
+    child.stdout?.on('data', chunk => { stdout += chunk })
+    child.stderr?.on('data', chunk => { stderr += chunk })
+    child.on('error', err => { clearTimeout(timer); reject(err) })
+    child.on('close', status => { clearTimeout(timer); resolve({ status, stdout, stderr, output: stdout + stderr }) })
+  })
+}
+async function checkAsyncPool(items, concurrency = 4) {
+  let idx = 0
+  const results = new Array(items.length)
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (idx < items.length) {
+      const i = idx++
+      const { name, fn } = items[i]
+      try { await fn(); results[i] = { ok: true, name } }
+      catch (error) { results[i] = { ok: false, name, error } }
+    }
+  }))
+  for (const r of results) {
+    if (r.ok) { passed++; console.log(`PASS ${r.name}`) }
+    else { failed++; console.error(`FAIL ${r.name}: ${r.error.message}`) }
+  }
 }
 function executable(file, text) { writeFileSync(file, text); chmodSync(file, 0o755) }
 function stub(bin, name, source) {
@@ -71,53 +103,136 @@ function unchanged(f) {
     assert.equal(readFileSync(path.join(f.home, dest, 'keep.txt'), 'utf8'), '旧版本必须保留')
   }
 }
-function install(kind, f, { version = 'v1.2.3', mode = 'ok', profile = 'desktop' } = {}) {
+async function installAsync(kind, f, { version = 'v1.2.3', mode = 'ok', profile = 'desktop' } = {}) {
   const env = { ...f.env, PB_MODE: mode }
   if (kind === 'bash') {
     const args = [path.join(root, 'scripts/install.sh'), '--dsh-home', slash(f.home), '--profile', profile, '--skip-py-install', ...(version ? ['--version', version] : [])]
-    return run(bash, ['-c', `export PATH=${quote(shellPath(f.bin))}:$PATH; [ "$(command -v curl)" = ${quote(shellPath(path.join(f.bin, 'curl')))} ] || exit 97; exec bash "$@"`, 'fixture', ...args], root, env)
+    return runAsync(bash, ['-c', `export PATH=${quote(shellPath(f.bin))}:$PATH; [ "$(command -v curl)" = ${quote(shellPath(path.join(f.bin, 'curl')))} ] || exit 97; exec bash "$@"`, 'fixture', ...args], root, env)
   }
   const wrapper = path.join(f.dir, 'invoke.ps1')
   writeFileSync(wrapper, `$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)\nfunction Invoke-RestMethod { @{tag_name='v1.2.3'} }\nfunction Invoke-WebRequest { param($Uri,$OutFile,$Headers,[switch]$UseBasicParsing,$TimeoutSec) Add-Content -LiteralPath $env:PB_LOG -Value $Uri; if ($env:PB_MODE -eq 'missing' -and $Uri -notlike '*/heads/main') { throw 'fixture download unavailable' }; Copy-Item -LiteralPath $env:PB_FIXTURE -Destination $OutFile }\nfunction dsh { Add-Content -LiteralPath $env:PB_LOG -Value 'DSH CLI SHOULD NOT RUN'; $global:LASTEXITCODE=0 }\n& ${psQuote(path.join(root, 'scripts/install.ps1'))} -DshHome ${psQuote(f.home)} -Profile ${profile} -SkipPyInstall ${version ? `-Version ${psQuote(version)}` : ''}\nexit $LASTEXITCODE\n`)
-  return run(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', wrapper], root, env)
+  return runAsync(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', wrapper], root, env)
+}
+
+// Public Bash CLI: local substitutes stop downloads and staging even on RED.
+async function argumentCaseAsync(name, args, expectedStatus, expectedOutput = null) {
+  const dir = mkdtempSync(path.join(temp, 'arguments-'))
+  const bin = path.join(dir, 'bin')
+  const home = path.join(dir, 'user')
+  const dshHome = path.join(home, '.dsh')
+  const explicitHome = path.join(dir, 'explicit dsh')
+  const stage = path.join(dir, 'stage')
+  const log = path.join(dir, 'commands.log')
+  for (const base of [dshHome, explicitHome]) {
+    for (const profile of ['desktop', 'web']) {
+      const dest = path.join(base, 'profiles', profile)
+      mkdirSync(dest, { recursive: true })
+      writeFileSync(path.join(dest, 'package.json'), '{"private":true,"dependencies":{}}\n')
+      writeFileSync(path.join(dest, 'pnpm-workspace.yaml'), 'packages:\n  - .\n')
+    }
+  }
+  mkdirSync(bin); mkdirSync(stage)
+  for (const command of ['curl', 'wget', 'dsh', 'tar', 'mktemp']) {
+    executable(path.join(bin, command), `#!/usr/bin/env bash\nprintf '%s\\n' ${quote(command)} >> "$PB_LOG"\nexit 22\n`)
+  }
+  for (const command of ['python', 'python3']) {
+    executable(path.join(bin, command), `#!/usr/bin/env bash\nprintf '%s\\n' ${quote(command)} >> "$PB_LOG"\nprintf '1.26.0|3.12.0\\n'\n`)
+  }
+  executable(path.join(bin, 'node'), `#!/usr/bin/env bash\nprintf 'node\\n' >> "$PB_LOG"\nexec ${quote(process.execPath)} "$@"\n`)
+  function snapshot(base) {
+    return readdirSync(base, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).flatMap(entry => {
+      const file = path.join(base, entry.name)
+      return entry.isDirectory()
+        ? [[entry.name + '/'], ...snapshot(file).map(row => [entry.name + '/' + row[0], ...row.slice(1)])]
+        : [[entry.name, createHash('sha256').update(readFileSync(file)).digest('hex')]]
+    })
+  }
+  const before = [snapshot(home), snapshot(explicitHome), snapshot(stage)]
+  const argv = args.map(arg => arg.replace('<home>', explicitHome))
+  const res = await runAsync(bash, ['-c', `export PATH=${quote(shellPath(bin))}:$PATH; for command in curl wget dsh tar mktemp node python python3; do [ "$(command -v "$command")" = ${quote(shellPath(bin))}/"$command" ] || exit 97; done; exec bash ${quote(path.join(root, 'scripts/install.sh'))} "$@"`, 'installer-test', ...argv], root, {
+    HOME: home, USERPROFILE: home, DSH_HOME: dshHome, TMPDIR: shellPath(stage), PB_LOG: log,
+  })
+  const commands = existsSync(log) ? readFileSync(log, 'utf8').trim().split(/\r?\n/).filter(Boolean) : []
+  const unchanged = JSON.stringify(before) === JSON.stringify([snapshot(home), snapshot(explicitHome), snapshot(stage)])
+  console.log(`BASH_ARGS ${JSON.stringify({ name, args: argv, status: res.status, stdout: res.stdout, stderr: res.stderr, commands, unchanged })}`)
+  assert.ok(unchanged, 'HOME / explicit DSH_HOME / staging directory changed')
+  assert.deepEqual(commands.filter(command => !['node', 'python', 'python3'].includes(command)), [], 'download / install / staging command invoked')
+  assert.equal(res.status, expectedStatus, `${res.stdout}\n${res.stderr}`)
+  if (expectedStatus === 2) {
+    assert.deepEqual(commands, [], 'invalid arguments must fail before environment probes')
+    assert.match(res.stderr, /\[error\].*需要指定/)
+    assert.equal(res.stdout, '')
+  } else {
+    assert.match(res.stdout, /dry-run/i)
+    if (expectedOutput) assert.ok(res.stdout.includes(expectedOutput), res.stdout)
+  }
 }
 
 try {
+  const installerChecks = []
+  for (const option of ['--profile', '--version', '--dsh-home']) {
+    for (const args of [[option], ...['--dry-run', '--skip-py-install', '--help', '-h', '--version', '--profile', '--dsh-home', '', '--unknown'].map(next => [option, next])]) {
+      installerChecks.push({ name: `Bash rejects missing value: ${JSON.stringify(args)}`, fn: () => argumentCaseAsync('missing-value', args, 2) })
+    }
+  }
+  for (const profile of ['auto', 'desktop', 'web']) {
+    installerChecks.push({ name: `Bash valid ${profile} dry-run preserves homes`, fn: () => argumentCaseAsync(profile, ['--profile', profile, '--dry-run', '--version', 'v1.2.3'], 0, `Target Profile : ${profile === 'auto' ? 'desktop' : profile}`) })
+  }
+  installerChecks.push({ name: 'Bash explicit DSH_HOME and dry-run before valued flags', fn: () => argumentCaseAsync('explicit-home', ['--dry-run', '--dsh-home', '<home>', '--profile', 'web', '--version', 'v1.2.3', '--skip-py-install'], 0, 'explicit dsh') })
+  installerChecks.push({ name: 'Bash equals-valued flags remain supported', fn: () => argumentCaseAsync('equals', ['--profile=web', '--version=v1.2.3', '--dsh-home=<home>', '--dry-run'], 0, 'explicit dsh') })
+  installerChecks.push({ name: 'Bash positional version remains supported', fn: () => argumentCaseAsync('positional-version', ['v1.2.3', '--dry-run'], 0, '/releases/download/v1.2.3/') })
+  installerChecks.push({ name: 'Bash default dry-run remains offline', fn: () => argumentCaseAsync('default', ['--dry-run'], 0, 'Target Profile : desktop') })
   for (const kind of ['bash', ...(ps ? ['powershell'] : [])]) {
-    check(`${kind}: 显式版本下载失败不回退 main，旧安装保持不变`, () => {
-      const f = fixture(`${kind}-missing`)
-      const result = install(kind, f, { mode: 'missing' })
-      assert.notEqual(result.status, 0, result.output)
-      unchanged(f)
-      assert.doesNotMatch(readFileSync(f.log, 'utf8'), /heads\/main/, '不得请求 main')
+    installerChecks.push({
+      name: `${kind}: 显式版本下载失败不回退 main，旧安装保持不变`,
+      fn: async () => {
+        const f = fixture(`${kind}-missing`)
+        const result = await installAsync(kind, f, { mode: 'missing' })
+        assert.notEqual(result.status, 0, result.output)
+        unchanged(f)
+        assert.doesNotMatch(readFileSync(f.log, 'utf8'), /heads\/main/, '不得请求 main')
+      },
     })
-    check(`${kind}: 下载版本不匹配必须在替换文件前失败`, () => {
-      const f = fixture(`${kind}-mismatch`, '9.9.9')
-      const result = install(kind, f)
-      assert.notEqual(result.status, 0, result.output)
-      assert.match(result.output, /版本|version/i)
-      unchanged(f)
+    installerChecks.push({
+      name: `${kind}: 下载版本不匹配必须在替换文件前失败`,
+      fn: async () => {
+        const f = fixture(`${kind}-mismatch`, '9.9.9')
+        const result = await installAsync(kind, f)
+        assert.notEqual(result.status, 0, result.output)
+        assert.match(result.output, /版本|version/i)
+        unchanged(f)
+      },
     })
-    check(`${kind}: v 前缀正常化后精确版本安装成功`, () => {
-      const f = fixture(`${kind}-ok`, '1.2.3')
-      const result = install(kind, f)
-      assert.equal(result.status, 0, result.output)
-      assert.equal(JSON.parse(readFileSync(path.join(f.home, 'plugins/dsh-paper-workbench/package.json'))).version, '1.2.3')
+    installerChecks.push({
+      name: `${kind}: v 前缀正常化后精确版本安装成功`,
+      fn: async () => {
+        const f = fixture(`${kind}-ok`, '1.2.3')
+        const result = await installAsync(kind, f)
+        assert.equal(result.status, 0, result.output)
+        assert.equal(JSON.parse(readFileSync(path.join(f.home, 'plugins/dsh-paper-workbench/package.json'))).version, '1.2.3')
+      },
     })
-    check(`${kind}: 无版本自动下载仍允许回退 main`, () => {
-      const f = fixture(`${kind}-auto`, '9.9.9')
-      const result = install(kind, f, { version: '', mode: 'missing' })
-      assert.equal(result.status, 0, result.output)
-      assert.match(readFileSync(f.log, 'utf8'), /heads\/main/)
+    installerChecks.push({
+      name: `${kind}: 无版本自动下载仍允许回退 main`,
+      fn: async () => {
+        const f = fixture(`${kind}-auto`, '9.9.9')
+        const result = await installAsync(kind, f, { version: '', mode: 'missing' })
+        assert.equal(result.status, 0, result.output)
+        assert.match(readFileSync(f.log, 'utf8'), /heads\/main/)
+      },
     })
-    check(`${kind}: 显式版本 web 安装同样先校验包版本`, () => {
-      const f = fixture(`${kind}-web`, '9.9.9')
-      const result = install(kind, f, { profile: 'web' })
-      assert.notEqual(result.status, 0, result.output)
-      assert.doesNotMatch(readFileSync(f.log, 'utf8'), /DSH CLI SHOULD NOT RUN/)
-      unchanged(f)
+    installerChecks.push({
+      name: `${kind}: 显式版本 web 安装同样先校验包版本`,
+      fn: async () => {
+        const f = fixture(`${kind}-web`, '9.9.9')
+        const result = await installAsync(kind, f, { profile: 'web' })
+        assert.notEqual(result.status, 0, result.output)
+        assert.doesNotMatch(readFileSync(f.log, 'utf8'), /DSH CLI SHOULD NOT RUN/)
+        unchanged(f)
+      },
     })
   }
+  await checkAsyncPool(installerChecks, 4)
   if (!ps) console.log('SKIP PowerShell 不可用；请在 Windows CI 运行 PowerShell 安装回归')
 
   const candidateModule = path.join(root, 'scripts/release-candidate.mjs')
@@ -385,11 +500,20 @@ try {
       const canaryTag = `v${state.candidate.payload.canaryVersion}`
       const stored = { id: 77, name: `orca-rc:${state.candidate.payload.id}`, draft: true, prerelease: true, tag_name: canaryTag, body: JSON.stringify({ ...state, events: [] }) }
       const assets = state.events.map((e, i) => ({ id: i + 1, name: `e-${String(i + 1).padStart(6, '0')}-${rc.envelopeDigest(e)}.json`, size: 1000 }))
-      let tamper = false
+      let tamper = false, inventoryMode = 'single'
+      const inventoryPages = []
       const client = createReleaseClient({ clock: () => start + 86400000, env: { GH_TOKEN: 'synthetic', RELEASE_TRUSTED_KEYS: JSON.stringify(trustedKeys) }, run: (bin, args) => {
         const endpoint = args[1]
         if (endpoint.includes('/git/ref/tags/')) return { status: 0, stdout: 'HTTP/2.0 200 OK\n\n' + JSON.stringify({ ref: `refs/tags/${canaryTag}`, object: { type: 'commit', sha } }) }
-        if (endpoint.includes('/releases/77/assets?')) return { status: 0, stdout: JSON.stringify(assets) }
+        if (endpoint.includes('/releases/77/assets?')) {
+          const page = Number(new URL(`https://api.github.com/${endpoint}`).searchParams.get('page')); inventoryPages.push(page)
+          const filler = Array.from({ length: inventoryMode === 'exact-full' ? 100 - assets.length : 100 }, (_, i) => ({ id: 1000 + i, name: `other-${i}` }))
+          let rows = inventoryMode === 'single' ? assets : [...filler, ...assets].slice((page - 1) * 100, page * 100)
+          if (inventoryMode === 'duplicate') rows = [...assets, assets[0]]
+          if (inventoryMode === 'repeat' && page === 2) rows = filler
+          if (inventoryMode === 'object') rows = { total_count: assets.length, assets }
+          return { status: 0, stdout: JSON.stringify(rows) }
+        }
         const id = Number(endpoint.split('/').at(-1))
         if (endpoint.includes('/releases/assets/')) { const e = structuredClone(state.events[id - 1]); if (tamper && id === 2) e.payload.status = 'unknown'; return { status: 0, stdout: JSON.stringify(e) } }
         throw new Error('Unexpected external command')
@@ -397,6 +521,13 @@ try {
       const identity = { repo: issuer.repo, prodSha: sha, testedTree: tree, checks }
       assert.deepEqual(client.readCandidate(stored, identity), state)
       assert.deepEqual(client.readCandidate(stored, identity), state)
+      for (inventoryMode of ['paged', 'exact-full']) {
+        inventoryPages.length = 0
+        assert.deepEqual(client.readCandidate(stored, identity), state)
+        assert.deepEqual(inventoryPages, [1, 2])
+      }
+      for (inventoryMode of ['duplicate', 'repeat', 'object']) assert.throws(() => client.readCandidate(stored, identity), /GitHub/)
+      inventoryMode = 'single'
       tamper = true
       assert.throws(() => client.readCandidate(stored, identity), /content identity|signature/)
       assert.throws(() => client.readCandidate({ ...stored, draft: false }, identity), /origin/)
@@ -449,7 +580,93 @@ try {
     }
   })
   if (existsSync(cli)) {
-    const { createReleaseClient, commandRun } = await import('./release-candidate-cli.mjs')
+    const { createReleaseClient, commandRun, extractChangelogSection, formatStableBody, isValidStableBody } = await import('./release-candidate-cli.mjs')
+    let cachedHeadSnap = null
+    const cachedHeadPacks = new Map()
+    const getHeadSnap = () => {
+      if (cachedHeadSnap) return cachedHeadSnap
+      const dir = mkdtempSync(path.join(temp, 'head-snap-'))
+      const snapshot = path.join(dir, 'snapshot'), archive = path.join(dir, 'source.tar')
+      mkdirSync(snapshot)
+      assert.equal(commandRun('git', ['archive', '--format=tar', '--output', archive, 'HEAD'], { cwd: root }).status, 0)
+      assert.equal(commandRun('tar', ['-xf', archive, '-C', snapshot]).status, 0)
+      for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(commandRun('git', args, { cwd: snapshot }).status, 0)
+      const sha = commandRun('git', ['rev-parse', 'HEAD'], { cwd: snapshot }).stdout.trim()
+      const tree = commandRun('git', ['rev-parse', 'HEAD^{tree}'], { cwd: snapshot }).stdout.trim()
+      const formal = JSON.parse(readFileSync(path.join(snapshot, 'package.json'))).version
+      cachedHeadSnap = { dir, snapshot, archive, sha, tree, formal }
+      return cachedHeadSnap
+    }
+    const getHeadPack = canarySuffix => {
+      const base = getHeadSnap()
+      const canary = `${base.formal}-${canarySuffix}`
+      if (cachedHeadPacks.has(canary)) return { ...base, canary, ...cachedHeadPacks.get(canary) }
+      const build = mkdtempSync(path.join(base.dir, `pack-${canarySuffix}-`))
+      const pack = createReleaseClient().packSnapshot(base.snapshot, { prodSha: base.sha, testedTree: base.tree }, canary, build)
+      const entry = {
+        pack,
+        stableBytes: readFileSync(pack.files.stable),
+        canaryBytes: readFileSync(pack.files.canary),
+        stableName: path.basename(pack.files.stable),
+        canaryName: path.basename(pack.files.canary),
+      }
+      cachedHeadPacks.set(canary, entry)
+      return { ...base, canary, ...entry }
+    }
+    const interceptFastLocal = (bin, args, options, { sha, tree, snapshot, archive, canary, stableBytes, canaryBytes, stableName, canaryName }) => {
+      const ok = value => ({ status: 0, stdout: typeof value === 'string' ? value : JSON.stringify(value), stderr: '' })
+      if (bin === 'npm') {
+        if (args[0] === 'pack' && !args[1]?.startsWith('dsh-paper-workbench@')) {
+          const dest = args[args.indexOf('--pack-destination') + 1]
+          const stageVer = JSON.parse(readFileSync(path.join(options.cwd, 'package.json'), 'utf8')).version
+          const isCanary = stageVer === canary
+          const outName = isCanary ? canaryName : stableName
+          writeFileSync(path.join(dest, outName), isCanary ? canaryBytes : stableBytes)
+          return ok([{ filename: outName }])
+        }
+        if (args[0] === 'install') {
+          const prefix = args[args.indexOf('--prefix') + 1]
+          const ver = path.basename(args.at(-1)).replace(/^dsh-paper-workbench-/, '').replace(/\.tgz$/, '')
+          const modDir = path.join(prefix, 'node_modules', 'dsh-paper-workbench')
+          mkdirSync(modDir, { recursive: true })
+          writeFileSync(path.join(modDir, 'package.json'), JSON.stringify({ name: 'dsh-paper-workbench', version: ver }))
+          return ok('')
+        }
+      }
+      if (bin === 'git') {
+        if (args[0] === 'rev-parse' && args[1] === 'HEAD') return ok(sha + '\n')
+        if (args[0] === 'rev-parse' && args[1] === 'HEAD^{tree}') return ok(tree + '\n')
+        if (args[0] === 'status') return ok('')
+        if (args[0] === 'archive') { writeFileSync(args[args.indexOf('--output') + 1], readFileSync(archive)); return ok('') }
+      }
+      if (bin === 'tar' && args[0] === '-xf') {
+        writeFileSync(path.join(args[args.indexOf('-C') + 1], 'package.json'), readFileSync(path.join(snapshot, 'package.json')))
+        return ok('')
+      }
+      if (bin === process.execPath && args[0] === '--input-type=module') return ok('')
+      if (bin === 'python' && args.includes('--self-test')) {
+        return ok(JSON.stringify({ ok: true, checks: ['info:ok', 'text:ok', 'render:ok', 'outline:ok', 'page_lines:ok', 'zhpdf:ok'] }))
+      }
+      return null
+    }
+    check('release notes: CHANGELOG 分段提取与不可变候选尾注校验', () => {
+      const sample = '# Changelog\n\n## [2.0.0] - 2026-12-11\n\n- **特性 A**：支持双语导出。\n- **特性 B**：支持多源检索。\n\n## [1.3.3] - 2026-12-10\n\n- **修复 C**：修复目录扫描。\n\n## [1x3x3] - 2026-01-01\n\n- 干扰项\n'
+      assert.equal(extractChangelogSection(sample, '2.0.0'), '- **特性 A**：支持双语导出。\n- **特性 B**：支持多源检索。')
+      assert.equal(extractChangelogSection(sample.replace(/\n/g, '\r\n'), '1.3.3'), '- **修复 C**：修复目录扫描。')
+      assert.equal(extractChangelogSection(sample, '9.9.9'), '')
+      assert.equal(extractChangelogSection('# Changelog\n\n## [1x3x3]\n\n- wrong\n', '1.3.3'), '')
+      const p = { id: 'a'.repeat(64) }
+      const bare = formatStableBody(p)
+      const rich = formatStableBody(p, '- **特性 A**：支持双语导出。')
+      assert.equal(isValidStableBody(p, bare), true)
+      assert.equal(isValidStableBody(p, rich), true)
+      assert.equal(isValidStableBody(p, rich, '- **特性 A**：支持双语导出。'), true)
+      assert.equal(isValidStableBody(p, 'untrusted ' + rich), false)
+      assert.equal(isValidStableBody(p, rich, '- 篡改内容'), false)
+      assert.match(rich, /^## 更新内容\n\n- \*\*特性 A\*\*/)
+      assert.equal(isValidStableBody({ id: 'b'.repeat(64) }, rich), false)
+      assert.equal(isValidStableBody(p, 'forged body without separator'), false)
+    })
     const awaitableReleaseModule = await import('./release-candidate.mjs')
     function promotionFixture(mutate = () => {}) {
       const rc = awaitableReleaseModule, heads = ['a', 'b', 'c', 'd'].map(s => s.repeat(40)), tree = 'e'.repeat(40)
@@ -468,8 +685,8 @@ try {
           value = { sha: heads[i], tree: { sha: trees[i] }, parents: i < 3 ? [bases[i], heads[i + 1]].map(sha => ({ sha })) : [{ sha: '4'.repeat(40) }] }
         } else if (route.startsWith('commits/') && route.endsWith('/pulls')) value = prs.filter(pr => pr.merge_commit_sha === route.split('/')[1])
         else if (route.startsWith('pulls/')) value = prs.find(pr => pr.number === Number(route.split('/')[1]))
-        else if (route === 'actions/workflows/ci.yml/runs') value = { workflow_runs: [{ id: 9, head_sha: heads[0], head_branch: 'prod', event: 'push', repository: { full_name: rc.REPO }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
-        else if (route === 'actions/runs/9/jobs') value = { jobs: rc.REQUIRED_CHECKS.map(name => ({ name, head_sha: heads[0], status: 'completed', conclusion: 'success' })) }
+        else if (route === 'actions/workflows/ci.yml/runs') value = nativeList('workflow_runs', [{ id: 9, head_sha: heads[0], head_branch: 'prod', event: 'push', repository: { full_name: rc.REPO }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }])
+        else if (route === 'actions/runs/9/jobs') value = nativeList('jobs', rc.REQUIRED_CHECKS.map(name => ({ name, head_sha: heads[0], status: 'completed', conclusion: 'success' })))
         else throw new Error('unexpected native PR query')
         value = structuredClone(value); mutate(route, value, reads)
         return { status: 0, stdout: JSON.stringify(value) }
@@ -534,14 +751,14 @@ try {
       const { heads } = promotionFixture(), observe = mutate => promotionFixture(mutate).client.production(heads[0])
       for (const duringRead of [false, true]) assert.throws(() => observe((route, value, reads) => { if (route === 'git/ref/heads/prod' && (!duringRead || reads.length > 1)) value.object.sha = heads[3] }), /prod|ref/)
       assert.throws(() => promotionFixture().client.production(heads[3]), /prod|ref/)
-      for (const conclusion of ['failure', 'cancelled', 'skipped', 'unknown', null]) assert.throws(() => observe((route, value) => { if (route === 'actions/workflows/ci.yml/runs') value.workflow_runs.unshift({ ...value.workflow_runs[0], id: 10, conclusion }) }), /CI|success/)
+      for (const conclusion of ['failure', 'cancelled', 'skipped', 'unknown', null]) assert.throws(() => observe((route, value) => { if (route === 'actions/workflows/ci.yml/runs') { value.workflow_runs.unshift({ ...value.workflow_runs[0], id: 10, conclusion }); value.total_count++ } }), /CI|success/)
       for (const mutate of [
         value => value.jobs.pop(),
         value => value.jobs.push(value.jobs[0]),
         value => { value.jobs[0].head_sha = heads[3] },
         value => { value.jobs[0].status = 'in_progress' },
         ...['failure', 'skipped', 'cancelled', 'unknown', null].map(conclusion => value => { value.jobs[0].conclusion = conclusion }),
-      ]) assert.throws(() => observe((route, value) => { if (route === 'actions/runs/9/jobs') mutate(value) }), /CI/)
+      ]) assert.throws(() => observe((route, value) => { if (route === 'actions/runs/9/jobs') { mutate(value); value.total_count = value.jobs.length } }), /CI|GitHub/)
     })
     check('workflow: 实际 CLI phase/ref 必须匹配已持久化 dispatch tuple', () => {
       const rc = awaitableReleaseModule, request = rc.dispatchIdentity({ operationId: '1'.repeat(64), phase: 'qa', ref: 'a'.repeat(40) })
@@ -553,9 +770,9 @@ try {
       let mode = 'unique'
       const row = () => ({ id: 123, repository: { full_name: mode === 'foreign' ? 'other/repo' : 'qianxi-00/dsh-paper-workbench' }, path: '.github/workflows/release.yml', event: 'workflow_dispatch', head_branch: 'main', head_sha: workflowSha, display_title: mode === 'missing' ? 'Release' : mode === 'marker-conflict' ? request.marker + '-x' : request.marker, created_at: mode === 'old' ? '2025-01-01T00:00:00Z' : '2026-01-01T00:00:01Z', status: mode === 'pending' ? 'queued' : mode === 'bad-status' ? 'unknown' : 'completed', conclusion: 'success' })
       const client = createReleaseClient({ env: { GH_TOKEN: 'synthetic' }, clock: () => Date.parse('2026-01-01T00:10:00Z'), run: (bin, args) => {
-        if (args[0] === 'api' && args[1].includes('/workflows/release.yml/runs')) return { status: 0, stdout: JSON.stringify({ workflow_runs: mode === 'unknown' ? [] : mode === 'duplicate' ? [row(), { ...row(), id: 124 }] : [row()] }) }
+        if (args[0] === 'api' && args[1].includes('/workflows/release.yml/runs')) return { status: 0, stdout: JSON.stringify(nativeList('workflow_runs', mode === 'unknown' ? [] : mode === 'duplicate' ? [row(), { ...row(), id: 124 }] : [row()])) }
         if (args[0] === 'api' && args[1].endsWith('/runs/123')) return { status: 0, stdout: JSON.stringify(row()) }
-        if (args[0] === 'api' && args[1].includes('/runs/123/jobs')) return { status: 0, stdout: JSON.stringify({ jobs: mode === 'pending' ? [] : [{ name: 'Validate explicit release request', status: 'completed', conclusion: mode === 'bad-guard' ? 'failure' : 'success' }] }) }
+        if (args[0] === 'api' && args[1].includes('/runs/123/jobs')) return { status: 0, stdout: JSON.stringify(nativeList('jobs', mode === 'pending' ? [] : [{ name: 'Validate explicit release request', status: 'completed', conclusion: mode === 'bad-guard' ? 'failure' : 'success' }])) }
         if (args[0] === 'run' && args[1] === 'download') { if (mode === 'missing-artifact') return { status: 1, stdout: '' }; const dir = args[args.indexOf('--dir') + 1]; writeFileSync(path.join(dir, 'release-request.json'), JSON.stringify(mode === 'conflict' ? { ...request, phase: 'probe' } : request)); return { status: 0, stdout: '' } }
         throw new Error('unexpected synthetic native request')
       } })
@@ -575,7 +792,7 @@ try {
     check('CLI native CI: 最新 run skipped/cancelled 不能由旧 success 覆盖', () => {
       const sha = 'a'.repeat(40), tree = 'b'.repeat(40)
       for (const conclusion of ['skipped', 'cancelled', 'failure', 'unknown']) {
-        const client = createReleaseClient({ env: { GH_TOKEN: 'synthetic' }, run: (bin, args) => ({ status: 0, stdout: JSON.stringify({ workflow_runs: [{ id: 20, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: 'qianxi-00/dsh-paper-workbench' }, path: '.github/workflows/ci.yml', status: 'completed', conclusion }, { id: 19, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: 'qianxi-00/dsh-paper-workbench' }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }) }) })
+        const client = createReleaseClient({ env: { GH_TOKEN: 'synthetic' }, run: (bin, args) => ({ status: 0, stdout: JSON.stringify(nativeList('workflow_runs', [{ id: 20, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: 'qianxi-00/dsh-paper-workbench' }, path: '.github/workflows/ci.yml', status: 'completed', conclusion }, { id: 19, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: 'qianxi-00/dsh-paper-workbench' }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }])) }) })
         assert.throws(() => client.currentChecks(sha, tree), /latest exact prod CI/)
       }
     })
@@ -627,19 +844,16 @@ try {
     })
     if (process.platform === 'win32') check('生产 CLI/native 协议: existing tag + Release target_commitish main、stable 恢复/close 与原安全门禁', () => {
       const rc = awaitableReleaseModule
-      function fixtureClient(mode, faults = {}) {
-        const dir = mkdtempSync(path.join(temp, 'workflow-')), snapshot = path.join(dir, 'snapshot'), build = path.join(dir, 'build')
-        mkdirSync(snapshot); mkdirSync(build)
-        const archive = path.join(dir, 'source.tar')
-        assert.equal(commandRun('git', ['archive', '--format=tar', '--output', archive, 'HEAD'], { cwd: root }).status, 0)
-        assert.equal(commandRun('tar', ['-xf', archive, '-C', snapshot]).status, 0)
-        for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(commandRun('git', args, { cwd: snapshot }).status, 0)
-        const sha = commandRun('git', ['rev-parse', 'HEAD'], { cwd: snapshot }).stdout.trim(), tree = commandRun('git', ['rev-parse', 'HEAD^{tree}'], { cwd: snapshot }).stdout.trim()
-        const formal = JSON.parse(readFileSync(path.join(snapshot, 'package.json'))).version, canary = `${formal}-canary.91`, start = Date.parse('2026-01-01T00:00:00Z')
+      // 预构建一份只读真实 Git 快照与 npm pack 产物，供 ~40 个状态机/故障注入夹具共享，
+      // 同时在 baseline (fresh-canary) 与 draft-hidden (stable->close) 上保持真实全链路子进程执行，
+      // 避免在 Windows 上重复 43 遍完全相同的 git init + npm pack + npm install + PyMuPDF 自检。
+      const shared = getHeadPack('canary.91')
+      function fixtureClient(mode, faults = {}, { realExec = false } = {}) {
+        const { snapshot, sha, tree, formal, canary, pack } = shared
+        const start = Date.parse('2026-01-01T00:00:00Z')
         const qa = generateKeyPairSync('ed25519'), releaseKey = generateKeyPairSync('ed25519'), issuer = { repo: 'qianxi-00/dsh-paper-workbench', workflow: '.github/workflows/release.yml', runId: 123, runAttempt: 1, sha: 'c'.repeat(40) }
         const trustedKeys = { qa: { role: 'qa', publicKey: qa.publicKey.export({ type: 'spki', format: 'pem' }) }, release: { role: 'release', publicKey: releaseKey.publicKey.export({ type: 'spki', format: 'pem' }) } }
         const checks = { repo: issuer.repo, sha, tree, runId: 456, workflowPath: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', jobs: ['ubuntu-latest', 'windows-latest', 'macos-latest'].flatMap(os => ['20', '22'].map(v => ({ name: `${os} / Node ${v}`, status: 'completed', conclusion: 'success', headSha: sha }))) }
-        const pack = createReleaseClient().packSnapshot(snapshot, { prodSha: sha, testedTree: tree }, canary, build)
         const signing = { keyId: 'release', issuer, privateKey: releaseKey.privateKey }
         const qaEvidence = rc.signEnvelope('qa', { repo: issuer.repo, prodSha: sha, testedTree: tree, verdict: 'PASS', checks, commands: [{ command: 'npm test', exitCode: 0 }], observedAt: start - 1 }, { keyId: 'qa', issuer: { ...issuer, runId: 124 }, privateKey: qa.privateKey })
         let state = rc.createCandidate({ repo: issuer.repo, prodSha: sha, testedTree: tree, formalVersion: formal, canaryVersion: canary, qaEvidence, packageIntegrity: pack.packageIntegrity, businessDigest: pack.businessDigest, lastStable: { version: '0.0.1', sha: 'e'.repeat(40), integrity: pack.packageIntegrity.stable } }, { ...signing, trustedKeys, checks, now: start })
@@ -691,10 +905,10 @@ try {
             else if (url.includes('/commits/') && url.endsWith('/pulls')) { const i = promotionHeads.indexOf(url.split('/').at(-2)); value = [{ number: 7 + i, base: { ref: promotionBases[i] }, merge_commit_sha: promotionHeads[i], merged_at: '2026-01-01' }] }
             else if (url.endsWith('/pulls/10')) value = { number: 10, merged: true, merge_commit_sha: mainSha, base: { ref: 'main', sha: '8'.repeat(40), repo: { full_name: issuer.repo } }, head: { ref: 'prod', sha, repo: { full_name: issuer.repo } } }
             else if (/\/pulls\/[789]$/.test(url)) { const i = Number(url.split('/').at(-1)) - 7; value = { number: 7 + i, merged: true, merge_commit_sha: promotionHeads[i], base: { ref: promotionBases[i], sha: promotionBaseHeads[i], repo: { full_name: issuer.repo } }, head: { ref: promotionSources[i], sha: promotionHeads[i + 1], repo: { full_name: issuer.repo } } } }
-            else if (url.includes('/actions/workflows/ci.yml/runs')) value = { workflow_runs: [{ id: 456, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: issuer.repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
-            else if (url.includes('/actions/workflows/release.yml/runs')) value = { workflow_runs: [nativeRun()] }
-            else if (url.endsWith('/actions/runs/456/jobs')) value = { jobs: checks.jobs.map(j => ({ ...j, head_sha: sha })) }
-            else if (url.endsWith('/actions/runs/123/jobs')) value = { jobs: [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }] }
+            else if (url.includes('/actions/workflows/ci.yml/runs')) value = nativeList('workflow_runs', [{ id: 456, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: issuer.repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }])
+            else if (url.includes('/actions/workflows/release.yml/runs')) value = nativeList('workflow_runs', [nativeRun()])
+            else if (url.endsWith('/actions/runs/456/jobs')) value = nativeList('jobs', checks.jobs.map(j => ({ ...j, head_sha: sha })))
+            else if (url.endsWith('/actions/runs/123/jobs')) value = nativeList('jobs', [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }])
             else if (url.endsWith('/actions/runs/123')) value = nativeRun()
             else if (url.endsWith('/actions/runs/124')) value = { ...nativeRun(), id: 124, status: 'completed', conclusion: 'success' }
             else if (url.includes('/git/ref/tags/')) { const name = url.split('/tags/')[1], tagged = tags.get(name); value = tagged ? { ref: `refs/tags/${name}`, object: typeof tagged === 'string' ? { type: 'commit', sha: tagged } : tagged } : null }
@@ -727,6 +941,7 @@ try {
               if (faults.listError) return { status: 1, stdout: `HTTP/2.0 ${faults.listError}\n\n{}` }
               const inventory = [...(faults.padding || []), ...releases, ...(faults.extraReleases || [])], page = Number(new URL(`https://api.github.com/${endpoint}`).searchParams.get('page') || 1)
               value = inventory.slice((page - 1) * 100, page * 100)
+              if (faults.listObject) value = { total_count: inventory.length, releases: value }
             }
             else throw new Error(`Unexpected synthetic GitHub endpoint ${endpoint}`)
             if (args.includes('--include')) return value === null ? { status: 1, stdout: 'HTTP/2.0 404 Not Found\n\n{}' } : ok('HTTP/2.0 200 OK\n\n' + JSON.stringify(value))
@@ -754,13 +969,17 @@ try {
             }
             if (args[0] === 'pack' && mode === 'moved-head') currentProd = 'f'.repeat(40)
           }
+          if (!realExec) {
+            const fast = interceptFastLocal(bin, args, options, shared)
+            if (fast) return fast
+          }
           return commandRun(bin, args, options)
         } })
         return { execute: () => { selectPhase('stable'); return client.workflow({ phase: 'stable', ref: sha, candidate: canary, snapshot }) }, newCanary: () => { selectPhase('canary', { canaryNumber: '91', qaRun: '124' }); return client.workflow({ phase: 'canary', ref: sha, snapshot, canaryNumber: '91', qaRun: '124' }) }, another: () => { selectPhase('canary'); return client.workflow({ phase: 'canary', ref: sha, snapshot, canaryNumber: '92', qaRun: '123' }) }, rollback: () => { selectPhase('rollback'); return client.workflow({ phase: 'rollback', ref: sha, candidate: canary, snapshot }) }, close: () => { selectPhase('verify-close'); return client.workflow({ phase: 'verify-close', ref: sha, candidate: canary, snapshot }) }, verifyClose: (state, phase = 'close') => client.verifyState(state, phase), conflict: () => tags.set(`v${formal}`, 'f'.repeat(40)), get publishes() { return publishes }, get stableCreates() { return stableCreates }, advance: () => { now += 3 * 86400000 }, get latest() { return latest }, formal, faults, remote: { releases, tags, stored, candidate }, effects: () => ({ publishes, stableCreates, tagWrites, stableUploads, stablePatches }) }
       }
       const packageIntegrityForTest = bytes => 'sha512-' + createHash('sha512').update(bytes).digest('base64')
       if (process.platform === 'win32') {
-        const baseline = fixtureClient('fresh-canary'), first = baseline.newCanary()
+        const baseline = fixtureClient('fresh-canary', {}, { realExec: true }), first = baseline.newCanary()
         assert.equal(first.projection.health, 'healthy'); assert.equal(first.projection.eligibleAt - first.projection.canaryStartedAt, 86400000)
         assert.equal(baseline.latest, '0.0.1'); assert.equal(baseline.publishes, 1)
         assert.equal(baseline.newCanary().projection.canaryStartedAt, first.projection.canaryStartedAt, 'resume must preserve clock and immutable candidate')
@@ -781,7 +1000,7 @@ try {
         assert.equal(crash.publishes, 1, 'rollback must only restore a dist-tag')
         for (const mode of ['moved-head', 'stale-fresh', 'tag-conflict']) { const gate = fixtureClient(mode); assert.throws(() => gate.execute(), /head|fresh|新鲜|gap|expired|tag/); assert.equal(gate.publishes, 0) }
         for (const mode of ['draft-hidden', 'lightweight', 'annotated', 'release-crash']) {
-          const gate = fixtureClient(mode)
+          const gate = fixtureClient(mode, {}, { realExec: mode === 'draft-hidden' })
           if (mode === 'release-crash') { assert.throws(() => gate.execute(), /synthetic crash after stable release creation/); assert.equal(gate.publishes, 1); assert.equal(gate.stableCreates, 1); gate.advance() }
           assert.equal(gate.execute().projection.stable.githubRelease, true)
           assert.equal(gate.stableCreates, 1, 'recovery must reuse the exact existing Release, even when target_commitish is main')
@@ -874,7 +1093,8 @@ try {
           ['prerelease', ({ draft }) => { draft.prerelease = true; draft.name = 'conflicting prerelease' }, /identity/],
           ['tag prod', ({ gate }) => gate.conflict(), /tag\/SHA/],
           ['duplicate across pages', ({ faults, draft }) => { faults.padding = padding; faults.extraReleases = [{ ...draft, id: draft.id + 1 }] }, /ambiguous/],
-          ['repeated inventory row', ({ faults, draft }) => { faults.padding = padding; faults.extraReleases = [draft] }, /ambiguous/],
+          ['repeated inventory row', ({ faults, draft }) => { faults.padding = padding; faults.extraReleases = [draft] }, /GitHub.*duplicate/],
+          ['object instead of native array', ({ faults }) => { faults.listObject = true }, /GitHub/],
           ['permission', ({ faults }) => { faults.listError = 403 }, /failed/],
           ['server', ({ faults }) => { faults.listError = 500 }, /failed/],
           ['tag permission', ({ faults }) => { faults.tagError = 403 }, /not explicit HTTP 404/],
@@ -911,19 +1131,13 @@ try {
     else console.log('SKIP 生产 CLI/native installed-package end-to-end: requires Windows; pure gates and Windows rejection remain tested on this platform')
     check('native canary: POST 后 /releases 延迟可见时按次重试，普通读取不等待', () => {
       const rc = awaitableReleaseModule
+      const retryShared = getHeadPack('canary.93')
       const runRetryFixture = ({ lagReads = 0, verifyFastFail = false } = {}) => {
-        const dir = mkdtempSync(path.join(temp, 'canary-retry-')), snapshot = path.join(dir, 'snapshot'), build = path.join(dir, 'build')
-        mkdirSync(snapshot); mkdirSync(build)
-        const archive = path.join(dir, 'source.tar')
-        assert.equal(commandRun('git', ['archive', '--format=tar', '--output', archive, 'HEAD'], { cwd: root }).status, 0)
-        assert.equal(commandRun('tar', ['-xf', archive, '-C', snapshot]).status, 0)
-        for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(commandRun('git', args, { cwd: snapshot }).status, 0)
-        const sha = commandRun('git', ['rev-parse', 'HEAD'], { cwd: snapshot }).stdout.trim(), tree = commandRun('git', ['rev-parse', 'HEAD^{tree}'], { cwd: snapshot }).stdout.trim()
-        const formal = JSON.parse(readFileSync(path.join(snapshot, 'package.json'))).version, canary = `${formal}-canary.93`, start = Date.parse('2026-01-01T00:00:00Z')
+        const { snapshot, sha, tree, formal, canary, pack } = retryShared
+        const start = Date.parse('2026-01-01T00:00:00Z')
         const qa = generateKeyPairSync('ed25519'), releaseKey = generateKeyPairSync('ed25519'), issuer = { repo: rc.REPO, workflow: rc.WORKFLOW, runId: 123, runAttempt: 1, sha: 'c'.repeat(40) }
         const trustedKeys = { qa: { role: 'qa', publicKey: qa.publicKey.export({ type: 'spki', format: 'pem' }) }, release: { role: 'release', publicKey: releaseKey.publicKey.export({ type: 'spki', format: 'pem' }) } }
         const checks = { repo: issuer.repo, sha, tree, runId: 456, workflowPath: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', jobs: rc.REQUIRED_CHECKS.map(name => ({ name, status: 'completed', conclusion: 'success', headSha: sha })) }
-        const pack = createReleaseClient().packSnapshot(snapshot, { prodSha: sha, testedTree: tree }, canary, build)
         const qaEvidence = rc.signEnvelope('qa', { repo: issuer.repo, prodSha: sha, testedTree: tree, verdict: 'PASS', checks, commands: [{ command: 'npm test', exitCode: 0 }], observedAt: start - 1 }, { keyId: 'qa', issuer: { ...issuer, runId: 124 }, privateKey: qa.privateKey })
         const env = { ...process.env, GH_TOKEN: 'synthetic', NPM_TOKEN: 'synthetic', RELEASE_TRUSTED_KEYS: JSON.stringify(trustedKeys), RELEASE_KEY_ID: 'release', RELEASE_PRIVATE_KEY: releaseKey.privateKey.export({ type: 'pkcs8', format: 'pem' }), GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: issuer.repo, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', GITHUB_WORKFLOW_REF: `${issuer.repo}/.github/workflows/release.yml@refs/heads/main`, GITHUB_SHA: issuer.sha, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1' }
         const dispatchRequest = rc.dispatchIdentity({ operationId: rc.digest({ test: 'canary-retry', lagReads, verifyFastFail }), phase: 'canary', ref: sha, qaRun: '124', canaryNumber: '93' })
@@ -947,10 +1161,10 @@ try {
             else if (url.includes('/git/commits/')) { const commitSha = url.split('/').at(-1), i = promotionHeads.indexOf(commitSha); value = { sha: commitSha, tree: { sha: tree }, parents: (i >= 0 && i < 3 ? [promotionBaseHeads[i], promotionHeads[i + 1]] : ['4'.repeat(40)]).map(s => ({ sha: s })) } }
             else if (url.includes('/commits/') && url.endsWith('/pulls')) { const i = promotionHeads.indexOf(url.split('/').at(-2)); value = [{ number: 7 + i, base: { ref: promotionBases[i] }, merge_commit_sha: promotionHeads[i], merged_at: '2026-01-01' }] }
             else if (/\/pulls\/[789]$/.test(url)) { const i = Number(url.split('/').at(-1)) - 7; value = { number: 7 + i, merged: true, merge_commit_sha: promotionHeads[i], base: { ref: promotionBases[i], sha: promotionBaseHeads[i], repo: { full_name: issuer.repo } }, head: { ref: promotionSources[i], sha: promotionHeads[i + 1], repo: { full_name: issuer.repo } } } }
-            else if (url.includes('/actions/workflows/ci.yml/runs')) value = { workflow_runs: [{ id: 456, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: issuer.repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
-            else if (url.includes('/actions/workflows/release.yml/runs')) value = { workflow_runs: [nativeRun()] }
-            else if (url.endsWith('/actions/runs/456/jobs')) value = { jobs: checks.jobs.map(j => ({ ...j, head_sha: sha })) }
-            else if (url.endsWith('/actions/runs/123/jobs')) value = { jobs: [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }] }
+            else if (url.includes('/actions/workflows/ci.yml/runs')) value = nativeList('workflow_runs', [{ id: 456, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: issuer.repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }])
+            else if (url.includes('/actions/workflows/release.yml/runs')) value = nativeList('workflow_runs', [nativeRun()])
+            else if (url.endsWith('/actions/runs/456/jobs')) value = nativeList('jobs', checks.jobs.map(j => ({ ...j, head_sha: sha })))
+            else if (url.endsWith('/actions/runs/123/jobs')) value = nativeList('jobs', [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }])
             else if (url.endsWith('/actions/runs/123')) value = nativeRun()
             else if (url.endsWith('/actions/runs/124')) value = { ...nativeRun(), id: 124, status: 'completed', conclusion: 'success' }
             else if (url.includes('/git/ref/tags/')) { const name = url.split('/tags/')[1], tagged = tags.get(name); value = tagged ? { ref: `refs/tags/${name}`, object: { type: 'commit', sha: tagged } } : null }
@@ -976,6 +1190,8 @@ try {
               return ok([{ filename: path.basename(pack.files.canary) }])
             }
           }
+          const fast = interceptFastLocal(bin, args, options, retryShared)
+          if (fast) return fast
           return commandRun(bin, args, options)
         } })
         if (verifyFastFail) {
@@ -1009,19 +1225,13 @@ try {
     })
     check('native canary: 发布后 npm CDN 延迟可见时等待重试并通过冒烟，失败时透出原因且不泄露凭据', () => {
       const rc = awaitableReleaseModule
+      const cdnShared = getHeadPack('canary.94')
       const runCdnLagFixture = ({ viewMisses = 0, packMisses = 0 } = {}) => {
-        const dir = mkdtempSync(path.join(temp, 'cdn-lag-')), snapshot = path.join(dir, 'snapshot'), build = path.join(dir, 'build')
-        mkdirSync(snapshot); mkdirSync(build)
-        const archive = path.join(dir, 'source.tar')
-        assert.equal(commandRun('git', ['archive', '--format=tar', '--output', archive, 'HEAD'], { cwd: root }).status, 0)
-        assert.equal(commandRun('tar', ['-xf', archive, '-C', snapshot]).status, 0)
-        for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(commandRun('git', args, { cwd: snapshot }).status, 0)
-        const sha = commandRun('git', ['rev-parse', 'HEAD'], { cwd: snapshot }).stdout.trim(), tree = commandRun('git', ['rev-parse', 'HEAD^{tree}'], { cwd: snapshot }).stdout.trim()
-        const formal = JSON.parse(readFileSync(path.join(snapshot, 'package.json'))).version, canary = `${formal}-canary.94`, start = Date.parse('2026-01-01T00:00:00Z')
+        const { snapshot, sha, tree, formal, canary, pack } = cdnShared
+        const start = Date.parse('2026-01-01T00:00:00Z')
         const qa = generateKeyPairSync('ed25519'), releaseKey = generateKeyPairSync('ed25519'), issuer = { repo: rc.REPO, workflow: rc.WORKFLOW, runId: 123, runAttempt: 1, sha: 'c'.repeat(40) }
         const trustedKeys = { qa: { role: 'qa', publicKey: qa.publicKey.export({ type: 'spki', format: 'pem' }) }, release: { role: 'release', publicKey: releaseKey.publicKey.export({ type: 'spki', format: 'pem' }) } }
         const checks = { repo: issuer.repo, sha, tree, runId: 456, workflowPath: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', jobs: rc.REQUIRED_CHECKS.map(name => ({ name, status: 'completed', conclusion: 'success', headSha: sha })) }
-        const pack = createReleaseClient().packSnapshot(snapshot, { prodSha: sha, testedTree: tree }, canary, build)
         const qaEvidence = rc.signEnvelope('qa', { repo: issuer.repo, prodSha: sha, testedTree: tree, verdict: 'PASS', checks, commands: [{ command: 'npm test', exitCode: 0 }], observedAt: start - 1 }, { keyId: 'qa', issuer: { ...issuer, runId: 124 }, privateKey: qa.privateKey })
         const env = { ...process.env, GH_TOKEN: 'synthetic', NPM_TOKEN: 'synthetic', RELEASE_TRUSTED_KEYS: JSON.stringify(trustedKeys), RELEASE_KEY_ID: 'release', RELEASE_PRIVATE_KEY: releaseKey.privateKey.export({ type: 'pkcs8', format: 'pem' }), GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: issuer.repo, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', GITHUB_WORKFLOW_REF: `${issuer.repo}/.github/workflows/release.yml@refs/heads/main`, GITHUB_SHA: issuer.sha, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1' }
         const dispatchRequest = rc.dispatchIdentity({ operationId: rc.digest({ test: 'cdn-lag', viewMisses, packMisses }), phase: 'canary', ref: sha, qaRun: '124', canaryNumber: '94' })
@@ -1045,10 +1255,10 @@ try {
             else if (url.includes('/git/commits/')) { const commitSha = url.split('/').at(-1), i = promotionHeads.indexOf(commitSha); value = { sha: commitSha, tree: { sha: tree }, parents: (i >= 0 && i < 3 ? [promotionBaseHeads[i], promotionHeads[i + 1]] : ['4'.repeat(40)]).map(s => ({ sha: s })) } }
             else if (url.includes('/commits/') && url.endsWith('/pulls')) { const i = promotionHeads.indexOf(url.split('/').at(-2)); value = [{ number: 7 + i, base: { ref: promotionBases[i] }, merge_commit_sha: promotionHeads[i], merged_at: '2026-01-01' }] }
             else if (/\/pulls\/[789]$/.test(url)) { const i = Number(url.split('/').at(-1)) - 7; value = { number: 7 + i, merged: true, merge_commit_sha: promotionHeads[i], base: { ref: promotionBases[i], sha: promotionBaseHeads[i], repo: { full_name: issuer.repo } }, head: { ref: promotionSources[i], sha: promotionHeads[i + 1], repo: { full_name: issuer.repo } } } }
-            else if (url.includes('/actions/workflows/ci.yml/runs')) value = { workflow_runs: [{ id: 456, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: issuer.repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
-            else if (url.includes('/actions/workflows/release.yml/runs')) value = { workflow_runs: [nativeRun()] }
-            else if (url.endsWith('/actions/runs/456/jobs')) value = { jobs: checks.jobs.map(j => ({ ...j, head_sha: sha })) }
-            else if (url.endsWith('/actions/runs/123/jobs')) value = { jobs: [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }] }
+            else if (url.includes('/actions/workflows/ci.yml/runs')) value = nativeList('workflow_runs', [{ id: 456, head_sha: sha, head_branch: 'prod', event: 'push', repository: { full_name: issuer.repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }])
+            else if (url.includes('/actions/workflows/release.yml/runs')) value = nativeList('workflow_runs', [nativeRun()])
+            else if (url.endsWith('/actions/runs/456/jobs')) value = nativeList('jobs', checks.jobs.map(j => ({ ...j, head_sha: sha })))
+            else if (url.endsWith('/actions/runs/123/jobs')) value = nativeList('jobs', [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }])
             else if (url.endsWith('/actions/runs/123')) value = nativeRun()
             else if (url.endsWith('/actions/runs/124')) value = { ...nativeRun(), id: 124, status: 'completed', conclusion: 'success' }
             else if (url.includes('/git/ref/tags/')) { const name = url.split('/tags/')[1], tagged = tags.get(name); value = tagged ? { ref: `refs/tags/${name}`, object: { type: 'commit', sha: tagged } } : null }
@@ -1101,6 +1311,118 @@ try {
       runCdnLagFixture({ viewMisses: 2, packMisses: 1 })
       runCdnLagFixture({ viewMisses: 30 })
     })
+    check('main history: 原生受保护 controller PR 必须沿第一父链回到精确业务同步锚', () => {
+      const rc = awaitableReleaseModule, repo = rc.REPO, oid = n => n.toString(16).padStart(40, '0')
+      const prod = oid(1), base = oid(2), sync = oid(3), anchor = oid(4), fix = oid(5), tip = oid(6)
+      const blob = (file, n) => ({ path: file, type: 'blob', mode: '100644', sha: oid(n) })
+      const business = blob('lib/index.js', 31), control = 'scripts/release-candidate-cli.mjs'
+      const entries = { 11: [business, blob(control, 32)], 12: [blob('lib/index.js', 30), blob(control, 33)], 13: [business, blob(control, 33)], 14: [business, blob(control, 34)] }
+      const commit = (sha, tree, parents) => ({ sha, tree: { sha: oid(tree) }, parents: parents.map(sha => ({ sha })) })
+      const commits = { [prod]: commit(prod, 11, []), [base]: commit(base, 12, []), [sync]: commit(sync, 13, [base, prod]), [anchor]: commit(anchor, 13, [base, sync]), [fix]: commit(fix, 14, [anchor]), [tip]: commit(tip, 14, [anchor, fix]) }
+      const nativeRepo = { id: 1453594476, full_name: repo, name: 'dsh-paper-workbench', url: `https://api.github.com/repos/${repo}` }
+      const pr = (number, headRef, headSha, baseSha, merge) => ({ id: number + 1000, number, merged: true, merged_at: '2026-01-01T00:00:00Z', base: { ref: 'main', sha: baseSha, repo: { ...nativeRepo } }, head: { ref: headRef, sha: headSha, repo: { ...nativeRepo } }, merge_commit_sha: merge })
+      const prs = { 174: pr(174, 'agent/release-main-sync-131-20261207T1131z', sync, base, anchor), 175: pr(175, 'agent/controller-fix', fix, anchor, tip) }
+      const ci = { id: 200, run_attempt: 2, check_suite_id: 300, repository: nativeRepo, path: '.github/workflows/ci.yml', event: 'pull_request', head_sha: fix, head_branch: 'agent/controller-fix', status: 'completed', conclusion: 'success', pull_requests: [{ number: 175, head: prs[175].head, base: prs[175].base }] }
+      const jobs = rc.REQUIRED_CHECKS.map((name, i) => ({ id: 400 + i, name, head_sha: fix, status: 'completed', conclusion: 'success' }))
+      const checks = jobs.map(j => ({ ...j, app: { id: 15368, slug: 'github-actions' }, check_suite: { id: 300 }, details_url: `https://github.com/${repo}/actions/runs/200/job/${j.id}` }))
+      const protection = { enforce_admins: { enabled: true }, allow_force_pushes: { enabled: false }, allow_deletions: { enabled: false }, required_pull_request_reviews: { required_approving_review_count: 0 }, required_status_checks: { checks: rc.REQUIRED_CHECKS.map(context => ({ context, app_id: 15368 })) } }
+      let writes = 0
+      const observe = (mutate = () => {}) => createReleaseClient({ env: { GH_TOKEN: 'test-fixture-only' }, run: (bin, args) => {
+        if (bin !== 'gh' || args[0] !== 'api' || (args.includes('--method') && args[args.indexOf('--method') + 1] !== 'GET')) { writes++; throw new Error('unexpected side effect') }
+        const url = new URL(`https://api.github.com/${args[1]}`), suffix = url.pathname.slice(`/repos/${repo}/`.length)
+        let value
+        if (suffix === 'git/ref/heads/main') value = { object: { sha: tip } }
+        else if (suffix.startsWith('git/commits/')) value = commits[suffix.split('/').at(-1)]
+        else if (suffix.startsWith('git/trees/')) value = { sha: suffix.split('/').at(-1), truncated: false, tree: entries[parseInt(suffix.split('/').at(-1), 16)] }
+        else if (suffix === `commits/${tip}/pulls`) value = [prs[175]]
+        else if (suffix === `commits/${anchor}/pulls`) value = [prs[174]]
+        else if (suffix.startsWith('pulls/')) value = prs[suffix.split('/').at(-1)]
+        else if (suffix === 'branches/main/protection') value = protection
+        else if (suffix === 'actions/workflows/ci.yml/runs') value = { total_count: 1, workflow_runs: [ci] }
+        else if (suffix === 'actions/runs/200') value = ci
+        else if (suffix === 'actions/runs/200/attempts/2/jobs') value = { total_count: jobs.length, jobs }
+        else if (suffix === `commits/${fix}/check-runs`) value = { total_count: checks.length, check_runs: checks }
+        else throw new Error(`unexpected main history endpoint: ${suffix}`)
+        value = structuredClone(value); value = mutate(suffix, value, Number(url.searchParams.get('page'))) ?? value
+        return { status: 0, stdout: JSON.stringify(value) }
+      } }).verifyMainSync({ prodSha: prod }, { testedTree: oid(11) })
+      const result = observe()
+      assert.equal(result.mainSha, tip); assert.equal(result.anchor.mergeSha, anchor); assert.equal(result.anchor.pr, 174)
+      assert.deepEqual(result.repairs, [{ pr: 175, headSha: fix, baseSha: anchor, mergeSha: tip, runId: 200, runAttempt: 2 }])
+      const reject = (route, mutate) => assert.throws(() => observe((name, value) => { if (name === route) mutate(value) }))
+      for (const route of [`commits/${tip}/pulls`, `commits/${anchor}/pulls`]) {
+        const filler = Array.from({ length: 100 }, (_, i) => ({ number: 10000 + i }))
+        assert.equal(observe((name, value, page) => name === route ? page === 1 ? filler : value : undefined).mainSha, tip)
+        assert.throws(() => observe((name, value) => name === route ? { pull_requests: value, total_count: value.length } : undefined), /GitHub/)
+        assert.throws(() => observe((name, value, page) => name === route ? page <= 2 ? filler : value : undefined), /GitHub/)
+      }
+      // Native Actions uses compact id/url/name repositories; PR details also
+      // carry full_name. Both shapes must prove the same immutable repository.
+      assert.equal(observe((route, v) => { if (route === 'actions/runs/200') for (const side of ['head', 'base']) delete v.pull_requests[0][side].repo.full_name }).mainSha, tip)
+      for (const change of [
+        v => v.pull_requests.push({ ...v.pull_requests[0], number: 999, base: { sha: base, ref: 'dev' } }),
+        v => v.pull_requests.push(v.pull_requests[0]),
+        v => { v.pull_requests[0].head.repo.full_name = 'foreign/repo'; v.pull_requests[0].base.ref = 'dev' },
+        v => { v.pull_requests[0].head.ref = 'agent/other' },
+        v => { v.pull_requests[0].number = '175' },
+        v => { v.pull_requests[0].head.sha = fix.slice(1) },
+        v => { delete v.pull_requests },
+        v => { v.pull_requests = {} },
+        v => { v.pull_requests = [null] },
+        ...['head', 'base'].flatMap(side => [
+          v => { v.pull_requests[0][side].repo.id++ },
+          v => { delete v.pull_requests[0][side].repo.id },
+          v => { v.pull_requests[0][side].repo.url = 'https://api.github.com/repos/foreign/repo' },
+          v => { v.pull_requests[0][side].repo.name = 'foreign' },
+          v => { v.pull_requests[0][side].ref += '-other' },
+          v => { v.pull_requests[0][side].sha = prod },
+        ]),
+      ]) reject('actions/runs/200', change)
+      for (const [route, field] of [['actions/workflows/ci.yml/runs', 'workflow_runs'], ['actions/runs/200/attempts/2/jobs', 'jobs'], [`commits/${fix}/check-runs`, 'check_runs']]) {
+        for (const change of [
+          v => { delete v.total_count },
+          ...[null, '6', -1, 1.5, 1e100].map(count => v => { v.total_count = count }),
+          v => { delete v[field] },
+          v => { v[field] = {} },
+          v => { v.total_count++ },
+          v => { v[field].push(v[field][0]); v.total_count++ },
+        ]) reject(route, change)
+        assert.throws(() => observe((name, v) => name === route ? v[field] : undefined), /GitHub/, 'object endpoint must not accept a bare array')
+        // Each list spans a full page and an explicit terminal page. Unrelated
+        // native rows may be present but may not hide a missing matrix row.
+        const filler = Array.from({ length: 100 }, (_, i) => ({ id: 10000 + i, name: `unrelated-${i}` }))
+        const paged = (name, v, page) => name === route ? { total_count: 100 + v[field].length, [field]: page === 1 ? structuredClone(filler) : v[field] } : undefined
+        assert.equal(observe(paged).mainSha, tip)
+        for (const mode of ['repeat', 'short', 'count-drift', 'missing-count', 'oversize']) assert.throws(() => observe((name, v, page) => {
+          const result = paged(name, v, page)
+          if (!result) return
+          if (mode === 'repeat' && page === 2) result[field] = filler
+          if (mode === 'short' && page === 1) result[field].pop()
+          if (mode === 'count-drift' && page === 2) result.total_count++
+          if (mode === 'missing-count' && page === 2) delete result.total_count
+          if (mode === 'oversize' && page === 1) result[field].push({ id: 20000 })
+          return result
+        }), /GitHub/, `${field}: ${mode}`)
+      }
+      reject('branches/main/protection', v => { v.enforce_admins.enabled = false })
+      reject('branches/main/protection', v => { v.required_status_checks.checks[0].app_id = 1 })
+      reject('branches/main/protection', v => { v.required_pull_request_reviews.bypass_pull_request_allowances = { users: [{}] } })
+      for (const change of [v => { v.workflow_runs[0].head_sha = prod }, v => { v.workflow_runs[0].head_branch = 'agent/other' }, v => { v.total_count = 2 }, v => { v.workflow_runs.push(v.workflow_runs[0]); v.total_count++ }]) reject('actions/workflows/ci.yml/runs', change)
+      for (const change of [v => { v.conclusion = 'failure' }, v => { v.head_sha = prod }, v => { v.head_branch = 'agent/other' }, v => { v.pull_requests[0].base.sha = base }, v => { v.repository.full_name = 'other/repo' }, v => { v.id++ }, v => { v.run_attempt++ }]) reject('actions/runs/200', change)
+      assert.equal(observe((route, v) => { if (route === 'actions/runs/200') v.pull_requests = [] }).mainSha, tip)
+      for (const change of [v => { v.jobs[0].head_sha = prod }, v => { v.jobs[0].conclusion = 'skipped' }, v => { v.jobs.push(v.jobs[0]); v.total_count++ }, v => { v.jobs.pop() }, v => { v.total_count++ }]) reject('actions/runs/200/attempts/2/jobs', change)
+      for (const change of [v => { v.check_runs[0].app.id = 1 }, v => { v.check_runs[0].details_url += '0' }, v => { v.check_runs[0].check_suite.id++ }, v => { v.check_runs[0].head_sha = prod }, v => { v.check_runs[0].conclusion = 'failure' }]) reject(`commits/${fix}/check-runs`, change)
+      for (const number of [174, 175]) for (const change of [v => { v.base.sha = prod }, v => { v.base.ref = 'dev' }, v => { v.head.sha = prod }, v => { v.merge_commit_sha = prod }, v => { v.head.repo.full_name = 'other/repo' }]) reject(`pulls/${number}`, change)
+      reject(`commits/${tip}/pulls`, v => v.push(v[0])); reject(`commits/${anchor}/pulls`, v => v.splice(0))
+      reject(`git/commits/${tip}`, v => v.parents.reverse()); reject(`git/commits/${sync}`, v => v.parents.reverse())
+      reject(`git/commits/${fix}`, v => { v.parents = [{ sha: prod }] })
+      reject(`git/commits/${anchor}`, v => { v.tree.sha = oid(14) })
+      for (const change of [v => { v.truncated = true }, v => { v.sha = oid(15) }, v => { v.tree[0].sha = oid(35) }, v => { v.tree[1].mode = '100755' }, v => { v.tree[1].type = 'commit' }, v => v.tree.push(v.tree[0]), v => v.tree.pop()]) reject(`git/trees/${oid(14)}`, change)
+      // A disallowed intermediate commit remains disallowed after its revert.
+      const interim = oid(7); commits[interim] = commit(interim, 15, [anchor]); entries[15] = [blob('lib/index.js', 36), blob(control, 33)]; commits[fix].parents = [{ sha: interim }]
+      assert.throws(() => observe(), /non-controller/)
+      assert.equal(writes, 0)
+    })
     check('prod->main 仅允许保留可信 main 既有控制器更新且禁止业务文件漂移', () => {
       const rc = awaitableReleaseModule
       const shaOf = c => c.repeat(40)
@@ -1119,23 +1441,24 @@ try {
       const syncPr = { number: 201, merged: true, base: { ref: 'main', sha: baseSha, repo: { full_name: repo } }, head: { ref: 'agent/release-main-sync-v1.3.0', sha: syncHeadSha, repo: { full_name: repo } }, merge_commit_sha: mainSha }
       const syncArgs = { base: 'main', head: syncPr.head.ref, mergeSha: mainSha, headSha: syncHeadSha, mergeCommit: { sha: mainSha, tree: { sha: mainTree }, parents: [{ sha: baseSha }, { sha: syncHeadSha }] }, headCommit: { sha: syncHeadSha, tree: { sha: mainTree }, parents: [{ sha: baseSha }, { sha: sha }] }, testedTree: tree, prodSha: sha, prodCommit: { sha, tree: { sha: tree } }, mainTreeDiff: { mainEntries, prodEntries, baseEntries } }
       assert.equal(rc.validatePromotion(syncPr, syncArgs).number, 201)
+      // PR174's real ISO separator must pass the same gate as future refs.
+      for (const ref of ['agent/release-main-sync-131-20261207T1131z', 'agent/release-main-sync-131-20261207t1131z']) {
+        assert.equal(rc.validatePromotion({ ...syncPr, head: { ...syncPr.head, ref } }, { ...syncArgs, head: ref }).number, 201)
+      }
+      for (const ref of ['Agent/release-main-sync-131-20261207T1131z', 'agent/release-main-sync-ABC', 'agent/release-main-sync-131-T1131z', 'agent/release-main-sync-131-20261207T1131Z', 'agent/other-branch']) {
+        assert.throws(() => rc.validatePromotion({ ...syncPr, head: { ...syncPr.head, ref } }, { ...syncArgs, head: ref }), /direction/)
+      }
       assert.throws(() => rc.validatePromotion({ ...syncPr, head: { ...syncPr.head, ref: 'agent/other-branch' } }, { ...syncArgs, head: 'agent/other-branch' }), /direction/)
       assert.throws(() => rc.validatePromotion(syncPr, { ...syncArgs, headCommit: { ...syncArgs.headCommit, parents: [{ sha: baseSha }, { sha: shaOf('c') }] } }), /parent/)
       assert.throws(() => rc.validatePromotion(syncPr, { ...syncArgs, prodCommit: { sha, tree: { sha: shaOf('c') } } }), /tree mismatch/)
 
       // Canonical close envelope & CLI verify-close + verifyState reconcile trusted-main controller preservation.
-      const dir = mkdtempSync(path.join(temp, 'main-sync-close-')), snap = path.join(dir, 'snap'), build = path.join(dir, 'build')
-      mkdirSync(snap); mkdirSync(build)
-      const archive = path.join(dir, 'src.tar')
-      assert.equal(commandRun('git', ['archive', '--format=tar', '--output', archive, 'HEAD'], { cwd: root }).status, 0)
-      assert.equal(commandRun('tar', ['-xf', archive, '-C', snap]).status, 0)
-      for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(commandRun('git', args, { cwd: snap }).status, 0)
-      const realProdSha = commandRun('git', ['rev-parse', 'HEAD'], { cwd: snap }).stdout.trim(), realProdTree = commandRun('git', ['rev-parse', 'HEAD^{tree}'], { cwd: snap }).stdout.trim()
-      const formal = JSON.parse(readFileSync(path.join(snap, 'package.json'))).version, canary = `${formal}-canary.95`, start = Date.parse('2026-01-01T00:00:00Z'), stableAt = start + 86400000
+      const closeShared = getHeadPack('canary.95')
+      const snap = closeShared.snapshot, realProdSha = closeShared.sha, realProdTree = closeShared.tree, formal = closeShared.formal, canary = closeShared.canary, pack = closeShared.pack
+      const start = Date.parse('2026-01-01T00:00:00Z'), stableAt = start + 86400000
       const qaKey = generateKeyPairSync('ed25519'), relKey = generateKeyPairSync('ed25519'), issuer = { repo, workflow: rc.WORKFLOW, runId: 123, runAttempt: 1, sha: shaOf('c') }
       const trustedKeys = { qa: { role: 'qa', publicKey: qaKey.publicKey.export({ type: 'spki', format: 'pem' }) }, release: { role: 'release', publicKey: relKey.publicKey.export({ type: 'spki', format: 'pem' }) } }
       const checks = { repo, sha: realProdSha, tree: realProdTree, runId: 456, workflowPath: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', jobs: rc.REQUIRED_CHECKS.map(name => ({ name, status: 'completed', conclusion: 'success', headSha: realProdSha })) }
-      const pack = createReleaseClient().packSnapshot(snap, { prodSha: realProdSha, testedTree: realProdTree }, canary, build)
       const qaEvidence = rc.signEnvelope('qa', { repo, prodSha: realProdSha, testedTree: realProdTree, verdict: 'PASS', checks, commands: [{ command: 'npm test', exitCode: 0 }], observedAt: start - 1 }, { keyId: 'qa', issuer: { ...issuer, runId: 124 }, privateKey: qaKey.privateKey })
       let durable = rc.createCandidate({ repo, formalVersion: formal, canaryVersion: canary, prodSha: realProdSha, testedTree: realProdTree, qaEvidence, packageIntegrity: pack.packageIntegrity, businessDigest: pack.businessDigest, lastStable: { version: '0.0.1', sha: shaOf('0'), integrity: pack.packageIntegrity.stable } }, { keyId: 'release', issuer, privateKey: relKey.privateKey, trustedKeys, checks, now: start })
       const addEv = (kind, payload, at) => { durable = rc.appendEvidence(durable, rc.signEnvelope(kind, { candidateId: durable.candidate.payload.id, sequence: durable.events.length + 1, previousEventDigest: rc.envelopeDigest(durable.events.at(-1) || durable.candidate), observedAt: at, ...payload }, { keyId: 'release', issuer, privateKey: relKey.privateKey }), { phase: 'probe', repo, prodSha: realProdSha, testedTree: realProdTree, checks, trustedKeys, now: at }) }
@@ -1145,7 +1468,15 @@ try {
 
       assert.throws(() => rc.appendEvidence(durable, rc.signEnvelope('close', { candidateId: durable.candidate.payload.id, sequence: durable.events.length + 1, previousEventDigest: rc.envelopeDigest(durable.events.at(-1)), observedAt: stableAt + 2000, registryIntegrity: pack.packageIntegrity.stable, tagSha: realProdSha, githubRelease: true, prodSha: realProdSha, mainTree: mainTree, testedTree: realProdTree, controllerHotfixPaths: ['lib/index.js'], mainPrMerged: true }, { keyId: 'release', issuer, privateKey: relKey.privateKey }), { phase: 'probe', repo, prodSha: realProdSha, testedTree: realProdTree, checks, trustedKeys, now: stableAt + 2000 }), /close/)
 
-      const dispatchReq = rc.dispatchIdentity({ operationId: rc.digest({ test: 'main-sync-close' }), phase: 'verify-close', ref: realProdSha, candidate: canary })
+      let dispatchReq = rc.dispatchIdentity({ operationId: rc.digest({ test: 'main-sync-close' }), phase: 'verify-close', ref: realProdSha, candidate: canary })
+      const failedReq = rc.dispatchIdentity({ operationId: rc.digest({ test: 'failed-main-sync-close' }), phase: 'verify-close', ref: realProdSha, candidate: canary })
+      const repairTip = shaOf('b'), repairHead = shaOf('a'), repairTree = shaOf('0')
+      const repairEntries = mainEntries.map(e => e.path === 'scripts/release-candidate-cli.mjs' ? { ...e, sha: shaOf('a') } : e)
+      const repairPr = { number: 202, merged: true, base: { ref: 'main', sha: mainSha, repo: { id: 1453594476, full_name: repo } }, head: { ref: 'agent/controller-repair', sha: repairHead, repo: { id: 1453594476, full_name: repo } }, merge_commit_sha: repairTip }
+      const repairJobs = rc.REQUIRED_CHECKS.map((name, i) => ({ id: 5000 + i, name, head_sha: repairHead, status: 'completed', conclusion: 'success' }))
+      const failedNative = () => ({ id: 122, repository: { full_name: repo }, path: rc.WORKFLOW, event: 'workflow_dispatch', head_branch: 'main', head_sha: mainSha, run_attempt: 1, display_title: failedReq.marker, created_at: '2026-01-01T00:00:00Z', status: failureMode === 'pending' ? 'in_progress' : 'completed', conclusion: failureMode === 'success' ? 'success' : 'failure' })
+      let repairActive = false, failureMode = 'failure', requestSuffix = ''
+      const sideEffects = []
       const env = { ...process.env, GH_TOKEN: 'synthetic', NPM_TOKEN: 'synthetic', RELEASE_TRUSTED_KEYS: JSON.stringify(trustedKeys), RELEASE_KEY_ID: 'release', RELEASE_PRIVATE_KEY: relKey.privateKey.export({ type: 'pkcs8', format: 'pem' }), GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: repo, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', GITHUB_WORKFLOW_REF: `${repo}/.github/workflows/release.yml@refs/heads/main`, GITHUB_SHA: issuer.sha, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1', RELEASE_OPERATION_ID: dispatchReq.operationId, RELEASE_OPERATION_KEY: dispatchReq.operationKey, RELEASE_PHASE: 'verify-close', RELEASE_REF: realProdSha, RELEASE_CANDIDATE: canary, RELEASE_QA_RUN: '', RELEASE_CANARY_NUMBER: '' }
       const stored = new Map(), stableTgz = readFileSync(pack.files.stable), sumsBytes = Buffer.from(`${rc.digest(stableTgz)}  ${path.basename(pack.files.stable)}\n`)
       const candRel = { id: 77, draft: true, prerelease: true, tag_name: `v${canary}`, name: `orca-rc:${durable.candidate.payload.id}`, body: JSON.stringify({ ...durable, events: [] }), assets: [] }
@@ -1160,29 +1491,41 @@ try {
           if (args.includes('dist-tags')) return ok({ latest: formal, canary })
           return ok(args.includes('dist.integrity') ? JSON.stringify(pack.packageIntegrity.stable) : { name: 'dsh-paper-workbench', version: formal, dist: { integrity: pack.packageIntegrity.stable } })
         }
-        if (bin === 'gh' && args[0] === 'run' && args[1] === 'download') { writeFileSync(path.join(args[args.indexOf('--dir') + 1], 'release-request.json'), JSON.stringify(dispatchReq)); return ok('') }
-        if (bin === 'gh' && args[0] === 'release' && args[1] === 'upload') { const b = readFileSync(args[3]), aid = stored.size + 1; stored.set(aid, b); candRel.assets.push({ id: aid, name: path.basename(args[3]), size: b.length }); return ok('') }
+        if (bin === 'gh' && args[0] === 'run' && args[1] === 'download') { writeFileSync(path.join(args[args.indexOf('--dir') + 1], 'release-request.json'), JSON.stringify(args[2] === '122' ? failedReq : dispatchReq) + requestSuffix); return ok('') }
+        if (bin === 'gh' && args[0] === 'release' && args[1] === 'upload') { sideEffects.push('upload'); const b = readFileSync(args[3]), aid = stored.size + 1; stored.set(aid, b); candRel.assets.push({ id: aid, name: path.basename(args[3]), size: b.length }); return ok('') }
         if (bin === 'gh' && args[0] === 'api') {
+          for (const flag of ['--method', '-X']) if (args.includes(flag) && args[args.indexOf(flag) + 1] !== 'GET') sideEffects.push('api-write')
           const url = args[1].split('?')[0]
           let v
           if (url.endsWith('/git/ref/heads/prod')) v = { object: { sha: realProdSha } }
-          else if (url.endsWith('/git/ref/heads/main')) v = { object: { sha: mainSha } }
+          else if (url.endsWith('/git/ref/heads/main')) v = { object: { sha: repairActive ? repairTip : mainSha } }
+          else if (url.endsWith(`/git/commits/${repairTip}`)) v = { sha: repairTip, tree: { sha: repairTree }, parents: [{ sha: mainSha }, { sha: repairHead }] }
+          else if (url.endsWith(`/git/commits/${repairHead}`)) v = { sha: repairHead, tree: { sha: repairTree }, parents: [{ sha: mainSha }] }
           else if (url.endsWith(`/git/commits/${mainSha}`)) v = { sha: mainSha, tree: { sha: mainTree }, parents: [{ sha: baseSha }, { sha: syncHeadSha }] }
           else if (url.endsWith(`/git/commits/${syncHeadSha}`)) v = { sha: syncHeadSha, tree: { sha: mainTree }, parents: [{ sha: baseSha }, { sha: realProdSha }] }
           else if (url.endsWith(`/git/commits/${baseSha}`)) v = { sha: baseSha, tree: { sha: baseTree }, parents: [{ sha: shaOf('7') }, { sha: shaOf('c') }] }
           else if (url.includes('/git/commits/')) { const cs = url.split('/').at(-1), idx = promoHeads.indexOf(cs); v = { sha: cs, tree: { sha: realProdTree }, parents: (idx >= 0 && idx < 3 ? [promoBaseShas[idx], promoHeads[idx + 1]] : [shaOf('7')]).map(s => ({ sha: s })) } }
           else if (url.endsWith(`/commits/${mainSha}/pulls`)) v = [{ number: 201, base: { ref: 'main' }, merge_commit_sha: mainSha, merged_at: '2026-01-02' }]
+          else if (url.endsWith(`/commits/${repairTip}/pulls`)) v = [{ number: 202, base: { ref: 'main' }, merge_commit_sha: repairTip, merged_at: '2026-01-02' }]
           else if (url.includes('/commits/') && url.endsWith('/pulls')) { const idx = promoHeads.indexOf(url.split('/').at(-2)); v = [{ number: 7 + idx, base: { ref: promoBases[idx] }, merge_commit_sha: promoHeads[idx], merged_at: '2026-01-01' }] }
           else if (url.endsWith('/pulls/201')) v = syncPr
+          else if (url.endsWith('/pulls/202')) v = repairPr
           else if (/\/pulls\/[789]$/.test(url)) { const idx = Number(url.split('/').at(-1)) - 7; v = { number: 7 + idx, merged: true, merge_commit_sha: promoHeads[idx], base: { ref: promoBases[idx], sha: promoBaseShas[idx], repo: { full_name: repo } }, head: { ref: promoSources[idx], sha: promoHeads[idx + 1], repo: { full_name: repo } } } }
           else if (url.endsWith(`/git/trees/${mainTree}`)) v = { sha: mainTree, truncated: truncateMainTree, tree: driftMainNonController ? [entry('package.json', shaOf('c')), entry('scripts/release-candidate-cli.mjs', shaOf('6'))] : mainEntries }
           else if (url.endsWith(`/git/trees/${realProdTree}`)) v = { sha: realProdTree, truncated: false, tree: prodEntries }
           else if (url.endsWith(`/git/trees/${baseTree}`)) v = { sha: baseTree, truncated: false, tree: baseEntries }
-          else if (url.includes('/actions/workflows/ci.yml/runs')) v = { workflow_runs: [{ id: 456, head_sha: realProdSha, head_branch: 'prod', event: 'push', repository: { full_name: repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }] }
-          else if (url.includes('/actions/workflows/release.yml/runs')) v = { workflow_runs: [{ id: 123, repository: { full_name: repo }, path: rc.WORKFLOW, event: 'workflow_dispatch', head_branch: 'main', head_sha: issuer.sha, run_attempt: 1, display_title: dispatchReq.marker, created_at: '2026-01-01T00:00:00Z', status: 'in_progress', conclusion: null }] }
-          else if (url.endsWith('/actions/runs/456/jobs')) v = { jobs: checks.jobs.map(j => ({ ...j, head_sha: realProdSha })) }
-          else if (url.endsWith('/actions/runs/123/jobs')) v = { jobs: [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }] }
-          else if (url.endsWith('/actions/runs/123')) v = { id: 123, repository: { full_name: repo }, path: rc.WORKFLOW, event: 'workflow_dispatch', head_branch: 'main', head_sha: issuer.sha, run_attempt: 1, display_title: dispatchReq.marker, created_at: '2026-01-01T00:00:00Z', status: 'in_progress', conclusion: null }
+          else if (url.endsWith(`/git/trees/${repairTree}`)) v = { sha: repairTree, truncated: false, tree: repairEntries }
+          else if (url.endsWith('/branches/main/protection')) v = { enforce_admins: { enabled: true }, allow_force_pushes: { enabled: false }, allow_deletions: { enabled: false }, required_pull_request_reviews: {}, required_status_checks: { checks: rc.REQUIRED_CHECKS.map(context => ({ context, app_id: 15368 })) } }
+          else if (url.endsWith(`/commits/${repairHead}/check-runs`)) v = nativeList('check_runs', repairJobs.map(j => ({ ...j, app: { id: 15368, slug: 'github-actions' }, check_suite: { id: 789 }, details_url: `https://github.com/${repo}/actions/runs/457/job/${j.id}` })))
+          else if (url.endsWith('/actions/runs/457/attempts/2/jobs')) v = nativeList('jobs', repairJobs)
+          else if (url.endsWith('/actions/runs/457')) v = { id: 457, run_attempt: 2, check_suite_id: 789, repository: { id: 1453594476, full_name: repo }, path: '.github/workflows/ci.yml', event: 'pull_request', head_sha: repairHead, head_branch: repairPr.head.ref, status: 'completed', conclusion: 'success', pull_requests: [] }
+          else if (url.includes('/actions/workflows/ci.yml/runs')) v = args[1].includes(repairHead) ? nativeList('workflow_runs', [{ id: 457, head_sha: repairHead, head_branch: repairPr.head.ref, event: 'pull_request' }]) : nativeList('workflow_runs', [{ id: 456, head_sha: realProdSha, head_branch: 'prod', event: 'push', repository: { full_name: repo }, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success' }])
+          else if (url.includes('/actions/workflows/release.yml/runs')) v = nativeList('workflow_runs', [failedNative(), ...(failureMode === 'duplicate' ? [{ ...failedNative(), id: 121 }] : []), { id: 123, repository: { full_name: repo }, path: rc.WORKFLOW, event: 'workflow_dispatch', head_branch: 'main', head_sha: env.GITHUB_SHA, run_attempt: 1, display_title: dispatchReq.marker, created_at: '2026-01-01T00:00:00Z', status: 'in_progress', conclusion: null }])
+          else if (url.endsWith('/actions/runs/456/jobs')) v = nativeList('jobs', checks.jobs.map(j => ({ ...j, head_sha: realProdSha })))
+          else if (url.endsWith('/actions/runs/123/jobs')) v = nativeList('jobs', [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }])
+          else if (url.endsWith('/actions/runs/122/jobs')) v = nativeList('jobs', failureMode === 'pending' ? [] : [{ name: 'Validate explicit release request', status: 'completed', conclusion: 'success' }])
+          else if (url.endsWith('/actions/runs/122')) v = failedNative()
+          else if (url.endsWith('/actions/runs/123')) v = { id: 123, repository: { full_name: repo }, path: rc.WORKFLOW, event: 'workflow_dispatch', head_branch: 'main', head_sha: env.GITHUB_SHA, run_attempt: 1, display_title: dispatchReq.marker, created_at: '2026-01-01T00:00:00Z', status: 'in_progress', conclusion: null }
           else if (url.endsWith(`/git/ref/tags/v${formal}`) || url.endsWith(`/git/ref/tags/v${canary}`)) v = { ref: `refs/tags/${url.split('/tags/')[1]}`, object: { type: 'commit', sha: realProdSha } }
           else if (url.includes('/releases/assets/')) { const b = stored.get(Number(url.split('/').at(-1))); return ok(opts.encoding === null ? b : b.toString('utf8')) }
           else if (url.endsWith(`/releases/${candRel.id}/assets`)) v = candRel.assets
@@ -1196,7 +1539,46 @@ try {
         }
         return commandRun(bin, args, opts)
       } })
+      const frozenBefore = rc.canonical(durable), failedBefore = rc.canonical(failedReq)
+      repairActive = true
+      const failed = { request: failedReq, workflowSha: mainSha, notBefore: '2026-01-01T00:00:00Z', runId: 122, runAttempt: 1 }
+      const prepare = () => client.prepareCloseRecovery({ failed, controllerSha: repairTip })
+      const proof = prepare()
+      assert.deepEqual(rc.dispatchIdentity({ ...failedReq, recovery: '' }), failedReq)
+      assert.equal(proof.failed.requestDigest, createHash('sha256').update(JSON.stringify(failedReq)).digest('hex'))
+      assert.deepEqual(proof.frozen.eventDigests, durable.events.map(rc.envelopeDigest))
+      assert.equal(proof.frozen.candidateId, durable.candidate.payload.id)
+      assert.equal(rc.canonical(durable), frozenBefore); assert.equal(rc.canonical(failedReq), failedBefore)
+      for (failureMode of ['success', 'duplicate', 'pending']) assert.throws(prepare, /recovery|UNKNOWN/)
+      failureMode = 'failure'
+      for (const bad of [{ ...failed, runAttempt: 2 }, { ...failed, runId: 121 }, { ...failed, workflowSha: shaOf('e') }, { ...failed, request: { ...failedReq, candidate: '9.9.9-canary.1' } }]) assert.throws(() => client.prepareCloseRecovery({ failed: bad, controllerSha: repairTip }))
+      assert.throws(() => client.prepareCloseRecovery({ failed, controllerSha: mainSha }))
+      assert.throws(() => rc.dispatchIdentity({ ...failedReq, recovery: proof }), /identity conflict/)
+      const successorId = rc.digest({ test: 'successor-close' })
+      const setProof = value => { dispatchReq = rc.dispatchIdentity({ operationId: successorId, phase: 'verify-close', ref: realProdSha, candidate: canary, recovery: value }); Object.assign(env, { GITHUB_SHA: repairTip, RELEASE_OPERATION_ID: dispatchReq.operationId, RELEASE_OPERATION_KEY: dispatchReq.operationKey, RELEASE_RECOVERY: rc.canonical(value) }) }
+      setProof(proof)
+      assert.notEqual(dispatchReq.marker, failedReq.marker)
+      assert.throws(() => rc.validateReleaseEnvelope(durable, { phase: 'close', repo, prodSha: realProdSha, testedTree: realProdTree, checks, trustedKeys, now: stableAt + 2000 }), /close/)
+      for (const change of [v => { v.failed.requestDigest = '0'.repeat(64) }, v => { v.frozen.eventDigests[0] = '0'.repeat(64) }, v => { v.frozen.packageIntegrity.stable = v.frozen.packageIntegrity.canary }, v => { v.frozen.businessDigest = '0'.repeat(64) }, v => { v.frozen.candidateId = '0'.repeat(64) }, v => { v.frozen.testedTree = shaOf('e') }, v => { v.controllerSha = shaOf('e') }]) {
+        const bad = structuredClone(proof); change(bad); setProof(bad)
+        assert.throws(() => client.workflow({ phase: 'verify-close', ref: realProdSha, candidate: canary, snapshot: snap }), /recovery|issuer/)
+      }
+      setProof(proof); requestSuffix = '\n'
+      assert.throws(() => client.workflow({ phase: 'verify-close', ref: realProdSha, candidate: canary, snapshot: snap }), /proof drift/)
+      requestSuffix = ''
+      env.GITHUB_RUN_ATTEMPT = '2'
+      assert.throws(() => client.workflow({ phase: 'verify-close', ref: realProdSha, candidate: canary, snapshot: snap }), /origin/)
+      env.GITHUB_RUN_ATTEMPT = '1'; env.RELEASE_KEY_ID = 'qa'
+      assert.throws(() => client.workflow({ phase: 'verify-close', ref: realProdSha, candidate: canary, snapshot: snap }), /可信|trusted/)
+      env.RELEASE_KEY_ID = 'release'
+      assert.deepEqual(sideEffects, [])
       const closed = client.workflow({ phase: 'verify-close', ref: realProdSha, candidate: canary, snapshot: snap })
+      assert.equal(closed.state.events.length, durable.events.length + 1)
+      assert.deepEqual(closed.state.events.slice(0, -1), durable.events)
+      assert.equal(closed.state.events.at(-1).issuer.sha, repairTip)
+      assert.equal(closed.state.events.at(-1).issuer.operationKey, dispatchReq.operationKey)
+      assert.equal(closed.state.events.at(-1).payload.previousEventDigest, rc.envelopeDigest(durable.events.at(-1)))
+      assert.throws(prepare, /already closed/)
       assert.equal(closed.projection.closeReady, true)
       assert.equal(client.verifyState(closed.state, 'close').closeReady, true)
       truncateMainTree = true

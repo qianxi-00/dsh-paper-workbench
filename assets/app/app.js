@@ -25,6 +25,7 @@ const AI_KEY = 'pb.ai.v1'
 // 面板每次重新挂载（关掉再打开 / 切走切回）都等于重开一个页面：
 // 当前论文、页签、页码、滚动位置都记在这儿，回来时还原成离开时的样子。
 const SESSION_KEY = 'pb.session.v1'
+const UI_THEME_KEY = 'paper-workbench.uiTheme'
 const LAYOUT_DEFAULT = { side: 272, outline: 200, chat: 340, sideOpen: true, outlineOpen: true, chatOpen: true }
 // 三条分隔条：min/max 与默认值（与 CSS 的视觉宽度一致，拖到 <120 松手即收起）
 const LAYOUT_LIMITS = {
@@ -40,6 +41,21 @@ const state = {
   filter: '',
   picked: new Set(),
   categoryEditor: null,
+  classifyModal: {
+    open: false,
+    scope: 'unclassified',
+    mode: 'hybrid',
+    preferredText: '',
+    loading: false,
+    applying: false,
+    reqSeq: 0,
+    error: '',
+    llmError: '',
+    engine: '',
+    model: '',
+    existingTopics: [],
+    items: [],
+  },
   importDirReport: null,
   expanded: loadTree(), // 已展开的专题（默认空 = 全部收起）
   tempCollapsed: new Set(), // 搜索期间的临时收起，不写 localStorage
@@ -53,7 +69,9 @@ const state = {
   page: 1,
   pageInfo: null,
   pageDims: {}, // 每页的 pt 尺寸（用于占位比例，避免滚动时页面高度乱跳）
-  pageScrollTop: 0, // 原文连续滚动的位置（重绘后还原）
+  compareScrollTop: 0, // 对照页连续滚动的位置（切页签/重绘后还原）
+  compareAnchor: null, // 对照页视口顶锚定段落 { key, offset }，避免 content-visibility 估计高度漂移
+  pageScrollTop: 0, // 原文连续滚动的位置（切页签/重绘后还原）
   pendingPage: 0, // 重绘后要滚到的页码（跳转/缩放时用）
   pageObserver: null,
   pageSpy: null,
@@ -111,6 +129,7 @@ const state = {
   // v3：文内搜索 / PDF 深色 / 回收站 / 任务日志 / 自检 / 配图 / 原生会话
   search: { open: false, q: '', hits: [], active: 0, busy: false, error: '' },
   dark: loadDark(),
+  uiTheme: loadUiTheme(),
   trash: { open: false, items: [], busy: false, error: '' },
   logs: { open: false, events: [], lastSeq: 0, timer: null },
   review: null,
@@ -137,6 +156,43 @@ const state = {
   convPicker: { open: false, q: '' },
   attachBusy: false,
   native: { available: null, open: false, conversationId: '', blockId: '', pending: new Set() },
+  promptsData: { loaded: false, loading: false, unsupported: false, error: '', schemaVersion: 1, config: null, resolved: null, presets: [], slots: [], targetLanguages: [] },
+  promptsDraft: null,
+  promptsDirty: false,
+  promptsUi: { open: false, tab: 'translate', previewSlot: '', previewResult: null, previewLoading: false, previewReqSeq: 0, bulkOpen: false, bulkText: '', importOpen: false, importText: '', importMode: 'merge', busy: '', customTargetOpen: false },
+  usageStats: { loaded: false, loading: false, unsupported: false, data: null },
+  outlineTab: 'toc',
+  cropSelection: null,
+  formulas: { paperId: '', query: '', loading: false, error: '', total: 0, matched: 0, items: [] },
+  citationsModal: {
+    open: false,
+    tab: 'export',
+    format: 'bibtex',
+    scope: 'current',
+    exportText: '',
+    exportCount: 0,
+    exportBusy: false,
+    exportReqSeq: 0,
+    exportError: '',
+    bibFormat: 'bibtex',
+    bibText: '',
+    bibTopic: '',
+    bibAllowMetadataOnly: false,
+    bibBusy: false,
+    bibError: '',
+    bibResult: null,
+    zoteroDbPath: '',
+    zoteroStorageDir: '',
+    zoteroCollection: '',
+    zoteroAllowMetadataOnly: false,
+    zoteroBusy: false,
+    zoteroError: '',
+    zoteroResult: null,
+  },
+  zhModal: { open: false, paperId: '', mode: 'zh-only', autoFit: true, minFontSize: 5.5, loading: false, busy: false, error: '', status: null },
+  globalSearch: { open: false, q: '', scope: 'all', limit: 20, loading: false, reindexing: false, error: '', engine: '', total: 0, hits: [] },
+  graphModal: { open: false, paperId: '', depth: 1, maxNodes: 60, loading: false, error: '', data: null, selectedNode: null },
+  exportModal: { open: false, paperId: '', template: 'review', loading: false, error: '', data: null },
 }
 
 let pendingScrollReset = false
@@ -417,8 +473,23 @@ function renderMarkdown(markdown) {
   return out.join('\n')
 }
 
+function safeMarkdownUrl(escapedUrl) {
+  const clean = String(escapedUrl || '').trim()
+  if (/&(?:quot|lt|gt|#)/i.test(clean)) return ''
+  if (/^(?:\/paper-workbench\/|https?:\/\/)[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+$/i.test(clean)) return clean
+  return ''
+}
+
 function inline(text) {
   return escapeHtml(text)
+    .replace(/!\[([^\]\n]*)\]\(([^)\s]+)\)/g, (match, alt, url) => {
+      const safe = safeMarkdownUrl(url)
+      return safe ? '<img class="study-note-clip-img" src="' + safe + '" alt="' + alt + '" loading="lazy">' : match
+    })
+    .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (match, label, url) => {
+      const safe = safeMarkdownUrl(url)
+      return safe ? '<a class="study-note-link" href="' + safe + '">' + label + '</a>' : match
+    })
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
 }
@@ -673,6 +744,7 @@ function saveSession(patch = {}, opts = {}) {
   if (sessionRestoring) return
   const meta = state.current && state.current.meta
   const scroller = document.querySelector('.compare-scroll')
+  const pageScroller = document.querySelector('.page-scroll')
   const existing = loadSession()
   const hasExplicitPaper = Object.hasOwn(patch, 'paperId')
   // 没打开论文时（刚启动）不要把上次的 paperId 抹成 null，除非显式传了 paperId: null
@@ -681,11 +753,13 @@ function saveSession(patch = {}, opts = {}) {
     tab: state.tab,
     page: state.page,
     sectionId: state.sectionId || null,
-    scrollTop: scroller ? scroller.scrollTop : existing.scrollTop,
+    scrollTop: scroller ? scroller.scrollTop : state.current ? state.compareScrollTop : existing.scrollTop,
+    pageScrollTop: pageScroller ? pageScroller.scrollTop : state.current ? state.pageScrollTop : existing.pageScrollTop,
     layout: { ...state.layout },
     expanded: [...state.expanded],
     readerAi: { ...state.ai },
     dark: state.dark,
+    uiTheme: state.uiTheme,
     onlineNavCollapsed: state.onlineNavCollapsed,
     ...patch,
   }
@@ -696,18 +770,20 @@ function saveSession(patch = {}, opts = {}) {
   }
   // 同时写一份到插件自己的数据目录：桌面端重启后端口会变，localStorage 按站点隔离会丢，
   // 服务端这份能让「退出再进」跨重启也回到原处。
-  const hasPrefPatch = ['paperId', 'layout', 'expanded', 'readerAi', 'dark', 'onlineNavCollapsed'].some((k) => Object.hasOwn(patch, k))
+  const hasPrefPatch = ['paperId', 'layout', 'expanded', 'readerAi', 'dark', 'uiTheme', 'onlineNavCollapsed'].some((k) => Object.hasOwn(patch, k))
   if (state.current || hasPrefPatch) {
     const remoteState = {
       paperId: next.paperId,
       tab: next.tab,
       page: next.page,
       scrollTop: next.scrollTop,
+      pageScrollTop: next.pageScrollTop,
       sectionId: next.sectionId,
       layout: next.layout,
       expanded: next.expanded,
       readerAi: next.readerAi,
       dark: next.dark,
+      uiTheme: next.uiTheme,
       onlineNavCollapsed: next.onlineNavCollapsed,
     }
     if (opts && opts.keepalive && typeof fetch === 'function') {
@@ -738,7 +814,7 @@ function pickSession(local, remote) {
   const remoteTime = String((remote && (remote.updatedAt || remote.at)) || '')
   const localTime = String((local && (local.updatedAt || local.at)) || '')
   const hasRemote = Boolean(
-    remote && (remote.paperId || remoteTime || remote.layout || remote.readerAi || typeof remote.dark === 'number' || Array.isArray(remote.expanded)),
+    remote && (remote.paperId || remoteTime || remote.layout || remote.readerAi || typeof remote.dark === 'number' || typeof remote.uiTheme === 'string' || Array.isArray(remote.expanded)),
   )
   const hasLocal = Boolean(local && (local.paperId || localTime))
   if (!hasRemote) return local || {}
@@ -1026,6 +1102,9 @@ async function loadAi(force = false) {
     const config = value.config || {}
     state.aiConfig = config.ai || config // 兼容 {ai:{…}} 与直接返回 AI 配置两种宿主实现
     if (config && (config.obsidian || config.topics || config.database)) state.fullConfig = config
+    if (config && config.prompts && typeof config.prompts === 'object') {
+      state.promptsData.config = config.prompts
+    }
   } catch {
     try {
       const legacy = await rpc('settings.get')
@@ -1134,17 +1213,18 @@ function translateHandlers(job) {
       state.trans[key] = { zh: text, model: (data && data.model) || '', at: new Date().toISOString() }
     }
     state.streams.delete(key)
-    paintTranslation(key)
-    paintTranslateChrome()
+    schedulePaintTranslation(key)
+    schedulePaintTranslateChrome()
   }
   const applySkippedKey = (data) => {
     const key = normalizeKey(data && data.key)
     if (!key) return
     state.streams.set(key, { status: 'skipped', text: '', message: String((data && data.reason) || '无需翻译') })
-    paintTranslation(key)
-    paintTranslateChrome()
+    schedulePaintTranslation(key)
+    schedulePaintTranslateChrome()
   }
   const applyTerminalEnd = (data) => {
+    flushScheduledPaints()
     state.translateBusy = false
     const pid = state.current?.meta?.id || state.translateJob?.paperId || ''
     if (state.translateJob) {
@@ -1188,7 +1268,7 @@ function translateHandlers(job) {
           total: Number(data.total) || 0,
           concurrency: Number(data.concurrency) || Number(state.aiConfig?.concurrency) || 1,
         }
-        paintTranslateChrome()
+        schedulePaintTranslateChrome()
         return
       }
       const key = normalizeKey(data && data.key)
@@ -1196,7 +1276,7 @@ function translateHandlers(job) {
       const item = state.streams.get(key) || { status: 'streaming', text: '', message: '' }
       item.status = 'streaming'
       state.streams.set(key, item)
-      paintTranslation(key)
+      schedulePaintTranslation(key)
     },
     delta(data) {
       if (!live()) return
@@ -1206,13 +1286,13 @@ function translateHandlers(job) {
       item.status = 'streaming'
       item.text = (item.text || '') + String((data && data.text) || '')
       state.streams.set(key, item)
-      paintTranslation(key)
+      schedulePaintTranslation(key)
     },
     progress(data) {
       if (!live() || !data) return
       state.translateJob = { ...(state.translateJob || {}), ...data }
       state.translateBusy = state.translateJob.status === 'running'
-      paintTranslateChrome()
+      schedulePaintTranslateChrome()
     },
     chunk(data) {
       if (!live() || !data) return
@@ -1221,6 +1301,7 @@ function translateHandlers(job) {
     },
     paused(data) {
       if (!live()) return
+      cancelScheduledPaints()
       state.translateJob = { ...(state.translateJob || {}), ...(data || {}), status: 'paused' }
       state.translateBusy = false
       if (state.job) state.job.stopped = true
@@ -1249,8 +1330,8 @@ function translateHandlers(job) {
       if (key) {
         job.failed.add(key)
         state.streams.set(key, { status: 'error', text: '', message: String((data && data.message) || '翻译失败') })
-        paintTranslation(key)
-        paintTranslateChrome()
+        schedulePaintTranslation(key)
+        schedulePaintTranslateChrome()
         return
       }
       state.translateError = String((data && data.message) || '翻译失败')
@@ -1258,7 +1339,7 @@ function translateHandlers(job) {
         state.translateBusy = false
         state.translateJob = { ...(state.translateJob || {}), status: 'error', error: state.translateError }
       }
-      paintTranslateChrome()
+      schedulePaintTranslateChrome()
     },
     end(data) {
       if (!live()) return
@@ -1325,6 +1406,7 @@ async function runTranslate(body, job) {
         const message = state.translateError ? '翻译失败，可重试' : '翻译已暂停，可继续'
         state.streams.set(key, { status: 'error', text: '', message })
       }
+      cancelScheduledPaints()
       paintAllTranslations()
       paintTranslateChrome()
       if (state.tab === 'compare') {
@@ -1403,6 +1485,7 @@ async function pauseTranslate() {
     if (item.status === 'pending' || item.status === 'streaming') state.streams.delete(k)
   }
   toast('已暂停翻译，可随时点「继续翻译」接着翻')
+  cancelScheduledPaints()
   paintAllTranslations()
   paintTranslateChrome()
   render()
@@ -1571,6 +1654,68 @@ function setReadMode(mode) {
 
 function toggleOnlyZh() {
   setReadMode(state.ai.onlyZh ? 'bilingual' : 'zh')
+}
+
+const rafPaint = {
+  keys: new Set(),
+  chrome: false,
+  id: 0,
+}
+
+function cancelScheduledPaints() {
+  if (rafPaint.id && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafPaint.id)
+  rafPaint.id = 0
+  rafPaint.keys.clear()
+  rafPaint.chrome = false
+}
+
+function paintTranslationBatch(keys) {
+  if (!keys || keys.length === 0) return
+  if (keys.length < 6) {
+    for (const key of keys) paintTranslation(key)
+    return
+  }
+  const wanted = new Set(keys)
+  const byKey = new Map()
+  for (const node of document.querySelectorAll('[data-zh]')) {
+    const key = node.getAttribute('data-zh')
+    if (!key || !wanted.has(key)) continue
+    let list = byKey.get(key)
+    if (!list) byKey.set(key, (list = []))
+    list.push(node)
+  }
+  for (const [key, list] of byKey) paintTranslation(key, list)
+}
+
+function flushScheduledPaints() {
+  if (rafPaint.id && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafPaint.id)
+  rafPaint.id = 0
+  const keys = [...rafPaint.keys]
+  const needChrome = rafPaint.chrome
+  rafPaint.keys.clear()
+  rafPaint.chrome = false
+  if (keys.length === 1) paintTranslation(keys[0])
+  else if (keys.length > 1) paintTranslationBatch(keys)
+  if (needChrome) paintTranslateChrome()
+}
+
+function schedulePaintTranslation(key) {
+  if (!key) return
+  if (typeof requestAnimationFrame !== 'function') {
+    paintTranslation(key)
+    return
+  }
+  rafPaint.keys.add(key)
+  if (!rafPaint.id) rafPaint.id = requestAnimationFrame(flushScheduledPaints)
+}
+
+function schedulePaintTranslateChrome() {
+  if (typeof requestAnimationFrame !== 'function') {
+    paintTranslateChrome()
+    return
+  }
+  rafPaint.chrome = true
+  if (!rafPaint.id) rafPaint.id = requestAnimationFrame(flushScheduledPaints)
 }
 
 function paintTranslation(key, nodes) {
@@ -1968,6 +2113,9 @@ async function openPaper(id, options = {}) {
     state.chat.messages = []
     state.chat.error = ''
     state.chat.busy = false
+    state.compareScrollTop = restore && Number.isFinite(Number(restore.scrollTop)) ? Number(restore.scrollTop) : 0
+    state.compareAnchor = null
+    state.pageScrollTop = restore && Number.isFinite(Number(restore.pageScrollTop)) ? Math.max(0, Number(restore.pageScrollTop)) : 0
     pendingScrollReset = !restore
     state.figures = []
     state.figuresByKey = {}
@@ -1981,6 +2129,12 @@ async function openPaper(id, options = {}) {
     state.pageLinesByPage = {}
     state.pageLinesPending = new Set()
     state.cropMode = false
+    state.cropSelection = null
+    state.outlineTab = 'toc'
+    state.formulas = { paperId: '', query: '', loading: false, error: '', total: 0, matched: 0, items: [] }
+    state.zhModal = { ...state.zhModal, open: false, paperId: '', status: null, error: '', busy: false, loading: false }
+    state.graphModal = { ...state.graphModal, open: false, paperId: '', data: null, selectedNode: null, error: '', loading: false }
+    state.exportModal = { ...state.exportModal, open: false, paperId: '', data: null, error: '', loading: false }
     state.collapsed = { orig: new Set(), zh: new Set(), all: new Set() }
     selectionMemory = { text: '', at: 0, keys: [], host: null, pageRects: null }
     state.native.blockId = ''
@@ -2031,8 +2185,15 @@ async function openPaper(id, options = {}) {
       render()
       if (loaded) {
         if (restore && Number.isFinite(Number(restore.scrollTop))) {
+          state.compareScrollTop = Number(restore.scrollTop)
           const scroller = document.querySelector('.compare-scroll')
-          if (scroller) scroller.scrollTop = Number(restore.scrollTop)
+          if (scroller) scroller.scrollTop = state.compareScrollTop
+        }
+        if (restore && Number.isFinite(Number(restore.pageScrollTop)) && Number(restore.pageScrollTop) > 0) {
+          state.pageScrollTop = Math.max(0, Number(restore.pageScrollTop))
+          state.pendingPage = 0
+          const pageScroller = document.querySelector('.page-scroll')
+          if (pageScroller) pageScroller.scrollTop = state.pageScrollTop
         }
         saveSession({ paperId: id, tab: state.tab, page: state.page, sectionId: state.sectionId })
         if (!restore) void rememberPaper({ ...state.current.meta, paperId: id })
@@ -2183,13 +2344,15 @@ async function loadChat(id, seq) {
 }
 
 async function saveNotes(highlights) {
-  if (!state.current) return
+  if (!state.current) return false
   try {
     await rpc('notes.save', { id: state.current.meta.id, highlights })
     state.current.notes = { highlights }
     render()
+    return true
   } catch (error) {
     toast('保存笔记失败：' + error.message)
+    return false
   }
 }
 
@@ -2260,6 +2423,47 @@ function flushDeferredRender(force = false) {
   render(true)
 }
 
+function captureCompareAnchor(scroller) {
+  if (!scroller || !(scroller.scrollTop > 0)) return null
+  const sRect = typeof scroller.getBoundingClientRect === 'function' ? scroller.getBoundingClientRect() : null
+  if (!sRect) return null
+  const items = typeof scroller.querySelectorAll === 'function' ? scroller.querySelectorAll('[data-key]') : null
+  if (!items || !items.length) return null
+  let bestKey = ''
+  let bestOffset = 0
+  let bestDist = Infinity
+  for (const el of items) {
+    const key = el.getAttribute('data-key')
+    if (!key || typeof el.getBoundingClientRect !== 'function') continue
+    const rect = el.getBoundingClientRect()
+    const relTop = rect.top - sRect.top
+    const relBottom = rect.bottom !== undefined ? rect.bottom - sRect.top : relTop + (rect.height || 0)
+    // 优先取视口顶部第一段真正可见的段落（跨顶边或紧贴顶边）
+    if (relBottom > 12) return { key, offset: relTop }
+    const dist = Math.abs(relTop)
+    if (dist < bestDist) {
+      bestDist = dist
+      bestKey = key
+      bestOffset = relTop
+    }
+  }
+  return bestKey ? { key: bestKey, offset: bestOffset } : null
+}
+
+function alignCompareAnchor(scroller, anchor) {
+  if (!scroller || !anchor || !anchor.key) return 0
+  if (typeof scroller.getBoundingClientRect !== 'function') return 0
+  const anchorEl = scroller.querySelector('[data-key="' + cssKey(anchor.key) + '"]')
+  if (!anchorEl || typeof anchorEl.getBoundingClientRect !== 'function') return 0
+  const actualRelTop = anchorEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+  const delta = actualRelTop - (Number(anchor.offset) || 0)
+  if (Math.abs(delta) > 1) {
+    scroller.scrollTop = Math.max(0, scroller.scrollTop + delta)
+    state.compareScrollTop = scroller.scrollTop
+  }
+  return delta
+}
+
 function render(force = false) {
   // 用户正在正文里选字时别整页重绘：app.replaceChildren() 会把选区所在的节点一起换掉，
   // 拖选到一半节点被换掉，Chrome 会把选区挪到新节点上，mouseup 时取到的就不是用户选的那段。
@@ -2283,8 +2487,22 @@ function render(force = false) {
     clearTimeout(deferredTimer)
     deferredTimer = 0
   }
-  const previousScroll = pendingScrollReset ? 0 : (document.querySelector('.compare-scroll') || {}).scrollTop || 0
-  const previousPageScroll = (document.querySelector('.page-scroll') || {}).scrollTop || state.pageScrollTop || 0
+  const compareEl = document.querySelector('.compare-scroll')
+  const pageEl = document.querySelector('.page-scroll')
+  if (pendingScrollReset) {
+    state.compareScrollTop = 0
+    state.compareAnchor = null
+    state.pageScrollTop = 0
+  } else {
+    if (compareEl) {
+      state.compareScrollTop = compareEl.scrollTop
+      state.compareAnchor = captureCompareAnchor(compareEl)
+    }
+    if (pageEl) state.pageScrollTop = pageEl.scrollTop
+  }
+  const previousScroll = state.compareScrollTop || 0
+  const previousAnchor = previousScroll > 0 && state.compareAnchor ? { ...state.compareAnchor } : null
+  const previousPageScroll = state.pageScrollTop || 0
   const previousOutline = (document.querySelector('.outline') || {}).scrollTop || 0
   // 重绘会换掉输入框节点：正在对话里打字时把焦点与光标还回去
   const focusChat = !!(document.activeElement && document.activeElement.id === 'chat-input')
@@ -2306,9 +2524,65 @@ function render(force = false) {
   paintAllTranslations()
   const scroller = document.querySelector('.compare-scroll')
   if (scroller) {
-    if (previousScroll) scroller.scrollTop = previousScroll
-    // 位置变化就记一下，退出再进来能回到同一处
-    scroller.addEventListener('scroll', () => saveSessionSoon(), { passive: true })
+    let restoringAnchor = false
+    if (previousScroll) {
+      scroller.scrollTop = previousScroll
+      if (previousAnchor) {
+        alignCompareAnchor(scroller, previousAnchor)
+        const seqAtRestore = state.openSeq
+        if (typeof requestAnimationFrame === 'function') {
+          restoringAnchor = true
+          let frames = 0
+          let stableFrames = 0
+          let settleTimer = 0
+          const cancelRestore = () => {
+            restoringAnchor = false
+            if (settleTimer) {
+              clearTimeout(settleTimer)
+              settleTimer = 0
+            }
+          }
+          // 用户主动滚轮/拖拽/按键时立刻交还滚动控制权
+          for (const evName of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
+            scroller.addEventListener(evName, cancelRestore, { passive: true, once: true })
+          }
+          // content-visibility: auto 在大文档切回时会逐帧展开新入屏段落高度，多帧收敛直到锚定段落稳定
+          const step = () => {
+            if (!restoringAnchor || state.openSeq !== seqAtRestore || state.tab !== 'compare' || scroller.isConnected === false) {
+              cancelRestore()
+              return
+            }
+            const delta = alignCompareAnchor(scroller, previousAnchor)
+            frames += 1
+            if (Math.abs(delta) <= 2) stableFrames += 1
+            else stableFrames = 0
+            if (stableFrames >= 2 || frames >= 10) {
+              settleTimer = setTimeout(() => {
+                settleTimer = 0
+                if (restoringAnchor && state.openSeq === seqAtRestore && state.tab === 'compare' && scroller.isConnected !== false) {
+                  alignCompareAnchor(scroller, previousAnchor)
+                }
+                restoringAnchor = false
+              }, 160)
+              return
+            }
+            requestAnimationFrame(step)
+          }
+          requestAnimationFrame(step)
+        }
+      }
+    }
+    // 位置变化就记一下，退出再进来或切页签都能回到同一处（锚定收敛期间不覆盖原锚点）
+    scroller.addEventListener(
+      'scroll',
+      () => {
+        if (restoringAnchor) return
+        state.compareScrollTop = scroller.scrollTop
+        state.compareAnchor = captureCompareAnchor(scroller)
+        saveSessionSoon()
+      },
+      { passive: true },
+    )
   }
   const outline = document.querySelector('.outline')
   if (outline && previousOutline) outline.scrollTop = previousOutline
@@ -2328,7 +2602,59 @@ function render(force = false) {
   const chatList = document.querySelector('.chat-messages')
   if (chatList) chatList.scrollTop = chatList.scrollHeight
   setupSectionObserver()
+  renderModals()
   notifyReaderState()
+}
+
+function ensureModalRoot() {
+  let root = document.getElementById('pb-modal-root')
+  if (!root) {
+    root = document.createElement('div')
+    root.id = 'pb-modal-root'
+    root.className = 'pb-modal-root'
+    root.hidden = true
+    if (document.body) document.body.append(root)
+  }
+  return root
+}
+
+/** 弹层独立渲染进持久的 #pb-modal-root：打开/编辑/关闭设置、回收站、搜索等弹层绝不重建正文/页图 DOM。 */
+function renderModals() {
+  const root = ensureModalRoot()
+  const prevSettingsScroll = (root.querySelector('.modal.settings-view') || {}).scrollTop || 0
+  const overlays = []
+  if (state.showSettings) {
+    overlays.push(
+      h(
+        'div',
+        {
+          class: 'overlay settings-overlay',
+          onclick: (event) => {
+            if (event.target === event.currentTarget) closeSettings()
+          },
+        },
+        renderSettings(),
+      ),
+    )
+  }
+  if (state.search.open) overlays.push(renderSearchOverlay())
+  if (state.trash.open) overlays.push(renderTrashModal())
+  if (state.convPicker.open) overlays.push(renderConvPicker())
+  if (state.layoutReport) overlays.push(renderLayoutReport())
+  if (state.categoryEditor) overlays.push(renderCategoryEditor())
+  if (state.classifyModal.open) overlays.push(renderClassifyModal())
+  if (state.importDirReport) overlays.push(renderImportDirReport())
+  if (state.citationsModal.open) overlays.push(renderCitationsModal())
+  if (state.zhModal.open) overlays.push(renderZhPdfModal())
+  if (state.globalSearch.open) overlays.push(renderGlobalSearchModal())
+  if (state.graphModal.open) overlays.push(renderGraphModal())
+  if (state.exportModal.open) overlays.push(renderExportModal())
+  root.hidden = overlays.length === 0
+  root.replaceChildren(...overlays)
+  if (prevSettingsScroll > 0) {
+    const nextModal = root.querySelector('.modal.settings-view')
+    if (nextModal) nextModal.scrollTop = prevSettingsScroll
+  }
 }
 
 function renderShell() {
@@ -2393,6 +2719,9 @@ function renderSide() {
           ? h('button', { onclick: importFromVault, title: '扫描 Obsidian 卡片里记录的原始 PDF 并入库' }, '从笔记库导入')
           : null,
         h('button', { onclick: importFromDir, title: '批量导入本地 PDF；子目录最多扫描 4 层、每次最多 500 份，未扫描范围会在结果中说明' }, '批量导入目录'),
+        h('button', { id: 'open-citations-modal', onclick: () => openCitationsModal('export'), title: '多格式引用导出与 BibTeX / RIS / Zotero 批量导入' }, '引用 / 导入导出'),
+        h('button', { id: 'open-global-search', onclick: () => openGlobalSearch(), title: '跨论文检索全文、译文与研读笔记（FTS5 / BM25）' }, '全库检索'),
+        h('button', { id: 'open-auto-classify', onclick: () => openClassifyModal(), title: '规则 + AI 双层智能分类与标签整理（预览勾选后应用）' }, '✨ 智能分类'),
         h('button', { onclick: () => toggleOnline() }, state.tab === 'online' ? '返回阅读' : '在线检索'),
         state.picked.size > 0
           ? h('button', { class: 'primary', onclick: comparePicked, title: '让 agent 对比这些论文并写一篇方向综述' }, '对比综述 (' + state.picked.size + ')')
@@ -2402,14 +2731,25 @@ function renderSide() {
       h(
         'div',
         { class: 'tree-toolbar' },
-        h('span', { class: 'hint' }, searching ? '搜索：命中分组临时展开' : '展开 ' + topicKeys.filter((topic) => state.expanded.has(topic)).length + ' / ' + topicKeys.length + ' 组'),
-        h('span', { class: 'library-state-legend', 'aria-label': '阅读状态图例：灰色未读，橙黄色阅读中，绿色已读' },
+        h(
+          'div',
+          { class: 'tree-toolbar-row' },
+          h('span', { class: 'hint tree-toolbar-count' }, searching ? '搜索：命中分组临时展开' : '展开 ' + topicKeys.filter((topic) => state.expanded.has(topic)).length + ' / ' + topicKeys.length + ' 组'),
+          h('span', { class: 'spacer' }),
+          h(
+            'div',
+            { class: 'tree-toolbar-actions' },
+            h('button', { class: 'ghost', title: '展开所有分组', onclick: () => expandAllGroups(topicKeys, searching) }, '全部展开'),
+            h('button', { class: 'ghost', title: '收起所有分组', onclick: () => collapseAllGroups(topicKeys, searching) }, '全部收起'),
+          ),
+        ),
+        h(
+          'span',
+          { class: 'library-state-legend', 'aria-label': '阅读状态图例：灰色未读，橙黄色阅读中，绿色已读' },
           h('span', { class: 'legend-item' }, h('i', { class: 'dot unread', title: '未读' }), '未读'),
           h('span', { class: 'legend-item' }, h('i', { class: 'dot reading', title: '阅读中' }), '阅读中'),
-          h('span', { class: 'legend-item' }, h('i', { class: 'dot read', title: '已读' }), '已读')),
-        h('span', { class: 'spacer' }),
-        h('button', { class: 'ghost', title: '展开所有分组', onclick: () => expandAllGroups(topicKeys, searching) }, '全部展开'),
-        h('button', { class: 'ghost', title: '收起所有分组', onclick: () => collapseAllGroups(topicKeys, searching) }, '全部收起'),
+          h('span', { class: 'legend-item' }, h('i', { class: 'dot read', title: '已读' }), '已读'),
+        ),
       ),
     ),
     h(
@@ -2481,7 +2821,7 @@ function renderSide() {
                         h('div', { class: 'paper-title' }, paper.title),
                         h('div', { class: 'paper-meta' }, [paper.year, fmtAuthors(paper.authors), paper.pageCount ? paper.pageCount + ' 页' : ''].filter(Boolean).join(' · ')),
                       ),
-                      h('button', { class: 'ghost paper-category', 'data-classify-paper': paper.id, title: '移入已有或新建分类', onclick: event => { event.stopPropagation(); state.categoryEditor = { id: paper.id, value: paper.topics?.[0] || '', error: '', busy: false }; render() } }, '分类'),
+                      h('button', { class: 'ghost paper-category', 'data-classify-paper': paper.id, title: '移入已有或新建分类', onclick: event => { event.stopPropagation(); state.categoryEditor = { id: paper.id, value: paper.topics?.[0] || '', error: '', busy: false }; renderModals() } }, '分类'),
                       (() => {
                         const liveJob =
                           state.current && state.current.meta.id === paper.id && state.translateJob
@@ -2527,13 +2867,14 @@ function renderSide() {
 function renderCategoryEditor() {
   const editor = state.categoryEditor
   const names = [...new Set(state.papers.flatMap(paper => paper.topics || []))].sort()
-  const close = () => { if (!editor.busy) { state.categoryEditor = null; render() } }
+  const close = () => { if (!editor.busy) { state.categoryEditor = null; renderModals() } }
   const save = async value => {
     const category = String(value || '').trim()
-    if (category.length > 100) { editor.error = '分类名称最多 100 个字符'; render(); return }
+    if (category.length > 100) { editor.error = '分类名称最多 100 个字符'; renderModals(); return }
     editor.busy = true
     editor.error = ''
-    render()
+    renderModals()
+    let saved = false
     try {
       await rpc('library.update', { id: editor.id, patch: { topics: category ? [category] : [] } })
       if (category) state.expanded.add(category)
@@ -2541,8 +2882,9 @@ function renderCategoryEditor() {
       saveTree()
       await loadLibrary()
       if (state.categoryEditor === editor) state.categoryEditor = null
+      saved = true
     } catch (error) { editor.error = error.message }
-    finally { editor.busy = false; render() }
+    finally { editor.busy = false; if (saved) render(); else renderModals() }
   }
   return h('div', { class: 'overlay', onclick: event => { if (event.target === event.currentTarget) close() } },
     h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '论文分类' },
@@ -2555,10 +2897,363 @@ function renderCategoryEditor() {
         h('button', { id: 'paper-category-clear', disabled: editor.busy, onclick: () => save('') }, '移至未分类'))))
 }
 
+function openClassifyModal() {
+  const cm = state.classifyModal
+  const unclassifiedCount = state.papers.filter((p) => !Array.isArray(p.topics) || p.topics.length === 0).length
+  cm.reqSeq += 1
+  cm.open = true
+  cm.scope = state.picked.size > 0 ? 'selected' : unclassifiedCount > 0 ? 'unclassified' : 'all'
+  cm.mode = 'hybrid'
+  cm.error = ''
+  cm.llmError = ''
+  cm.engine = ''
+  cm.model = ''
+  cm.items = []
+  cm.loading = false
+  cm.applying = false
+  renderModals()
+  if (state.papers.length > 0) void runAutoClassify()
+}
+
+async function runAutoClassify() {
+  const cm = state.classifyModal
+  if (cm.applying) return
+  const seq = ++cm.reqSeq
+  cm.loading = true
+  cm.error = ''
+  cm.llmError = ''
+  renderModals()
+  try {
+    const preferredTopics = String(cm.preferredText || '')
+      .split(/[,，;；\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const res = await rpc('library.classify.suggest', {
+      scope: cm.scope,
+      mode: cm.mode,
+      paperIds: cm.scope === 'selected' ? [...state.picked] : [],
+      preferredTopics,
+    })
+    if (seq !== cm.reqSeq || !cm.open) return
+    cm.engine = String((res && res.engine) || cm.mode)
+    cm.model = String((res && res.model) || '')
+    cm.llmError = String((res && res.llmError) || '')
+    cm.existingTopics = Array.isArray(res && res.existingTopics) ? res.existingTopics : []
+    cm.items = (Array.isArray(res && res.items) ? res.items : []).map((it) => ({
+      id: it.id,
+      title: it.title || it.id,
+      currentTopic: (it.currentTopics && it.currentTopics[0]) || '',
+      topic: it.suggestedTopic || '',
+      tagsText: Array.isArray(it.suggestedTags) ? it.suggestedTags.join(', ') : '',
+      source: it.source || 'none',
+      confidence: it.confidence || 'none',
+      reason: it.reason || '',
+      selected: Boolean(it.source && it.source !== 'none' && it.suggestedTopic && it.changed),
+    }))
+  } catch (error) {
+    if (seq !== cm.reqSeq || !cm.open) return
+    cm.error = error && error.message ? error.message : String(error)
+  } finally {
+    if (seq === cm.reqSeq) {
+      cm.loading = false
+      if (cm.open) renderModals()
+    }
+  }
+}
+
+async function applyAutoClassify() {
+  const cm = state.classifyModal
+  if (cm.loading || cm.applying) return
+  const chosen = cm.items.filter((it) => it.selected)
+  if (chosen.length === 0) {
+    cm.error = '请至少勾选一篇要应用的论文'
+    renderModals()
+    return
+  }
+  cm.applying = true
+  cm.error = ''
+  renderModals()
+  let appliedOk = false
+  try {
+    const changes = chosen.map((it) => {
+      const topic = String(it.topic || '').trim()
+      const tags = String(it.tagsText || '')
+        .split(/[,，;；、]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+      return {
+        id: it.id,
+        topics: topic ? [topic] : [],
+        tags,
+      }
+    })
+    const res = await rpc('library.classify.apply', { changes })
+    for (const row of (res && res.updated) || []) {
+      const t = (row.topics && row.topics[0]) || '未分类'
+      state.expanded.add(t)
+    }
+    saveTree()
+    await loadLibrary()
+    cm.open = false
+    appliedOk = true
+    const count = Number(res && res.updatedCount) || changes.length
+    toast('已完成 ' + count + ' 篇论文的分类与标签更新')
+  } catch (error) {
+    cm.error = error && error.message ? error.message : String(error)
+  } finally {
+    cm.applying = false
+    if (appliedOk) render()
+    else renderModals()
+  }
+}
+
+function renderClassifyModal() {
+  const cm = state.classifyModal
+  const close = () => {
+    if (cm.applying) return
+    cm.reqSeq += 1
+    cm.loading = false
+    cm.open = false
+    renderModals()
+  }
+  const syncClassifySelectionDom = (targetEl, item) => {
+    const rowEl =
+      (targetEl && typeof targetEl.closest === 'function' && targetEl.closest('.classify-item')) ||
+      document.querySelector('[data-classify-row="' + cssKey(item.id) + '"]')
+    if (rowEl) {
+      rowEl.classList.toggle('is-selected', Boolean(item.selected))
+      const rowCheck = rowEl.querySelector('input[type="checkbox"]')
+      if (rowCheck) rowCheck.checked = Boolean(item.selected)
+    }
+    const nextSelected = cm.items.filter((x) => x.selected).length
+    const nextAll = cm.items.length > 0 && nextSelected === cm.items.length
+    const selectAll = document.getElementById('classify-select-all')
+    if (selectAll) selectAll.checked = nextAll
+    const selectAllLabel = document.getElementById('classify-select-all-label')
+    if (selectAllLabel) selectAllLabel.textContent = '全选（已选 ' + nextSelected + ' / ' + cm.items.length + ' 篇）'
+    const applyBtn = document.getElementById('classify-apply-btn')
+    if (applyBtn) {
+      const disabled = Boolean(cm.loading || cm.applying || nextSelected === 0)
+      applyBtn.disabled = disabled
+      if (disabled) applyBtn.setAttribute('disabled', '')
+      else applyBtn.removeAttribute('disabled')
+      applyBtn.textContent = cm.applying ? '应用中…' : '应用已选（' + nextSelected + ' 篇）'
+    }
+  }
+  const unclassifiedCount = state.papers.filter((p) => !Array.isArray(p.topics) || p.topics.length === 0).length
+  const pickedCount = state.picked.size
+  const selectedCount = cm.items.filter((it) => it.selected).length
+  const allSelected = cm.items.length > 0 && selectedCount === cm.items.length
+  const topicOptions = [
+    ...new Set([
+      ...state.papers.flatMap((p) => p.topics || []),
+      ...cm.items.map((it) => it.topic).filter(Boolean),
+    ]),
+  ].sort()
+  const engineLabel =
+    cm.engine === 'ai'
+      ? 'AI 智能' + (cm.model ? '（' + cm.model + '）' : '')
+      : cm.engine === 'hybrid'
+        ? 'AI + 规则混合'
+        : cm.engine === 'rule-fallback'
+          ? '规则兜底'
+          : cm.engine === 'rules'
+            ? '本地规则（零 Token）'
+            : ''
+
+  return h(
+    'div',
+    { class: 'overlay', onclick: (event) => { if (event.target === event.currentTarget) close() } },
+    h(
+      'div',
+      { class: 'modal classify-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '论文自动分类管理' },
+      h(
+        'div',
+        { class: 'modal-head' },
+        h('strong', {}, '✨ 论文自动分类管理'),
+        engineLabel ? h('span', { class: 'classify-engine-tag' }, engineLabel) : null,
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', onclick: close, disabled: cm.applying }, '关闭'),
+      ),
+      h(
+        'div',
+        { class: 'classify-controls' },
+        h(
+          'div',
+          { class: 'row' },
+          h('label', { for: 'classify-scope' }, '范围'),
+          h(
+            'select',
+            {
+              id: 'classify-scope',
+              disabled: cm.loading || cm.applying,
+              onchange: (e) => {
+                cm.scope = e.target.value
+                renderModals()
+              },
+            },
+            h('option', { value: 'unclassified', selected: cm.scope === 'unclassified' }, '仅未分类论文（' + unclassifiedCount + ' 篇）'),
+            pickedCount > 0 ? h('option', { value: 'selected', selected: cm.scope === 'selected' }, '已勾选论文（' + pickedCount + ' 篇）') : null,
+            h('option', { value: 'all', selected: cm.scope === 'all' }, '全库论文（' + state.papers.length + ' 篇）'),
+          ),
+          h('label', { for: 'classify-mode' }, '方式'),
+          h(
+            'select',
+            {
+              id: 'classify-mode',
+              disabled: cm.loading || cm.applying,
+              onchange: (e) => {
+                cm.mode = e.target.value
+                renderModals()
+              },
+            },
+            h('option', { value: 'hybrid', selected: cm.mode === 'hybrid' }, '规则 + AI 混合（推荐）'),
+            h('option', { value: 'rules', selected: cm.mode === 'rules' }, '仅本地规则（零 Token）'),
+          ),
+          h(
+            'button',
+            { id: 'classify-run-btn', type: 'button', class: 'primary', disabled: cm.loading || cm.applying, onclick: runAutoClassify },
+            cm.loading ? '分析中…' : '重新分析',
+          ),
+        ),
+        h(
+          'div',
+          { class: 'field' },
+          h('input', {
+            id: 'classify-preferred-input',
+            type: 'text',
+            placeholder: '可选：自定义期望分类目录（逗号分隔，如：LLM Agent, RAG, 多模态）；留空则优先复用现有分类',
+            value: cm.preferredText,
+            disabled: cm.loading || cm.applying,
+            oninput: (e) => {
+              cm.preferredText = e.target.value
+            },
+          }),
+        ),
+      ),
+      cm.llmError ? h('div', { class: 'hint classify-warn' }, '提示：' + cm.llmError) : null,
+      cm.error ? h('div', { class: 'error', role: 'alert' }, cm.error) : null,
+      h('datalist', { id: 'classify-topic-options' }, topicOptions.map((name) => h('option', { value: name }, name))),
+      cm.loading
+        ? h('div', { class: 'hint', style: { padding: '16px 4px' } }, '正在分析论文标题、摘要与已有分类体系…')
+        : cm.items.length === 0
+          ? h('div', { class: 'hint', style: { padding: '16px 4px' } }, cm.scope === 'unclassified' ? '当前没有未分类论文，可切换为「全库论文」重新整理。' : '没有符合范围的论文。')
+          : h(
+              'div',
+              { class: 'classify-list-wrap' },
+              h(
+                'div',
+                { class: 'classify-list-bar' },
+                h(
+                  'label',
+                  { class: 'row' },
+                  h('input', {
+                    id: 'classify-select-all',
+                    type: 'checkbox',
+                    checked: allSelected,
+                    onchange: (e) => {
+                      const next = Boolean(e.target.checked)
+                      for (const it of cm.items) it.selected = next
+                      renderModals()
+                    },
+                  }),
+                  h('span', { id: 'classify-select-all-label' }, '全选（已选 ' + selectedCount + ' / ' + cm.items.length + ' 篇）'),
+                ),
+                h('span', { class: 'hint' }, '可直接修改每篇的建议分类或标签，确认后才会写库'),
+              ),
+              h(
+                'div',
+                { class: 'classify-list' },
+                cm.items.map((it) =>
+                  h(
+                    'div',
+                    { class: 'classify-item' + (it.selected ? ' is-selected' : ''), 'data-classify-row': it.id },
+                    h('input', {
+                      type: 'checkbox',
+                      checked: it.selected,
+                      disabled: cm.applying,
+                      onchange: (e) => {
+                        it.selected = Boolean(e.target.checked)
+                        renderModals()
+                      },
+                    }),
+                    h(
+                      'div',
+                      { class: 'classify-item-body' },
+                      h(
+                        'div',
+                        { class: 'classify-item-head' },
+                        h('span', { class: 'classify-item-title', title: it.title }, it.title),
+                        h(
+                          'span',
+                          { class: 'classify-badge ' + (it.source === 'ai' ? 'is-ai' : it.source === 'rule' ? 'is-rule' : 'is-none') },
+                          it.source === 'ai' ? 'AI' : it.source === 'rule' ? '规则' : '待定',
+                        ),
+                      ),
+                      h(
+                        'div',
+                        { class: 'classify-item-fields' },
+                        h('span', { class: 'classify-old' }, (it.currentTopic || '未分类') + ' →'),
+                        h('input', {
+                          type: 'text',
+                          class: 'classify-topic-input',
+                          'data-classify-topic': it.id,
+                          list: 'classify-topic-options',
+                          placeholder: '输入或选择分类',
+                          value: it.topic,
+                          disabled: cm.applying,
+                          oninput: (e) => {
+                            it.topic = e.target.value
+                            if (it.topic.trim()) {
+                              it.selected = true
+                              syncClassifySelectionDom(e.target, it)
+                            }
+                          },
+                        }),
+                        h('input', {
+                          type: 'text',
+                          class: 'classify-tags-input',
+                          'data-classify-tags': it.id,
+                          placeholder: '标签（逗号分隔）',
+                          value: it.tagsText,
+                          disabled: cm.applying,
+                          oninput: (e) => {
+                            it.tagsText = e.target.value
+                          },
+                        }),
+                      ),
+                      it.reason ? h('div', { class: 'classify-item-reason' }, it.reason) : null,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+      h(
+        'div',
+        { class: 'row classify-foot' },
+        h('span', { class: 'hint' }, '提示：可在「⚙ 设置 → 提示词与学科预设」中自定义 AI 自动分类规则。'),
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', onclick: close, disabled: cm.applying }, '取消'),
+        h(
+          'button',
+          {
+            id: 'classify-apply-btn',
+            type: 'button',
+            class: 'primary',
+            disabled: cm.loading || cm.applying || selectedCount === 0,
+            onclick: applyAutoClassify,
+          },
+          cm.applying ? '应用中…' : '应用已选（' + selectedCount + ' 篇）',
+        ),
+      ),
+    ),
+  )
+}
+
 function renderImportDirReport() {
   const { scan, summary } = state.importDirReport
   const reasons = { 'max-depth': '超出 ' + scan.maxDepth + ' 层扫描深度', 'max-files': '达到每次 ' + scan.maxFiles + ' 份 PDF 上限', 'read-error': '目录读取失败' }
-  const close = () => { state.importDirReport = null; render() }
+  const close = () => { state.importDirReport = null; renderModals() }
   return h('div', { class: 'overlay' },
     h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '目录导入扫描范围' },
       h('div', { class: 'modal-head' }, h('strong', {}, '目录扫描不完整'), h('span', { class: 'spacer' }), h('button', { onclick: close }, '关闭')),
@@ -2607,18 +3302,10 @@ function toggleOnline() {
 }
 
 function renderMain() {
-  const overlays = []
-  if (state.search.open) overlays.push(renderSearchOverlay())
-  if (state.trash.open) overlays.push(renderTrashModal())
-  if (state.convPicker.open) overlays.push(renderConvPicker())
-  if (state.layoutReport) overlays.push(renderLayoutReport())
-  if (state.categoryEditor) overlays.push(renderCategoryEditor())
-  if (state.importDirReport) overlays.push(renderImportDirReport())
-  if (state.showSettings) return h('section', { class: 'main' }, renderTopbar(), h('div', { class: 'content' }, renderSettings()), ...overlays)
   const isOnline = state.tab === 'online' || (!state.current && state.online.items.length > 0)
   const content = isOnline ? renderOnline() : !state.current ? renderEmpty() : renderReader()
   const showNativeSubbar = NATIVE_READER && state.current && !isOnline && state.tab !== 'compare'
-  return h('section', { class: 'main' }, renderTopbar(), showNativeSubbar ? renderNativeActions() : null, content, ...overlays)
+  return h('section', { class: 'main' }, renderTopbar(), showNativeSubbar ? renderNativeActions() : null, content)
 }
 
 function nativeReaderStatus() {
@@ -2668,6 +3355,7 @@ function renderTopbar() {
     ['compare', '对照'],
     ['page', '原文页'],
     ['notes', '笔记'],
+    ['formulas', '∑ 公式'],
     ...(obsidianEnabled() ? [['card', '卡片']] : []),
   ]
   const notesBadge =
@@ -2705,6 +3393,29 @@ function renderTopbar() {
       paneButton('chat', '对话'),
       h('span', { class: 'topbar-sep', 'aria-hidden': 'true' }),
       meta ? h('button', { class: 'ghost', 'data-act': 'search', disabled: !hostReady(), title: hostReady() ? '文内搜索（Ctrl+F）' : '重启桌面端后可用', onclick: openSearch }, '🔍') : null,
+      h('button', { class: 'ghost', 'data-act': 'global-search', title: '跨论文全库检索', onclick: () => openGlobalSearch() }, '全库检索'),
+      meta ? h('button', { class: 'ghost', 'data-act': 'citation-graph', title: '查看当前论文引文谱系图谱', onclick: () => openGraphModal() }, '引文图谱') : null,
+      h('button', { class: 'ghost', 'data-act': 'citations', title: '引用导出 / BibTeX / RIS / Zotero 导入', onclick: () => openCitationsModal('export') }, '引用'),
+      h(
+        'button',
+        {
+          id: 'ui-theme-toggle',
+          class: 'ghost' + (effectiveUiDark() ? ' active' : ''),
+          'data-act': 'ui-theme',
+          'data-ui-theme': state.uiTheme,
+          'aria-pressed': effectiveUiDark() ? 'true' : 'false',
+          title:
+            '全局界面主题：' +
+            (state.uiTheme === 'system'
+              ? '跟随系统（当前' + (effectiveUiDark() ? '深色' : '浅色') + '）'
+              : state.uiTheme === 'dark'
+                ? '深色'
+                : '浅色') +
+            '（点击一键切换深浅；可在「⚙ 设置」中选跟随系统）',
+          onclick: toggleUiTheme,
+        },
+        effectiveUiDark() ? '🌙' : '☀️',
+      ),
       h('button', { class: 'ghost', 'data-act': 'dark', title: 'PDF 深色（三档：关/柔和/强）', onclick: cycleDark }, state.dark === 0 ? '◐' : state.dark === 1 ? '◑' : '◒'),
       h('button', { class: 'ghost', 'data-act': 'trash', disabled: !hostReady(), title: hostReady() ? '回收站' : '重启桌面端后可用', onclick: openTrash }, '🗑'),
       meta
@@ -2742,12 +3453,22 @@ function renderTopbar() {
 }
 
 function switchTab(key) {
+  const compareEl = document.querySelector('.compare-scroll')
+  if (compareEl) {
+    state.compareScrollTop = compareEl.scrollTop
+    state.compareAnchor = captureCompareAnchor(compareEl)
+  }
+  const pageEl = document.querySelector('.page-scroll')
+  if (pageEl) state.pageScrollTop = pageEl.scrollTop
   state.tab = key
   if (key === 'card') {
     loadCard().then(() => render())
   }
   if (key === 'page' && state.current && !state.pageInfo) {
     loadPage(state.page).then(() => render())
+  }
+  if (key === 'formulas' && state.current) {
+    void loadFormulas(state.formulas.query)
   }
   render()
   saveSession({ tab: key, page: state.page })
@@ -2790,6 +3511,7 @@ function renderReader() {
 function renderTabBody() {
   if (state.tab === 'page') return renderPagePane()
   if (state.tab === 'notes') return renderNotesPane()
+  if (state.tab === 'formulas') return renderFormulaTabPane()
   if (state.tab === 'card') return renderCardPane()
   return renderCompare()
 }
@@ -2811,9 +3533,44 @@ function sectionsOf() {
 }
 
 function renderOutline(sections) {
+  const switchHead = h(
+    'div',
+    { class: 'outline-tabs', role: 'tablist', 'aria-label': '侧边导航' },
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'outline-tab' + (state.outlineTab !== 'formulas' ? ' active' : ''),
+        'data-outline-tab': 'toc',
+        onclick: () => {
+          state.outlineTab = 'toc'
+          render()
+        },
+      },
+      '目录',
+    ),
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'outline-tab' + (state.outlineTab === 'formulas' ? ' active' : ''),
+        'data-outline-tab': 'formulas',
+        onclick: () => {
+          state.outlineTab = 'formulas'
+          void loadFormulas(state.formulas.query)
+          render()
+        },
+      },
+      '∑ 公式',
+    ),
+  )
+  if (state.outlineTab === 'formulas') {
+    return h('div', { class: 'outline', 'aria-label': '论文公式列表' }, switchHead, renderFormulaPanelBody({ compact: true }))
+  }
   return h(
     'div',
     { class: 'outline', 'aria-label': '论文目录' },
+    switchHead,
     sections.map((section) => {
       const level = Math.min(3, section.level || 1)
       const titleKey = section.hash ? 't:' + String(section.hash).toLowerCase() : ''
@@ -2876,6 +3633,22 @@ function jumpToSection(section) {
   }
 }
 
+function renderPromptTemplate(template, vars = {}) {
+  return String(template || '').replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (match, key) => {
+    if (!Object.hasOwn(vars, key)) return match
+    return String(vars[key] ?? '')
+  })
+}
+
+function userQuickTemplate(slot) {
+  const custom = state.promptsData && state.promptsData.config && state.promptsData.config.quick && state.promptsData.config.quick[slot]
+  if (typeof custom === 'string' && custom.trim() !== '') return custom
+  const preset = state.promptsData && state.promptsData.config && state.promptsData.config.preset
+  const resolved = state.promptsData && state.promptsData.resolved && state.promptsData.resolved.quick && state.promptsData.resolved.quick[slot]
+  if (preset && preset !== 'academic-default' && typeof resolved === 'string' && resolved.trim() !== '') return resolved
+  return ''
+}
+
 function explainSection(sectionId) {
   const section = sectionsOf().find((item) => item.id === sectionId)
   if (!NATIVE_READER && !state.layout.chatOpen) {
@@ -2883,9 +3656,19 @@ function explainSection(sectionId) {
     saveLayout()
   }
   const targetPage = section?.page || state.page || 1
-  const prompt = section
-    ? '请深入讲解本节《' + section.title + '》：梳理核心思路、关键公式或架构设计细节、与前后文的逻辑衔接，并标注原文引用。'
-    : '请讲解当前阅读页（第 ' + targetPage + ' 页）的核心内容与关键细节，并标注原文引用。'
+  const meta = (state.current && state.current.meta) || {}
+  const customTpl = userQuickTemplate('explainSection')
+  const prompt = customTpl
+    ? renderPromptTemplate(customTpl, {
+        title: String(meta.title || ''),
+        id: String(meta.id || ''),
+        sectionTitle: section ? section.title : '第 ' + targetPage + ' 页',
+        sectionId: section ? section.id : sectionId || '',
+        page: String(targetPage),
+      })
+    : section
+      ? '请深入讲解本节《' + section.title + '》：梳理核心思路、关键公式或架构设计细节、与前后文的逻辑衔接，并标注原文引用。'
+      : '请讲解当前阅读页（第 ' + targetPage + ' 页）的核心内容与关键细节，并标注原文引用。'
   sendChat(prompt, chatContext({ sectionId: section ? section.id : sectionId || null, page: targetPage, scope: 'section' }))
 }
 
@@ -3103,6 +3886,61 @@ function renderTableGrid(paragraph) {
  * 行内公式：图注/表注里模型给的是 `$n=12$` 这类 LaTeX，直接显示会是源码。
  * 只切 `$…$`（不含跨行），渲染失败退回原文，绝不拼 HTML。
  */
+const KATEX_CACHE_MAX = 2000
+const katexCache = new Map()
+
+/**
+ * 2,000 条 LRU 缓存：重复公式直接复用 KaTeX 生成的 HTML，避免重绘与翻页时反复解析。
+ * 若环境仅提供 katex.render 而无 renderToString，返回 null 由调用方退回 katex.render。
+ */
+function renderKatexCached(tex, displayMode = false) {
+  const raw = String(tex || '')
+  if (!raw) return null
+  const katex = typeof window !== 'undefined' ? window.katex : null
+  if (!katex || typeof katex.renderToString !== 'function') return null
+  const cacheKey = (displayMode ? 'D:' : 'I:') + raw
+  if (katexCache.has(cacheKey)) {
+    const cached = katexCache.get(cacheKey)
+    katexCache.delete(cacheKey)
+    katexCache.set(cacheKey, cached)
+    return cached
+  }
+  try {
+    const html = katex.renderToString(raw, {
+      displayMode: !!displayMode,
+      throwOnError: false,
+      strict: false,
+      trust: false,
+      output: 'html',
+    })
+    katexCache.set(cacheKey, html)
+    if (katexCache.size > KATEX_CACHE_MAX) {
+      katexCache.delete(katexCache.keys().next().value)
+    }
+    return html
+  } catch {
+    return null
+  }
+}
+
+function applyKatexToElement(el, tex, displayMode = false) {
+  const cached = renderKatexCached(tex, displayMode)
+  if (typeof cached === 'string') {
+    el.innerHTML = cached
+    return true
+  }
+  const katex = typeof window !== 'undefined' ? window.katex : null
+  if (katex && typeof katex.render === 'function') {
+    try {
+      katex.render(tex, el, { displayMode: !!displayMode, throwOnError: false, strict: false, trust: false, output: 'html' })
+      return true
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
 function appendInlineMath(box, text) {
   const value = String(text || '')
   const pattern = /\$(?!\s)([^$\n]{1,240}?)(?<!\s)\$/g
@@ -3112,17 +3950,7 @@ function appendInlineMath(box, text) {
     if (/^\d+(?:[.,]\d+)?(?:\s|\)|,|\b\s+(?:and|or|to|vs\.?)\b)/i.test(match[1])) continue
     if (match.index > last) box.append(document.createTextNode(value.slice(last, match.index)))
     const span = h('span', { class: 'inline-math', 'data-tex': '$' + match[1] + '$' })
-    const katex = typeof window !== 'undefined' ? window.katex : null
-    let ok = false
-    if (katex && typeof katex.render === 'function') {
-      try {
-        katex.render(match[1], span, { displayMode: false, throwOnError: false, strict: false, trust: false, output: 'html' })
-        ok = true
-      } catch {
-        ok = false
-      }
-    }
-    if (!ok) span.textContent = match[1]
+    if (!applyKatexToElement(span, match[1], false)) span.textContent = match[1]
     box.append(span)
     last = match.index + match[0].length
   }
@@ -3895,22 +4723,8 @@ function renderAlgorithmOrig(textValue) {
 
 function renderFormula(tex) {
   const box = h('div', { class: 'para-latex', 'data-tex': '$$' + tex + '$$' })
-  const katex = typeof window !== 'undefined' ? window.katex : null
   if (tex === '') return box
-  if (katex && typeof katex.render === 'function') {
-    try {
-      katex.render(tex, box, {
-        displayMode: true,
-        throwOnError: false,
-        strict: false,
-        trust: false,
-        output: 'html',
-      })
-      return box
-    } catch {
-      /* 落回源码 */
-    }
-  }
+  if (applyKatexToElement(box, tex, true)) return box
   box.classList.add('plain')
   box.textContent = tex
   return box
@@ -4157,6 +4971,8 @@ function renderCompareToolbar() {
           }, state.layoutQuality === 'passed' ? '版面质量 ✓' : '版面质量 ' + state.layoutBadPages)
           : null,
         h('button', { id: 'logs-toggle', class: 'ghost' + (state.logs.open ? ' active' : ''), disabled: !hostReady(), title: hostReady() ? '任务日志（翻译 / OCR / 自检）' : '重启桌面端后可用', onclick: toggleLogs }, state.logs.open ? '收起日志' : '任务日志'),
+        h('button', { id: 'compare-zhpdf-modal', class: 'ghost', disabled: !hostReady(), title: '双语 PDF 模式与自适应防溢出导出', onclick: () => openZhPdfModal() }, '双语版 PDF'),
+        ...renderAcademicExportButtons('ghost'),
       ),
     ),
   )
@@ -4337,10 +5153,98 @@ async function ensurePageTextLayer(paperId, page, wrap) {
   }
 }
 
+function buildCropOverlayActionBar(meta, page, rect) {
+  const stop = (event) => {
+    event.stopPropagation()
+  }
+  const captionInput = h('input', {
+    type: 'text',
+    class: 'crop-caption-input',
+    placeholder: '附图说明（可选）',
+    value: (state.cropSelection && state.cropSelection.caption) || '',
+    onpointerdown: stop,
+    onclick: stop,
+    oninput: (event) => {
+      if (state.cropSelection) state.cropSelection.caption = event.target.value
+    },
+  })
+  const placeAbove = rect.y1 > 0.78
+  const barStyle = {
+    left: Math.max(2, Math.min(62, rect.x0 * 100)).toFixed(2) + '%',
+    ...(placeAbove
+      ? { bottom: Math.min(92, Math.max(2, (1 - rect.y0) * 100 + 1.5)).toFixed(2) + '%' }
+      : { top: Math.min(90, rect.y1 * 100 + 1.5).toFixed(2) + '%' }),
+  }
+  return h(
+    'div',
+    {
+      class: 'crop-action-bar' + (placeAbove ? ' place-above' : ''),
+      onpointerdown: stop,
+      onpointerup: stop,
+      onclick: stop,
+      style: barStyle,
+    },
+    captionInput,
+    h(
+      'button',
+      {
+        id: 'crop-save-note',
+        type: 'button',
+        class: 'primary',
+        onclick: () => saveCropToNote(meta.id, page, rect, state.cropSelection?.caption || ''),
+      },
+      '存为笔记附图',
+    ),
+    h(
+      'button',
+      {
+        id: 'crop-send-agent',
+        type: 'button',
+        onclick: () => sendCropToAgent(meta.id, page, rect),
+      },
+      '发给右侧 Agent',
+    ),
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'ghost',
+        onclick: () => {
+          state.cropSelection = null
+          render(true)
+        },
+      },
+      '重选',
+    ),
+  )
+}
+
 function renderCropOverlay(meta, page, wrap) {
-  const overlay = h('div', { class: 'crop-overlay', title: '按住左键拖动框选任意区域，松手即截图发往右侧会话讲解' })
+  const overlay = h('div', { class: 'crop-overlay', title: '按住左键拖动框选任意区域，松手选择「存为笔记附图」或「发给右侧 Agent」' })
   let drag = null
   let boxEl = null
+
+  const activeSel =
+    state.cropSelection &&
+    state.cropSelection.paperId === meta.id &&
+    state.cropSelection.page === page
+      ? state.cropSelection.rect
+      : null
+
+  if (activeSel) {
+    overlay.append(
+      h('div', {
+        class: 'crop-box confirmed',
+        style: {
+          left: (activeSel.x0 * 100).toFixed(2) + '%',
+          top: (activeSel.y0 * 100).toFixed(2) + '%',
+          width: ((activeSel.x1 - activeSel.x0) * 100).toFixed(2) + '%',
+          height: ((activeSel.y1 - activeSel.y0) * 100).toFixed(2) + '%',
+        },
+      }),
+      buildCropOverlayActionBar(meta, page, activeSel),
+    )
+  }
 
   const toNorm = (clientX, clientY) => {
     const r = wrap.getBoundingClientRect()
@@ -4356,6 +5260,8 @@ function renderCropOverlay(meta, page, wrap) {
     if (e.button !== undefined && e.button !== 0) return
     e.preventDefault()
     e.stopPropagation()
+    state.cropSelection = null
+    for (const old of overlay.querySelectorAll('.crop-box.confirmed, .crop-action-bar')) old.remove()
     try {
       overlay.setPointerCapture && overlay.setPointerCapture(e.pointerId)
     } catch {
@@ -4383,7 +5289,7 @@ function renderCropOverlay(meta, page, wrap) {
     boxEl.style.height = (hgt * 100).toFixed(2) + '%'
   })
 
-  const finishCrop = async (e) => {
+  const finishCrop = (e) => {
     if (!drag) return
     if (e && e.clientX !== undefined && e.clientY !== undefined) {
       const pt = toNorm(e.clientX, e.clientY)
@@ -4402,33 +5308,8 @@ function renderCropOverlay(meta, page, wrap) {
       boxEl = null
     }
     if (rect.x1 - rect.x0 < 0.015 || rect.y1 - rect.y0 < 0.015) return
-    state.cropMode = false
+    state.cropSelection = { paperId: meta.id, page, rect, caption: '' }
     render(true)
-    toast('正在截取选中区域并发送到会话…')
-    try {
-      const res = await rpc('pdf.cropRegion', { id: meta.id, page, rect })
-      const cleanTxt = String((res && res.text) || '').trim()
-      const promptLines = [
-        '请结合附带的论文第 ' + page + ' 页局部截图，深入讲解该框选区域的内容（若是架构图/实验表请拆解模块数据流与关键指标结论；若是公式/伪代码请逐项解释符号与核心直觉，并标注 [p.' + page + '] 引用）：',
-      ]
-      if (cleanTxt) {
-        promptLines.push('> 框选区提取文本：\n> ' + cleanTxt.replace(/\n+/g, '\n> '))
-      }
-      if (NATIVE_READER) {
-        askNative(promptLines.join('\n\n'), {
-          scope: 'selection',
-          selection: cleanTxt || ('[第 ' + page + ' 页框选截图]'),
-          explicitSource: { page, sectionId: state.sectionId || null, blockId: null, revision: state.doc?.revision || null },
-          attachment: res && res.imageBase64
-            ? { name: res.fileName || (meta.id + '-p' + page + '-crop.png'), mime: res.mime || 'image/png', dataBase64: res.imageBase64 }
-            : undefined,
-        })
-      } else {
-        sendChat(promptLines.join('\n\n'), chatContext({ page, scope: 'selection', selection: cleanTxt || ('[p.' + page + ' 框选区域]') }))
-      }
-    } catch (error) {
-      toast('框选截图失败：' + error.message)
-    }
   }
 
   overlay.addEventListener('pointerup', finishCrop)
@@ -4583,6 +5464,7 @@ function renderPagePane() {
           title: '在 PDF 页面上拖动框选图表、公式或段落，松手即高清截图发往右侧会话深入讲解',
           onclick: () => {
             state.cropMode = !state.cropMode
+            if (!state.cropMode) state.cropSelection = null
             render(true)
           },
         },
@@ -4595,6 +5477,12 @@ function renderPagePane() {
         title: '先通过独立任务补齐缺失译文，再本地生成并切换中文版；跨页或无法安全定位的文字会明确提示',
         onclick: toggleZhPdf,
       }, state.zhBusy ? '请稍候…' : state.zhMode ? '中文版 ✓' : state.zhStatus?.job?.status === 'running' ? '暂停生成中文版' : state.zhStatus?.job?.status === 'paused' ? '继续生成中文版' : '中文版'),
+      h('button', {
+        id: 'page-zhpdf-modal',
+        class: 'ghost',
+        title: '选择中文覆盖 / 逐页交替 / 左右对照双语 PDF 模式并导出下载',
+        onclick: () => openZhPdfModal(),
+      }, '双语导出'),
       h('span', { role: 'status', class: 'translate-status' }, zhProgress(state.zhStatus?.job)),
       h('button', { id: 'translate-stop', class: 'btn-pause-trans', hidden: !state.translateBusy, onclick: pauseTranslate }, '暂停翻译'),
       h('span', { id: 'translate-status', class: 'translate-status', role: 'status' }, state.translateError || progressText()),
@@ -4608,9 +5496,9 @@ function renderPagePane() {
       ? h(
           'div',
           { class: 'crop-banner' },
-          h('span', {}, '⬚ 框选讲解模式：在任意 PDF 页面上按住左键框选图表、公式或段落，松手即截图发送右侧会话（按 Esc 退出）'),
+          h('span', {}, '⬚ 框选截图模式：在任意 PDF 页面上按住左键框选区域，松手后选择「存为笔记附图」或「发给右侧 Agent」（按 Esc 退出）'),
           h('span', { class: 'spacer' }),
-          h('button', { class: 'ghost', onclick: () => { state.cropMode = false; render(true) } }, '退出'),
+          h('button', { class: 'ghost', onclick: () => { state.cropMode = false; state.cropSelection = null; render(true) } }, '退出'),
         )
       : null,
     ocrBar(),
@@ -4685,7 +5573,16 @@ function explainPage() {
     state.layout.chatOpen = true
     saveLayout()
   }
-  sendChat('请详细讲解第 ' + state.page + ' 页的核心内容、图表/公式含义与上下文逻辑，并附原文引用。', chatContext({ page: state.page, scope: 'section' }))
+  const meta = (state.current && state.current.meta) || {}
+  const customTpl = userQuickTemplate('explainPage')
+  const prompt = customTpl
+    ? renderPromptTemplate(customTpl, {
+        title: String(meta.title || ''),
+        id: String(meta.id || ''),
+        page: String(state.page || 1),
+      })
+    : '请详细讲解第 ' + state.page + ' 页的核心内容、图表/公式含义与上下文逻辑，并附原文引用。'
+  sendChat(prompt, chatContext({ page: state.page, scope: 'section' }))
 }
 
 // ---------------------------------------------------------------- 笔记 / 卡片
@@ -4794,6 +5691,7 @@ function renderNotesPane() {
       h('span', { class: 'muted' }, studyNotes.length + ' 篇研读笔记 · ' + (anns.length + highlights.length) + ' 条标注'),
       h('span', { class: 'spacer' }),
       h('button', { onclick: () => exportPaperMarkdown(true), title: '导出包含研读笔记、标注与双语对照的 Markdown 文档' }, '导出 Markdown'),
+      ...renderAcademicExportButtons(),
       h('button', { onclick: () => exportDbSnapshot([state.current.meta.id]), title: '导出本篇译文/标注/研读笔记便携备份 JSON' }, '导出数据包'),
       anns.length > 0
         ? h('button', { class: 'ghost', onclick: clearAllAnnotations, title: '清除这篇论文的所有原文标注（不影响研读笔记）' }, '清空标注')
@@ -4878,7 +5776,11 @@ function renderNotesPane() {
           ),
         ),
         sn.anchorQuote ? h('div', { class: 'quote' }, sn.anchorQuote) : null,
-        h('div', { class: 'study-note-body markdown', html: renderMarkdown(sn.markdown || '') }),
+        h('div', {
+          class: 'study-note-body markdown',
+          html: renderMarkdown(sn.markdown || ''),
+          onclick: handleStudyNoteLinkClick,
+        }),
       ),
     )
   }
@@ -5062,9 +5964,9 @@ function renderChat() {
     h(
       'div',
       { class: 'chat-quick' },
-      h('button', { class: 'ghost', onclick: () => sendQuick('讲解本节', { scope: 'section' }) }, '讲解本节'),
-      h('button', { class: 'ghost', onclick: () => { const text = pickedText(); if (text.length < 2) { toast('先在正文里选中一段文字'); return } sendQuick('讲解这段选中的原文：\n> ' + text, { scope: 'selection', selection: text }) } }, '讲解选中段落'),
-      h('button', { class: 'ghost', onclick: () => sendQuick('总结全文', { scope: 'paper' }) }, '总结全文'),
+      h('button', { class: 'ghost', onclick: () => (userQuickTemplate('explainSection') ? explainSection(state.sectionId || sectionsOf()[0]?.id) : sendQuick('讲解本节', { scope: 'section' })) }, '讲解本节'),
+      h('button', { class: 'ghost', onclick: () => { const text = pickedText(); if (text.length < 2) { toast('先在正文里选中一段文字'); return } const custom = userQuickTemplate('askSelection'); sendQuick(custom && state.current ? P.askSelection(state.current.meta, text) : '讲解这段选中的原文：\n> ' + text, { scope: 'selection', selection: text }) } }, '讲解选中段落'),
+      h('button', { class: 'ghost', onclick: () => sendQuick(userQuickTemplate('summarize') && state.current ? P.summarize(state.current.meta) : '总结全文', { scope: 'paper' }) }, '总结全文'),
     ),
   )
   if (state.aiModels && state.aiModels.ready === false) aside.append(h('div', { class: 'chat-error hint' }, aiReadyHint()))
@@ -5247,6 +6149,916 @@ function buildDefaultTopicItems(subscribed = ['llm-agents', 'multimodal-ocr', 'e
   }))
 }
 
+const BUILTIN_PROMPT_PRESETS_FALLBACK = [
+  { id: 'academic-default', label: '学术默认（通用科研）', description: '忠实准确、保留公式与术语原貌的通用学术翻译与解读风格' },
+  { id: 'cs-ai', label: '计算机 / AI', description: '保留 CS/ML 常见英文缩写与模型专有名词，关注架构、复杂度与消融实验' },
+  { id: 'biomed', label: '生物医学', description: '规范医学/生物学专有名词，突出实验队列、统计学显著性与临床边界' },
+  { id: 'math-physics', label: '数学 / 物理', description: '严格保持符号与定理条件，突出公理假设、推导脉络与物理直觉' },
+  { id: 'reviewer', label: '审稿人视角', description: '以顶会/期刊审稿标准批判性审视创新性、实验公平性与潜在漏洞' },
+  { id: 'plain-guide', label: '科普通俗导读', description: '用直白类比和清晰层次拆解复杂概念，适合跨领域快速入门' },
+]
+
+const TARGET_LANG_FALLBACK = [
+  { code: 'zh', label: '简体中文', nativeLabel: '简体中文' },
+  { code: 'zh-TW', label: '繁體中文', nativeLabel: '繁體中文' },
+  { code: 'en', label: 'English', nativeLabel: 'English' },
+  { code: 'ja', label: '日本語', nativeLabel: '日本語' },
+]
+
+const TRANSLATE_REVIEW_SLOTS = [
+  {
+    id: 'translate',
+    label: '段落批量翻译（translate）',
+    protocolLocked: true,
+    fields: [
+      { key: 'system', label: '角色定位（system）', rows: 2, placeholder: '留空继承当前预设，例如：你是严谨的机器学习领域学术翻译专家…' },
+      { key: 'rules', label: '翻译风格与规则（rules）', rows: 3, placeholder: '留空继承当前预设，例如：保留常见模型缩写，公式符号与括号不改动…' },
+      { key: 'appendInstructions', label: '补充指令（appendInstructions）', rows: 2, placeholder: '可选追加要求，将拼接在预设规则之后' },
+    ],
+  },
+  {
+    id: 'title',
+    label: '目录标题翻译（title）',
+    protocolLocked: true,
+    fields: [
+      { key: 'system', label: '角色定位（system）', rows: 2, placeholder: '留空继承当前预设' },
+      { key: 'rules', label: '标题翻译规则（rules）', rows: 2, placeholder: '留空继承当前预设' },
+      { key: 'appendInstructions', label: '补充指令（appendInstructions）', rows: 2, placeholder: '可选追加要求' },
+    ],
+  },
+  {
+    id: 'review',
+    label: '译文质量审校（review）',
+    protocolLocked: true,
+    fields: [
+      { key: 'system', label: '审校角色定位（system）', rows: 2, placeholder: '留空继承当前预设' },
+      { key: 'rules', label: '审校评判标准（rules）', rows: 3, placeholder: '留空继承当前预设' },
+      { key: 'appendInstructions', label: '补充指令（appendInstructions）', rows: 2, placeholder: '可选追加要求' },
+    ],
+  },
+  {
+    id: 'classify',
+    label: '论文自动分类（classify）',
+    protocolLocked: true,
+    fields: [
+      { key: 'system', label: '分类角色定位（system）', rows: 2, placeholder: '留空继承当前预设' },
+      { key: 'rules', label: '分类与打标签规则（rules）', rows: 3, placeholder: '留空继承当前预设' },
+      { key: 'appendInstructions', label: '补充指令（appendInstructions，可写个人固定分类体系）', rows: 2, placeholder: '例如：优先分成 Agent / RAG / 多模态 / 推理加速 四类' },
+    ],
+  },
+  {
+    id: 'adhoc',
+    label: '划词即时翻译（adhoc）',
+    protocolLocked: false,
+    fields: [
+      { key: 'system', label: '角色定位（system）', rows: 2, placeholder: '留空继承当前预设' },
+      { key: 'userTemplate', label: '用户提示词模板（支持 {{text}} {{contextText}} {{targetLanguage}}）', rows: 3, placeholder: '留空继承当前预设' },
+      { key: 'appendInstructions', label: '补充指令（appendInstructions）', rows: 2, placeholder: '可选追加要求' },
+    ],
+  },
+  {
+    id: 'chat',
+    label: '独立对话系统提示词（chat）',
+    protocolLocked: false,
+    fields: [
+      { key: 'system', label: '系统提示词（system）', rows: 3, placeholder: '留空继承当前预设' },
+      { key: 'appendInstructions', label: '补充指令（appendInstructions）', rows: 2, placeholder: '可选追加要求' },
+    ],
+  },
+]
+
+const EXPLAIN_FIELDS = [
+  { key: 'general', slot: 'explain.general', label: '通用章节讲解（explain.general）', rows: 3 },
+  { key: 'formula', slot: 'explain.formula', label: '公式推导拆解（explain.formula）', rows: 3 },
+  { key: 'algorithm', slot: 'explain.algorithm', label: '算法伪代码剖析（explain.algorithm）', rows: 3 },
+  { key: 'experiment', slot: 'explain.experiment', label: '实验与消融分析（explain.experiment）', rows: 3 },
+  { key: 'concept', slot: 'explain.concept', label: '核心概念直觉（explain.concept）', rows: 3 },
+  { key: 'noteTemplate', slot: 'explain.noteTemplate', label: '研读笔记模板（explain.noteTemplate）', rows: 3 },
+  { key: 'appendInstructions', slot: 'explain.appendInstructions', label: '深度解读补充指令（explain.appendInstructions）', rows: 2 },
+]
+
+const QUICK_FIELDS = [
+  { key: 'guide', slot: 'quick.guide', label: '全文导读（guide）', vars: '{{title}}, {{id}}' },
+  { key: 'summarize', slot: 'quick.summarize', label: '总结全文（summarize）', vars: '{{title}}, {{id}}' },
+  { key: 'deepRead', slot: 'quick.deepRead', label: '深度精读（deepRead）', vars: '{{title}}, {{id}}' },
+  { key: 'explainSection', slot: 'quick.explainSection', label: '讲解本节（explainSection）', vars: '{{title}}, {{id}}, {{sectionTitle}}, {{sectionId}}, {{page}}' },
+  { key: 'explainPage', slot: 'quick.explainPage', label: '讲解当前页（explainPage）', vars: '{{title}}, {{id}}, {{page}}' },
+  { key: 'askSelection', slot: 'quick.askSelection', label: '划词提问（askSelection）', vars: '{{title}}, {{id}}, {{selection}}, {{page}}' },
+  { key: 'compare', slot: 'quick.compare', label: '多篇对比综述（compare）', vars: '{{papersList}}, {{count}}' },
+  { key: 'syncCard', slot: 'quick.syncCard', label: '同步 Obsidian 卡片（syncCard）', vars: '{{title}}, {{id}}' },
+]
+
+function isUnsupportedRpcError(error) {
+  return /no such method|not found|404|未知方法|Unexpected request/i.test(String((error && error.message) || error || ''))
+}
+
+function emptyPromptsConfig() {
+  return {
+    version: 1,
+    preset: 'academic-default',
+    glossary: [],
+    translate: { system: '', rules: '', appendInstructions: '' },
+    title: { system: '', rules: '', appendInstructions: '' },
+    review: { system: '', rules: '', appendInstructions: '' },
+    classify: { system: '', rules: '', appendInstructions: '' },
+    adhoc: { system: '', userTemplate: '', appendInstructions: '' },
+    chat: { system: '', appendInstructions: '' },
+    explain: { general: '', formula: '', algorithm: '', experiment: '', concept: '', noteTemplate: '', appendInstructions: '' },
+    quick: { guide: '', summarize: '', deepRead: '', explainSection: '', explainPage: '', askSelection: '', compare: '', syncCard: '' },
+  }
+}
+
+function clonePromptsConfig(raw) {
+  const base = emptyPromptsConfig()
+  const src = raw && typeof raw === 'object' ? raw : {}
+  base.version = Number(src.version) || 1
+  base.preset = typeof src.preset === 'string' && src.preset.trim() ? src.preset.trim() : 'academic-default'
+  base.glossary = Array.isArray(src.glossary)
+    ? src.glossary
+        .filter((it) => it && typeof it === 'object')
+        .slice(0, 500)
+        .map((it) => ({
+          source: String(it.source || ''),
+          target: String(it.target || ''),
+          note: String(it.note || ''),
+        }))
+    : []
+  for (const group of ['translate', 'title', 'review', 'classify', 'adhoc', 'chat', 'explain', 'quick']) {
+    const g = src[group] && typeof src[group] === 'object' ? src[group] : {}
+    for (const k of Object.keys(base[group])) {
+      base[group][k] = typeof g[k] === 'string' ? g[k] : ''
+    }
+  }
+  return base
+}
+
+function cleanPromptsDraft(draft) {
+  const out = clonePromptsConfig(draft)
+  out.glossary = out.glossary
+    .map((g) => ({
+      source: String(g.source || '').trim(),
+      target: String(g.target || '').trim(),
+      ...(String(g.note || '').trim() ? { note: String(g.note || '').trim() } : {}),
+    }))
+    .filter((g) => g.source && g.target)
+    .slice(0, 500)
+  return out
+}
+
+function parseBulkGlossaryText(text) {
+  const out = []
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#') || line.startsWith('//')) continue
+    let note = ''
+    let body = line
+    const hashIdx = body.indexOf(' #')
+    if (hashIdx > 0) {
+      note = body.slice(hashIdx + 2).trim()
+      body = body.slice(0, hashIdx).trim()
+    }
+    let parts = null
+    if (body.includes('=')) {
+      const idx = body.indexOf('=')
+      parts = [body.slice(0, idx), body.slice(idx + 1)]
+    } else if (body.includes('=>')) {
+      const idx = body.indexOf('=>')
+      parts = [body.slice(0, idx), body.slice(idx + 2)]
+    } else if (body.includes('\t')) {
+      const cols = body.split('\t')
+      parts = [cols[0], cols[1]]
+      if (!note && cols[2]) note = cols.slice(2).join(' ').trim()
+    }
+    if (!parts) continue
+    const source = String(parts[0] || '').trim()
+    const target = String(parts[1] || '').trim()
+    if (!source || !target) continue
+    out.push({ source, target, note })
+  }
+  return out
+}
+
+function formatCompactCount(num) {
+  const n = Number(num) || 0
+  if (n >= 1000000) return (n / 1000000).toFixed(2) + 'M'
+  if (n >= 10000) return (n / 1000).toFixed(1) + 'K'
+  return n.toLocaleString('en-US')
+}
+
+function formatDurationCompact(ms) {
+  const n = Number(ms) || 0
+  if (n <= 0) return '0s'
+  if (n < 1000) return Math.round(n) + 'ms'
+  const sec = n / 1000
+  if (sec < 60) return sec.toFixed(1) + 's'
+  const min = Math.floor(sec / 60)
+  const rem = Math.round(sec % 60)
+  return min + 'm ' + rem + 's'
+}
+
+async function loadPrompts(force = false) {
+  if (state.promptsData.loading) return
+  if (!force && state.promptsData.loaded && !state.promptsData.error) return
+  state.promptsData.loading = true
+  state.promptsData.error = ''
+  if (state.showSettings) renderModals()
+  try {
+    const res = await rpc('prompts.get', {})
+    state.promptsData.loaded = true
+    state.promptsData.unsupported = false
+    state.promptsData.schemaVersion = Number(res && res.schemaVersion) || 1
+    state.promptsData.config = res && res.config ? res.config : emptyPromptsConfig()
+    state.promptsData.resolved = res && res.resolved ? res.resolved : null
+    state.promptsData.presets = Array.isArray(res && res.presets) && res.presets.length ? res.presets : BUILTIN_PROMPT_PRESETS_FALLBACK
+    state.promptsData.slots = Array.isArray(res && res.slots) ? res.slots : []
+    state.promptsData.targetLanguages = Array.isArray(res && res.targetLanguages) && res.targetLanguages.length ? res.targetLanguages : TARGET_LANG_FALLBACK
+    if (!state.promptsDirty) {
+      state.promptsDraft = clonePromptsConfig(state.promptsData.config)
+    }
+  } catch (error) {
+    state.promptsData.unsupported = isUnsupportedRpcError(error)
+    state.promptsData.error = state.promptsData.unsupported ? '' : String((error && error.message) || error)
+  } finally {
+    state.promptsData.loading = false
+    if (state.showSettings) renderModals()
+  }
+}
+
+async function loadUsageStats(force = false) {
+  if (state.usageStats.loading) return
+  if (!force && state.usageStats.loaded) return
+  state.usageStats.loading = true
+  if (state.showSettings) renderModals()
+  try {
+    const paperId = state.current && state.current.meta && state.current.meta.id ? state.current.meta.id : ''
+    const res = await rpc('stats.usage', paperId ? { paperId } : {})
+    state.usageStats.loaded = true
+    state.usageStats.unsupported = false
+    state.usageStats.data = res && typeof res === 'object' ? res : null
+  } catch (error) {
+    state.usageStats.unsupported = isUnsupportedRpcError(error)
+    state.usageStats.data = null
+  } finally {
+    state.usageStats.loading = false
+    if (state.showSettings) renderModals()
+  }
+}
+
+function normalizeUsageTotals(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const container = raw.totals || (raw.stats && raw.stats.totals) || (raw.usage && raw.usage.totals) || raw.usage || raw
+  if (!container || typeof container !== 'object') return null
+  const inputTokens = Number(container.inputTokens) || 0
+  const outputTokens = Number(container.outputTokens) || 0
+  const totalTokens = Number(container.totalTokens) || (inputTokens + outputTokens)
+  const durationMs = Number(container.durationMs) || 0
+  const calls = Number(container.calls ?? container.requests) || 0
+  return { inputTokens, outputTokens, totalTokens, durationMs, calls }
+}
+
+function renderUsageStatsSection() {
+  const us = state.usageStats
+  if (us.unsupported) {
+    return h('div', { class: 'usage-stats-bar muted' }, 'Token 与耗时统计需重启新版宿主后启用。')
+  }
+  const totals = normalizeUsageTotals(us.data)
+  const paperStats = us.data && us.data.paper ? normalizeUsageTotals(us.data.paper) : null
+  return h(
+    'div',
+    { class: 'usage-stats-bar', id: 'usage-stats-bar' },
+    h(
+      'div',
+      { class: 'usage-stats-head' },
+      h('span', { class: 'usage-stats-title' }, 'AI 用量与耗时统计'),
+      h('span', { class: 'spacer' }),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'ghost',
+          disabled: us.loading,
+          onclick: () => loadUsageStats(true),
+        },
+        us.loading ? '刷新中…' : '刷新统计',
+      ),
+    ),
+    us.loading && !totals
+      ? h('div', { class: 'hint' }, '正在读取用量统计…')
+      : !totals || (totals.calls === 0 && totals.totalTokens === 0 && totals.durationMs === 0)
+        ? h('div', { class: 'hint' }, '暂无累计记录（执行翻译、审校或 AI 问答后自动统计）。')
+        : h(
+            'div',
+            { class: 'usage-stats-grid' },
+            h('div', { class: 'usage-stat-cell' }, h('span', { class: 'usage-stat-label' }, '总 Token'), h('strong', { class: 'usage-stat-val' }, formatCompactCount(totals.totalTokens))),
+            h('div', { class: 'usage-stat-cell' }, h('span', { class: 'usage-stat-label' }, '输入 / 输出'), h('strong', { class: 'usage-stat-val' }, formatCompactCount(totals.inputTokens) + ' / ' + formatCompactCount(totals.outputTokens))),
+            h('div', { class: 'usage-stat-cell' }, h('span', { class: 'usage-stat-label' }, '累计请求'), h('strong', { class: 'usage-stat-val' }, formatCompactCount(totals.calls) + ' 次')),
+            h('div', { class: 'usage-stat-cell' }, h('span', { class: 'usage-stat-label' }, '累计耗时'), h('strong', { class: 'usage-stat-val' }, formatDurationCompact(totals.durationMs))),
+          ),
+    paperStats && (paperStats.calls > 0 || paperStats.totalTokens > 0)
+      ? h(
+          'div',
+          { class: 'hint usage-paper-line' },
+          '当前论文：' + formatCompactCount(paperStats.totalTokens) + ' tokens · ' + paperStats.calls + ' 次请求 · ' + formatDurationCompact(paperStats.durationMs),
+        )
+      : null,
+  )
+}
+
+function renderPromptsSection(aiDraftObj) {
+  const pd = state.promptsData
+  const ui = state.promptsUi
+  const presets = pd.presets && pd.presets.length ? pd.presets : BUILTIN_PROMPT_PRESETS_FALLBACK
+  const draft = state.promptsDraft || clonePromptsConfig(pd.config)
+  if (!state.promptsDraft) state.promptsDraft = draft
+  const activePresetObj = presets.find((p) => p.id === draft.preset) || presets[0]
+  const effectiveTarget = (aiDraftObj && aiDraftObj.target) || (state.aiConfig && state.aiConfig.target) || 'zh'
+
+  const markDirty = () => {
+    state.promptsDirty = true
+  }
+
+  const runPreview = async (slot) => {
+    const seq = ++ui.previewReqSeq
+    ui.previewSlot = slot
+    ui.previewLoading = true
+    ui.previewResult = null
+    renderModals()
+    try {
+      const res = await rpc('prompts.preview', { slot, config: cleanPromptsDraft(draft), target: effectiveTarget })
+      if (seq !== ui.previewReqSeq || !state.showSettings) return
+      ui.previewResult = res
+    } catch (error) {
+      if (seq !== ui.previewReqSeq || !state.showSettings) return
+      ui.previewResult = { error: String((error && error.message) || error) }
+    } finally {
+      if (seq === ui.previewReqSeq) {
+        ui.previewLoading = false
+        if (state.showSettings) renderModals()
+      }
+    }
+  }
+
+  const runResetSlot = async (slot, labelText) => {
+    if (slot === 'all' && !window.confirm('确认将所有提示词、预设与自定义术语表恢复为默认配置？')) return
+    ui.busy = 'reset:' + slot
+    renderModals()
+    try {
+      const res = await rpc('prompts.reset', { slot })
+      if (res && res.config) {
+        state.promptsData.config = res.config
+        if (res.resolved) state.promptsData.resolved = res.resolved
+        state.promptsDraft = clonePromptsConfig(res.config)
+        state.promptsDirty = false
+      }
+      if (ui.previewSlot === slot || slot === 'all') ui.previewResult = null
+      toast('已恢复默认：' + (labelText || slot))
+    } catch (error) {
+      toast('恢复默认失败：' + error.message)
+    } finally {
+      ui.busy = ''
+      renderModals()
+    }
+  }
+
+  const savePromptsNow = async () => {
+    ui.busy = 'save'
+    renderModals()
+    try {
+      const res = await rpc('prompts.set', { config: cleanPromptsDraft(draft) })
+      if (res && res.config) state.promptsData.config = res.config
+      if (res && res.resolved) state.promptsData.resolved = res.resolved
+      state.promptsDraft = clonePromptsConfig(state.promptsData.config)
+      state.promptsDirty = false
+      toast('提示词与预设已保存')
+    } catch (error) {
+      toast('保存提示词失败：' + error.message)
+    } finally {
+      ui.busy = ''
+      renderModals()
+    }
+  }
+
+  const exportPrompts = async () => {
+    ui.busy = 'export'
+    renderModals()
+    try {
+      const res = await rpc('prompts.export', {})
+      const bundle = (res && res.bundle) || { schemaVersion: 1, config: draft }
+      triggerDownload('paper-workbench-prompts.json', JSON.stringify(bundle, null, 2), 'application/json;charset=utf-8')
+      toast('已导出提示词配置 JSON')
+    } catch (error) {
+      toast('导出提示词失败：' + error.message)
+    } finally {
+      ui.busy = ''
+      renderModals()
+    }
+  }
+
+  const importPromptsPayload = async (rawText) => {
+    let payload = null
+    try {
+      payload = JSON.parse(String(rawText || ''))
+    } catch {
+      toast('JSON 格式无效，请检查导入内容')
+      return
+    }
+    ui.busy = 'import'
+    renderModals()
+    try {
+      const res = await rpc('prompts.import', { payload, mode: ui.importMode || 'merge' })
+      if (res && res.config) state.promptsData.config = res.config
+      if (res && res.resolved) state.promptsData.resolved = res.resolved
+      state.promptsDraft = clonePromptsConfig(state.promptsData.config)
+      state.promptsDirty = false
+      ui.importOpen = false
+      ui.importText = ''
+      const warnCount = Array.isArray(res && res.warnings) ? res.warnings.length : 0
+      toast('提示词导入成功' + (warnCount ? '（含 ' + warnCount + ' 条提示）' : ''))
+    } catch (error) {
+      toast('导入失败：' + error.message)
+    } finally {
+      ui.busy = ''
+      renderModals()
+    }
+  }
+
+  const renderPreviewBox = () => {
+    if (!ui.previewSlot) return null
+    const res = ui.previewResult
+    return h(
+      'div',
+      { class: 'prompt-preview-box', id: 'prompt-preview-box' },
+      h(
+        'div',
+        { class: 'prompt-preview-head' },
+        h('strong', {}, '实时预览：' + ui.previewSlot),
+        res && res.protocolLocked ? h('span', { class: 'prompt-lock-badge' }, '🔒 协议壳已锁定') : null,
+        res && res.resolvedPreset ? h('span', { class: 'hint' }, '预设：' + res.resolvedPreset) : null,
+        h('span', { class: 'spacer' }),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'ghost',
+            onclick: () => {
+              ui.previewReqSeq += 1
+              ui.previewLoading = false
+              ui.previewSlot = ''
+              ui.previewResult = null
+              renderModals()
+            },
+          },
+          '关闭预览',
+        ),
+      ),
+      ui.previewLoading
+        ? h('div', { class: 'hint' }, '正在合成预览…')
+        : res && res.error
+          ? h('div', { class: 'error' }, '预览失败：' + res.error)
+          : res
+            ? h(
+                'div',
+                { class: 'prompt-preview-body' },
+                Array.isArray(res.warnings) && res.warnings.length
+                  ? h('div', { class: 'prompt-warn' }, '提示：' + res.warnings.join('；'))
+                  : null,
+                res.system ? h('div', { class: 'prompt-preview-part' }, h('div', { class: 'prompt-preview-label' }, 'System'), h('pre', {}, res.system)) : null,
+                res.user ? h('div', { class: 'prompt-preview-part' }, h('div', { class: 'prompt-preview-label' }, 'User'), h('pre', {}, res.user)) : null,
+                !res.system && !res.user && res.text ? h('pre', {}, res.text) : null,
+              )
+            : null,
+    )
+  }
+
+  const headerBtn = h(
+    'button',
+    {
+      type: 'button',
+      id: 'prompts-toggle-btn',
+      class: 'prompts-collapse-head',
+      onclick: () => {
+        ui.open = !ui.open
+        if (ui.open && !pd.loaded && !pd.loading && !pd.unsupported) loadPrompts()
+        renderModals()
+      },
+    },
+    h('span', { class: 'prompts-collapse-arrow' }, ui.open ? '▾' : '▸'),
+    h('strong', {}, '提示词与预设'),
+    h('span', { class: 'prompts-preset-pill' }, (activePresetObj && activePresetObj.label) || draft.preset),
+    state.promptsDirty ? h('span', { class: 'prompts-dirty-pill' }, '未保存') : null,
+    h('span', { class: 'spacer' }),
+    h('span', { class: 'hint' }, ui.open ? '点击收起' : '展开配置学科预设、模板与术语表'),
+  )
+
+  if (!ui.open) {
+    return h('div', { class: 'prompts-section', id: 'prompts-section' }, headerBtn)
+  }
+
+  if (pd.unsupported) {
+    return h(
+      'div',
+      { class: 'prompts-section open', id: 'prompts-section' },
+      headerBtn,
+      h('div', { class: 'hint', style: { padding: '8px 2px' } }, '提示词引擎需重启新版桌面端后启用（当前宿主尚未注册 prompts.* 接口）。'),
+    )
+  }
+
+  const tabs = [
+    { id: 'translate', label: '翻译与审校' },
+    { id: 'explain', label: '深度解读框架' },
+    { id: 'quick', label: '快捷导读模板' },
+    { id: 'glossary', label: '自定义术语表 (' + draft.glossary.length + ')' },
+  ]
+
+  let tabBody = null
+  if (ui.tab === 'translate') {
+    tabBody = h(
+      'div',
+      { class: 'prompts-tab-body' },
+      h(
+        'div',
+        { class: 'prompt-lock-banner' },
+        '🔒 只读协议壳保护：translate / title / review 的 JSON 结构与段落 ID 对齐约束由引擎锁定不可改写；下方仅开放角色、规则与补充指令定制（留空自动继承当前预设）。',
+      ),
+      ...TRANSLATE_REVIEW_SLOTS.map((slotDef) =>
+        h(
+          'div',
+          { class: 'prompt-slot-card', 'data-prompt-slot': slotDef.id },
+          h(
+            'div',
+            { class: 'prompt-slot-head' },
+            h('strong', {}, slotDef.label),
+            slotDef.protocolLocked ? h('span', { class: 'prompt-lock-badge' }, '协议壳锁定') : null,
+            h('span', { class: 'spacer' }),
+            h('button', { type: 'button', class: 'ghost', disabled: ui.busy !== '', onclick: () => runPreview(slotDef.id) }, '实时预览'),
+            h('button', { type: 'button', class: 'ghost', disabled: ui.busy !== '', onclick: () => runResetSlot(slotDef.id, slotDef.label) }, '恢复默认'),
+          ),
+          ...slotDef.fields.map((f) =>
+            h(
+              'div',
+              { class: 'field' },
+              h('label', {}, f.label),
+              h('textarea', {
+                rows: String(f.rows || 2),
+                placeholder: f.placeholder || '',
+                value: (draft[slotDef.id] && draft[slotDef.id][f.key]) || '',
+                oninput: (e) => {
+                  draft[slotDef.id][f.key] = e.target.value
+                  markDirty()
+                },
+              }),
+            ),
+          ),
+        ),
+      ),
+    )
+  } else if (ui.tab === 'explain') {
+    tabBody = h(
+      'div',
+      { class: 'prompts-tab-body' },
+      h('div', { class: 'hint', style: { marginBottom: '8px' } }, '定制自适应深度解读框架（留空继承当前预设；支持自定义公式推导、算法剖析与研读笔记结构）。'),
+      ...EXPLAIN_FIELDS.map((ef) =>
+        h(
+          'div',
+          { class: 'prompt-slot-card', 'data-prompt-slot': ef.slot },
+          h(
+            'div',
+            { class: 'prompt-slot-head' },
+            h('strong', {}, ef.label),
+            h('span', { class: 'spacer' }),
+            h('button', { type: 'button', class: 'ghost', disabled: ui.busy !== '', onclick: () => runPreview(ef.slot) }, '实时预览'),
+            h('button', { type: 'button', class: 'ghost', disabled: ui.busy !== '', onclick: () => runResetSlot(ef.slot, ef.label) }, '恢复默认'),
+          ),
+          h('textarea', {
+            rows: String(ef.rows || 3),
+            placeholder: '留空继承当前预设…',
+            value: (draft.explain && draft.explain[ef.key]) || '',
+            oninput: (e) => {
+              draft.explain[ef.key] = e.target.value
+              markDirty()
+            },
+          }),
+        ),
+      ),
+    )
+  } else if (ui.tab === 'quick') {
+    tabBody = h(
+      'div',
+      { class: 'prompts-tab-body' },
+      h('div', { class: 'hint', style: { marginBottom: '8px' } }, '定制阅读器快捷按钮发送给 Agent 的提示词模板（留空沿用内置默认；占位符会在点击时自动安全替换）。'),
+      ...QUICK_FIELDS.map((qf) =>
+        h(
+          'div',
+          { class: 'prompt-slot-card', 'data-prompt-slot': qf.slot },
+          h(
+            'div',
+            { class: 'prompt-slot-head' },
+            h('strong', {}, qf.label),
+            h('span', { class: 'prompt-vars-hint' }, '变量：' + qf.vars),
+            h('span', { class: 'spacer' }),
+            h('button', { type: 'button', class: 'ghost', disabled: ui.busy !== '', onclick: () => runPreview(qf.slot) }, '实时预览'),
+            h('button', { type: 'button', class: 'ghost', disabled: ui.busy !== '', onclick: () => runResetSlot(qf.slot, qf.label) }, '恢复默认'),
+          ),
+          h('textarea', {
+            rows: '3',
+            placeholder: '留空沿用内置模板；可用变量：' + qf.vars,
+            value: (draft.quick && draft.quick[qf.key]) || '',
+            oninput: (e) => {
+              draft.quick[qf.key] = e.target.value
+              markDirty()
+            },
+          }),
+        ),
+      ),
+    )
+  } else if (ui.tab === 'glossary') {
+    tabBody = h(
+      'div',
+      { class: 'prompts-tab-body' },
+      h(
+        'div',
+        { class: 'field-row' },
+        h('span', { class: 'hint' }, '术语表会在翻译与审校时优先注入（最多 500 条，当前 ' + draft.glossary.length + ' 条）。'),
+        h('span', { class: 'spacer' }),
+        h(
+          'button',
+          {
+            type: 'button',
+            id: 'glossary-add-row',
+            class: 'ghost',
+            disabled: draft.glossary.length >= 500,
+            onclick: () => {
+              draft.glossary.push({ source: '', target: '', note: '' })
+              markDirty()
+              renderModals()
+            },
+          },
+          '＋ 添加术语',
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            id: 'glossary-bulk-toggle',
+            class: 'ghost',
+            onclick: () => {
+              ui.bulkOpen = !ui.bulkOpen
+              renderModals()
+            },
+          },
+          ui.bulkOpen ? '收起批量粘贴' : '批量粘贴 (source=target)',
+        ),
+        h('button', { type: 'button', class: 'ghost', disabled: ui.busy !== '', onclick: () => runResetSlot('glossary', '术语表') }, '恢复默认'),
+      ),
+      ui.bulkOpen
+        ? h(
+            'div',
+            { class: 'glossary-bulk-box' },
+            h('textarea', {
+              id: 'glossary-bulk-input',
+              rows: '4',
+              placeholder: '每行一条，支持 source=target 或 source=target # 备注，例如：\nTransformer=Transformer\nKV cache=键值缓存 # 推理加速',
+              value: ui.bulkText || '',
+              oninput: (e) => {
+                ui.bulkText = e.target.value
+              },
+            }),
+            h(
+              'div',
+              { class: 'field-row' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  id: 'glossary-bulk-apply',
+                  class: 'primary',
+                  onclick: () => {
+                    const parsed = parseBulkGlossaryText(ui.bulkText)
+                    if (parsed.length === 0) {
+                      toast('未解析到有效术语，请使用 source=target 格式')
+                      return
+                    }
+                    const existingIndex = new Map(draft.glossary.map((g, i) => [String(g.source || '').trim().toLowerCase(), i]))
+                    let added = 0
+                    let updated = 0
+                    for (const row of parsed) {
+                      const key = row.source.toLowerCase()
+                      if (existingIndex.has(key)) {
+                        draft.glossary[existingIndex.get(key)] = row
+                        updated += 1
+                      } else if (draft.glossary.length < 500) {
+                        existingIndex.set(key, draft.glossary.length)
+                        draft.glossary.push(row)
+                        added += 1
+                      }
+                    }
+                    ui.bulkText = ''
+                    ui.bulkOpen = false
+                    markDirty()
+                    renderModals()
+                    toast('已合并术语：新增 ' + added + ' 条，更新 ' + updated + ' 条')
+                  },
+                },
+                '解析并合并到术语表',
+              ),
+              h('button', { type: 'button', class: 'ghost', onclick: () => { ui.bulkOpen = false; renderModals() } }, '收起'),
+            ),
+          )
+        : null,
+      draft.glossary.length === 0
+        ? h('div', { class: 'hint' }, '还没有自定义术语。点「＋ 添加术语」或「批量粘贴」即可添加。')
+        : h(
+            'div',
+            { class: 'glossary-table' },
+            h(
+              'div',
+              { class: 'glossary-row glossary-head' },
+              h('span', {}, '原文术语（source）'),
+              h('span', {}, '目标译名（target）'),
+              h('span', {}, '备注（可选）'),
+              h('span', {}, ''),
+            ),
+            ...draft.glossary.map((row, idx) =>
+              h(
+                'div',
+                { class: 'glossary-row' },
+                h('input', {
+                  type: 'text',
+                  placeholder: '原文术语',
+                  value: row.source || '',
+                  oninput: (e) => {
+                    row.source = e.target.value
+                    markDirty()
+                  },
+                }),
+                h('input', {
+                  type: 'text',
+                  placeholder: '目标译名',
+                  value: row.target || '',
+                  oninput: (e) => {
+                    row.target = e.target.value
+                    markDirty()
+                  },
+                }),
+                h('input', {
+                  type: 'text',
+                  placeholder: '备注',
+                  value: row.note || '',
+                  oninput: (e) => {
+                    row.note = e.target.value
+                    markDirty()
+                  },
+                }),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    class: 'ghost danger-subtle',
+                    title: '删除该条术语',
+                    onclick: () => {
+                      draft.glossary.splice(idx, 1)
+                      markDirty()
+                      renderModals()
+                    },
+                  },
+                  '✕',
+                ),
+              ),
+            ),
+          ),
+    )
+  }
+
+  return h(
+    'div',
+    { class: 'prompts-section open', id: 'prompts-section' },
+    headerBtn,
+    pd.loading && !pd.loaded ? h('div', { class: 'hint', style: { padding: '6px 0' } }, '正在读取提示词配置…') : null,
+    pd.error ? h('div', { class: 'error', style: { padding: '4px 0' } }, '读取失败：' + pd.error) : null,
+    h(
+      'div',
+      { class: 'prompts-toolbar' },
+      h(
+        'div',
+        { class: 'field', style: { flex: '1', minWidth: '210px', marginBottom: '0' } },
+        h('label', { for: 'prompts-preset-select' }, '学科 / 风格预设（6 套内置）'),
+        h(
+          'select',
+          {
+            id: 'prompts-preset-select',
+            onchange: (e) => {
+              draft.preset = e.target.value
+              markDirty()
+              ui.previewResult = null
+              renderModals()
+            },
+          },
+          ...presets.map((p) => h('option', { value: p.id, selected: draft.preset === p.id }, (p.label || p.id) + ' (' + p.id + ')')),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'prompts-toolbar-actions' },
+        h('button', { type: 'button', id: 'prompts-save-btn', class: 'primary', disabled: ui.busy !== '', onclick: savePromptsNow }, ui.busy === 'save' ? '保存中…' : '保存提示词'),
+        h('button', { type: 'button', id: 'prompts-export-btn', class: 'ghost', disabled: ui.busy !== '', onclick: exportPrompts }, '导出 JSON'),
+        h(
+          'button',
+          {
+            type: 'button',
+            id: 'prompts-import-toggle',
+            class: 'ghost',
+            disabled: ui.busy !== '',
+            onclick: () => {
+              ui.importOpen = !ui.importOpen
+              renderModals()
+            },
+          },
+          '导入 JSON',
+        ),
+        h('button', { type: 'button', id: 'prompts-reset-all', class: 'ghost danger-subtle', disabled: ui.busy !== '', onclick: () => runResetSlot('all', '全部提示词配置') }, '全部恢复默认'),
+      ),
+    ),
+    activePresetObj && activePresetObj.description ? h('div', { class: 'hint', style: { marginBottom: '8px' } }, activePresetObj.description) : null,
+    ui.importOpen
+      ? h(
+          'div',
+          { class: 'prompts-import-box' },
+          h(
+            'div',
+            { class: 'field-row' },
+            h('label', { for: 'prompts-import-mode' }, '导入模式：'),
+            h(
+              'select',
+              {
+                id: 'prompts-import-mode',
+                onchange: (e) => {
+                  ui.importMode = e.target.value
+                },
+              },
+              h('option', { value: 'merge', selected: ui.importMode !== 'replace' }, 'merge（合并到当前配置）'),
+              h('option', { value: 'replace', selected: ui.importMode === 'replace' }, 'replace（完整替换）'),
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'ghost',
+                onclick: () => {
+                  const input = h('input', { type: 'file', accept: '.json,application/json' })
+                  input.onchange = async () => {
+                    const file = input.files && input.files[0]
+                    if (!file) return
+                    const text = await file.text()
+                    await importPromptsPayload(text)
+                  }
+                  input.click()
+                },
+              },
+              '选择 .json 文件',
+            ),
+          ),
+          h('textarea', {
+            id: 'prompts-import-text',
+            rows: '4',
+            placeholder: '或直接粘贴导出的 prompts JSON…',
+            value: ui.importText || '',
+            oninput: (e) => {
+              ui.importText = e.target.value
+            },
+          }),
+          h(
+            'div',
+            { class: 'field-row' },
+            h('button', { type: 'button', id: 'prompts-import-apply', class: 'primary', disabled: ui.busy !== '', onclick: () => importPromptsPayload(ui.importText) }, '确认导入'),
+            h('button', { type: 'button', class: 'ghost', onclick: () => { ui.importOpen = false; renderModals() } }, '取消导入'),
+          ),
+        )
+      : null,
+    h(
+      'div',
+      { class: 'prompts-tabs', role: 'tablist' },
+      ...tabs.map((t) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            'aria-selected': ui.tab === t.id ? 'true' : 'false',
+            class: 'prompts-tab' + (ui.tab === t.id ? ' active' : ''),
+            onclick: () => {
+              ui.tab = t.id
+              renderModals()
+            },
+          },
+          t.label,
+        ),
+      ),
+    ),
+    tabBody,
+    renderPreviewBox(),
+  )
+}
+
 function openSettings() {
   state.ocrToken = ''
   state.ocrClear = false
@@ -5254,13 +7066,25 @@ function openSettings() {
   state.dbTestResult = null
   state.netTestResult = null
   state.topicEditor = null
+  state.promptsDirty = false
+  state.promptsUi.previewReqSeq += 1
+  state.promptsUi.previewLoading = false
+  state.promptsUi.previewSlot = ''
+  state.promptsUi.previewResult = null
+  state.promptsUi.importOpen = false
+  state.promptsUi.bulkOpen = false
+  state.promptsUi.customTargetOpen = false
   loadDoctor()
+  loadPrompts()
+  loadUsageStats()
   loadAi(true).then(() => {
     state.aiDraft = {
       translateModel: (state.aiConfig && state.aiConfig.translateModel) || null,
       chatModel: (state.aiConfig && state.aiConfig.chatModel) || null,
       temperature: state.aiConfig && Number.isFinite(Number(state.aiConfig.temperature)) ? Number(state.aiConfig.temperature) : 0.2,
       concurrency: Math.min(100, Math.max(1, Math.trunc(Number(state.aiConfig && state.aiConfig.concurrency) || 10))),
+      ...(state.aiConfig && state.aiConfig.target ? { target: state.aiConfig.target } : {}),
+      ...(state.aiConfig && state.aiConfig.batchMode ? { batchMode: state.aiConfig.batchMode } : {}),
     }
     Promise.all([
       rpc('settings.get'),
@@ -5270,6 +7094,10 @@ function openSettings() {
         state.settings = value
         const cfg = (value && value.config) || {}
         state.fullConfig = cfg
+        if (cfg.prompts && !state.promptsDirty && !state.promptsData.loaded) {
+          state.promptsData.config = cfg.prompts
+          state.promptsDraft = clonePromptsConfig(cfg.prompts)
+        }
         if (Array.isArray(topicData && topicData.topics) && topicData.topics.length) {
           state.latestFeed.topics = topicData.topics
         }
@@ -5279,6 +7107,8 @@ function openSettings() {
         if (cfg.ai && Number.isFinite(Number(cfg.ai.concurrency))) {
           state.aiDraft.concurrency = Math.min(100, Math.max(1, Math.trunc(Number(cfg.ai.concurrency) || 10)))
         }
+        if (cfg.ai && cfg.ai.target) state.aiDraft.target = cfg.ai.target
+        if (cfg.ai && cfg.ai.batchMode) state.aiDraft.batchMode = cfg.ai.batchMode
         const rawItems =
           Array.isArray(cfg.topics && cfg.topics.items)
             ? cfg.topics.items.map((it) => ({
@@ -5322,18 +7152,27 @@ function openSettings() {
           },
           ocr: Object.assign({}, cfg.ocr || {}),
         }
-        render()
+        renderModals()
       })
       .catch((error) => toast(error.message))
   })
-  render()
+  renderModals()
 }
 
 function closeSettings() {
   state.ocrToken = ''
   state.ocrClear = false
   state.showSettings = false
-  render()
+  state.promptsDirty = false
+  state.promptsDraft = null
+  state.promptsUi.previewReqSeq += 1
+  state.promptsUi.previewLoading = false
+  state.promptsUi.previewSlot = ''
+  state.promptsUi.previewResult = null
+  state.promptsUi.importOpen = false
+  state.promptsUi.bulkOpen = false
+  state.promptsUi.customTargetOpen = false
+  renderModals()
 }
 
 /**
@@ -5345,7 +7184,7 @@ async function loadDoctor(force = false) {
   if (!force && (state.doctor.report || state.doctor.unsupported || state.doctor.error)) return
   state.doctor.loading = true
   state.doctor.error = ''
-  if (state.showSettings) render()
+  if (state.showSettings) renderModals()
   try {
     const value = await rpc('doctor.run')
     state.doctor.report = value && Array.isArray(value.checks) ? value : null
@@ -5353,11 +7192,11 @@ async function loadDoctor(force = false) {
   } catch (error) {
     state.doctor.report = null
     // 旧宿主：接口不存在。只在设置页里留一句可操作的话，别打扰用户。
-    state.doctor.unsupported = /no such method|not found|404|未知方法/i.test(error.message)
+    state.doctor.unsupported = isUnsupportedRpcError(error)
     state.doctor.error = state.doctor.unsupported ? '' : error.message
   } finally {
     state.doctor.loading = false
-    if (state.showSettings) render()
+    if (state.showSettings) renderModals()
   }
 }
 
@@ -5526,7 +7365,7 @@ function renderSettings() {
               id: 'topic-edit-domain',
               onchange: (e) => {
                 ed.domain = e.target.value
-                render()
+                renderModals()
               },
             },
             ...domainsCatalog.map((d) => h('option', { value: d.id, selected: ed.domain === d.id }, d.label + ' (' + d.labelEn + ')')),
@@ -5549,7 +7388,7 @@ function renderSettings() {
                     const nextCats = picked ? currentCats.filter((c) => c !== cat.code) : [...currentCats, cat.code]
                     ed.categories = nextCats.join(', ')
                     if (!ed.label.trim() && nextCats.length === 1) ed.label = cat.label
-                    render()
+                    renderModals()
                   },
                 },
                 cat.label + ' · ' + cat.code,
@@ -5616,12 +7455,12 @@ function renderSettings() {
                 sd.topics.items.unshift(nextItem)
               }
               state.topicEditor = null
-              render()
+              renderModals()
             },
           },
           ed.idx >= 0 ? '更新该方向' : '添加到列表',
         ),
-        h('button', { type: 'button', class: 'ghost', onclick: () => { state.topicEditor = null; render() } }, '取消'),
+        h('button', { type: 'button', class: 'ghost', onclick: () => { state.topicEditor = null; renderModals() } }, '取消'),
       ),
     )
   }
@@ -5645,6 +7484,34 @@ function renderSettings() {
         },
         h('option', { value: 'link', selected: sd.storage !== 'copy' }, 'link：只记原路径（省磁盘）'),
         h('option', { value: 'copy', selected: sd.storage === 'copy' }, 'copy：复制进库（移动原文件也不怕）'),
+      ),
+    ),
+
+    h(
+      'div',
+      { class: 'field' },
+      h('label', {}, '全局界面主题（独立于顶栏「◐ PDF 深色」画布反相）'),
+      h(
+        'div',
+        { class: 'quick-chips', id: 'settings-ui-theme' },
+        [
+          ['system', '跟随系统'],
+          ['light', '☀️ 浅色'],
+          ['dark', '🌙 深色'],
+        ].map(([mode, label]) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'quick-chip' + (state.uiTheme === mode ? ' active' : ''),
+              'data-ui-theme-opt': mode,
+              onclick: () => {
+                setUiTheme(mode)
+              },
+            },
+            label,
+          ),
+        ),
       ),
     ),
 
@@ -5680,7 +7547,7 @@ function renderSettings() {
                 class: 'quick-chip' + (Number(draft.concurrency) === n ? ' active' : ''),
                 onclick: () => {
                   draft.concurrency = n
-                  render()
+                  renderModals()
                 },
               },
               n + ' 并发',
@@ -5705,6 +7572,74 @@ function renderSettings() {
         }),
       ),
     ),
+    (() => {
+      const langList = state.promptsData.targetLanguages && state.promptsData.targetLanguages.length ? state.promptsData.targetLanguages : TARGET_LANG_FALLBACK
+      const langCodes = new Set(langList.map((l) => l.code))
+      const effectiveTarget = draft.target !== undefined ? String(draft.target) : String((ai && ai.target) || 'zh')
+      const isCustomTarget = Boolean(state.promptsUi.customTargetOpen || (effectiveTarget && !langCodes.has(effectiveTarget)))
+      const effectiveBatchMode = draft.batchMode !== undefined ? String(draft.batchMode) : String((ai && ai.batchMode) || 'standard')
+      return h(
+        'div',
+        { class: 'db-grid' },
+        h(
+          'div',
+          { class: 'field' },
+          h('label', { for: 'ai-target-select' }, '翻译目标语言（ai.target）'),
+          h(
+            'select',
+            {
+              id: 'ai-target-select',
+              onchange: (event) => {
+                const val = event.target.value
+                if (val === '__custom__') {
+                  state.promptsUi.customTargetOpen = true
+                  if (langCodes.has(effectiveTarget)) draft.target = ''
+                } else {
+                  state.promptsUi.customTargetOpen = false
+                  draft.target = val
+                }
+                renderModals()
+              },
+            },
+            ...langList.map((lang) =>
+              h('option', { value: lang.code, selected: !isCustomTarget && effectiveTarget === lang.code }, (lang.label || lang.code) + ' (' + lang.code + ')'),
+            ),
+            h('option', { value: '__custom__', selected: isCustomTarget }, '自定义语言…'),
+          ),
+          isCustomTarget
+            ? h('input', {
+                id: 'ai-target-custom',
+                type: 'text',
+                maxlength: '32',
+                placeholder: '输入语言代码或名称（如 Korean / fr / de，≤ 32 字符）',
+                value: langCodes.has(effectiveTarget) ? '' : effectiveTarget,
+                style: { marginTop: '6px' },
+                oninput: (event) => {
+                  draft.target = event.target.value.trim().slice(0, 32)
+                },
+              })
+            : null,
+        ),
+        h(
+          'div',
+          { class: 'field' },
+          h('label', { for: 'ai-batch-mode' }, '翻译批处理模式（ai.batchMode）'),
+          h(
+            'select',
+            {
+              id: 'ai-batch-mode',
+              onchange: (event) => {
+                draft.batchMode = event.target.value === 'fast' ? 'fast' : 'standard'
+              },
+            },
+            h('option', { value: 'standard', selected: effectiveBatchMode !== 'fast' }, '标准模式（standard · 每批 ≤ 2000 字 / 6 段）'),
+            h('option', { value: 'fast', selected: effectiveBatchMode === 'fast' }, '高速模式（fast · 每批 ≤ 4000 字 / 12 段，截断自动拆分）'),
+          ),
+        ),
+      )
+    })(),
+    renderUsageStatsSection(),
+    renderPromptsSection(draft),
 
     h('div', { class: 'divider' }, '网络与代理（arXiv / OpenAlex 检索与 PDF 下载）'),
     h(
@@ -5721,7 +7656,7 @@ function renderSettings() {
             onchange: (e) => {
               sd.network.mode = e.target.value
               state.netTestResult = null
-              render()
+              renderModals()
             },
           },
           h('option', { value: 'auto', selected: sd.network.mode === 'auto' }, '自动探测（环境变量 / Windows 系统代理，推荐）'),
@@ -5768,14 +7703,14 @@ function renderSettings() {
           disabled: state.netBusy !== '',
           onclick: async () => {
             state.netBusy = 'test'
-            render()
+            renderModals()
             try {
               state.netTestResult = await rpc('network.test', { network: { mode: sd.network.mode, proxyUrl: sd.network.proxyUrl, clearProxyAuth: Boolean(sd.network.clearProxyAuth) } })
             } catch (error) {
               state.netTestResult = { ok: false, error: error.message }
             } finally {
               state.netBusy = ''
-              render()
+              renderModals()
             }
           },
         },
@@ -5813,7 +7748,7 @@ function renderSettings() {
           class: 'ghost',
           onclick: () => {
             state.topicEditor = { idx: -1, id: '', label: '', domain: 'cs', categories: '', keywords: '', enabled: true }
-            render()
+            renderModals()
           },
         },
         '＋ 新增自定义方向',
@@ -5827,7 +7762,7 @@ function renderSettings() {
           onclick: () => {
             sd.topics.items = buildDefaultTopicItems(['llm-agents', 'multimodal-ocr', 'efficient-training'])
             state.topicEditor = null
-            render()
+            renderModals()
           },
         },
         '恢复默认推荐',
@@ -5869,7 +7804,7 @@ function renderSettings() {
                   keywords: (item.keywords || []).join(', '),
                   enabled: item.enabled !== false,
                 }
-                render()
+                renderModals()
               },
             },
             '编辑',
@@ -5882,7 +7817,7 @@ function renderSettings() {
               onclick: () => {
                 sd.topics.items.splice(idx, 1)
                 if (state.topicEditor && state.topicEditor.idx === idx) state.topicEditor = null
-                render()
+                renderModals()
               },
             },
             '删除',
@@ -5943,7 +7878,7 @@ function renderSettings() {
               if (drv === 'postgres' && (!sd.database.port || sd.database.port === 3306)) sd.database.port = 5432
               if (drv === 'mysql' && (!sd.database.port || sd.database.port === 5432)) sd.database.port = 3306
               state.dbTestResult = null
-              render()
+              renderModals()
             },
           },
           h('option', { value: 'sqlite', selected: sd.database.driver === 'sqlite' }, 'SQLite（默认，零配置）'),
@@ -6034,14 +7969,14 @@ function renderSettings() {
           disabled: state.dbBusy !== '',
           onclick: async () => {
             state.dbBusy = 'test'
-            render()
+            renderModals()
             try {
               state.dbTestResult = await rpc('db.test', { database: dbPayloadFromDraft() })
             } catch (error) {
               state.dbTestResult = { ok: false, error: error.message }
             } finally {
               state.dbBusy = ''
-              render()
+              renderModals()
             }
           },
         },
@@ -6056,7 +7991,7 @@ function renderSettings() {
               onclick: async () => {
                 if (!window.confirm('将当前激活数据库里的全量译文、标注、研读笔记与自检结果迁移到当前填写的目标数据库？不会删除源库数据。')) return
                 state.dbBusy = 'migrate'
-                render()
+                renderModals()
                 try {
                   const res = await rpc('db.migrate', { database: dbPayloadFromDraft(), mode: 'merge' })
                   state.dbTestResult = {
@@ -6070,7 +8005,7 @@ function renderSettings() {
                   toast('迁移失败：' + error.message)
                 } finally {
                   state.dbBusy = ''
-                  render()
+                  renderModals()
                 }
               },
             },
@@ -6100,7 +8035,7 @@ function renderSettings() {
         checked: Boolean(sd.obsidian && sd.obsidian.enabled),
         onchange: (event) => {
           sd.obsidian.enabled = event.target.checked
-          render()
+          renderModals()
         },
       }),
       h('span', {}, '启用 Obsidian 知识库联动（展示「卡片」页签、从笔记库导入及状态同步；默认关闭以保持纯净工作台体验）'),
@@ -6153,7 +8088,7 @@ function renderSettings() {
           onclick: () => {
             state.ocrToken = ''
             state.ocrClear = true
-            render()
+            renderModals()
             toast('已标记为「清除」（保存后生效）')
           },
         },
@@ -6200,6 +8135,8 @@ function renderSettings() {
               chatModel: draft.chatModel,
               temperature: draft.temperature,
               concurrency: Math.min(100, Math.max(1, Math.trunc(Number(draft.concurrency) || 10))),
+              ...(draft.target !== undefined ? { target: draft.target } : {}),
+              ...(draft.batchMode !== undefined ? { batchMode: draft.batchMode } : {}),
             }
             try {
               const saved = await rpc('settings.set', { patch })
@@ -6215,10 +8152,29 @@ function renderSettings() {
               return
             }
             state.aiConfig = Object.assign({}, state.aiConfig, aiPatch)
+            if (state.promptsDirty && state.promptsDraft && !state.promptsData.unsupported) {
+              try {
+                const pRes = await rpc('prompts.set', { config: cleanPromptsDraft(state.promptsDraft) })
+                if (pRes && pRes.config) state.promptsData.config = pRes.config
+                if (pRes && pRes.resolved) state.promptsData.resolved = pRes.resolved
+                state.promptsDirty = false
+              } catch (error) {
+                toast('基础与 AI 设置已保存；提示词保存失败：' + error.message)
+                return
+              }
+            }
             state.showSettings = false
             state.topicEditor = null
             state.ocrToken = ''
             state.ocrClear = false
+            state.promptsDraft = null
+            state.promptsUi.previewReqSeq += 1
+            state.promptsUi.previewLoading = false
+            state.promptsUi.previewSlot = ''
+            state.promptsUi.previewResult = null
+            state.promptsUi.importOpen = false
+            state.promptsUi.bulkOpen = false
+            state.promptsUi.customTargetOpen = false
             state.latestFeed.loaded = false
             await loadHealth()
             if (state.current) await loadDoc(state.current.meta.id).catch(() => {})
@@ -6399,9 +8355,24 @@ async function quickSubscribeArxivTarget(label, domainId, categoryCode) {
   }
 }
 
+const ONLINE_SOURCE_BADGE = {
+  arxiv: 'arXiv',
+  openalex: 'OpenAlex',
+  crossref: 'Crossref',
+  pubmed: 'PubMed',
+  semanticscholar: 'Semantic Scholar',
+  cn: '中文学术',
+}
+
+function buildCnkiUrlClient(q) {
+  const clean = String(q || '').trim()
+  return clean ? 'https://kns.cnki.net/kns8s/defaultresult/index?kw=' + encodeURIComponent(clean) : 'https://kns.cnki.net/kns8s/'
+}
+
 function renderOnlineResultCard(item) {
   const pubDate = item.publishedAt || item.published || ''
   const dateTag = pubDate ? String(pubDate).slice(0, 10) : item.year || ''
+  const cnkiHref = item.cnkiUrl || (/[\u3400-\u4dbf\u4e00-\u9fff]/.test(String(item.title || '')) ? buildCnkiUrlClient(item.title) : '')
   return h(
     'div',
     { class: 'result' },
@@ -6409,8 +8380,9 @@ function renderOnlineResultCard(item) {
     h(
       'div',
       { class: 'a' },
-      item.source ? h('span', { class: 'badge' }, item.source) : null,
+      item.source ? h('span', { class: 'badge' }, ONLINE_SOURCE_BADGE[item.source] || item.source) : null,
       dateTag ? h('span', { class: 'badge' }, String(dateTag)) : null,
+      Number.isInteger(item.citations) && item.citations > 0 ? h('span', { class: 'badge' }, '被引 ' + item.citations) : null,
       Array.isArray(item.categories) && item.categories.length ? h('span', { class: 'badge' }, item.categories[0]) : null,
       [fmtAuthors(item.authors), item.venue].filter(Boolean).join(' · '),
     ),
@@ -6438,6 +8410,9 @@ function renderOnlineResultCard(item) {
         },
       }, item.pdfUrl ? '下载并入库' : '无开放 PDF'),
       item.url || item.absUrl ? h('button', { onclick: () => openOriginalPaper(item) }, '打开原文页') : null,
+      cnkiHref
+        ? h('a', { class: 'btn-link ghost', href: cnkiHref, target: '_blank', rel: 'noopener noreferrer', title: '在浏览器打开知网检索该文（下载 PDF 或导出 RIS/BibTeX 后可直接导入工作台）' }, '知网查全文 ↗')
+        : null,
       h('button', { onclick: () => insertGeneralPrompt('帮我查找并研读这篇论文：' + item.title + (item.doi ? '（DOI ' + item.doi + '）' : '') + '，提炼研究动机、方法设计与核心结论。') }, '让 agent 读'),
     ),
   )
@@ -6451,7 +8426,7 @@ function renderOnline() {
       { class: 'online-bar' },
       h('input', {
         type: 'search',
-        placeholder: '关键词 / arXiv ID / DOI，例如：prompt tuning、quant-ph 或 2103.10385',
+        placeholder: '中英文关键词 / arXiv ID / DOI，例如：大语言模型、prompt tuning 或 2103.10385',
         value: state.online.q,
         oninput: (event) => {
           state.online.q = event.target.value
@@ -6463,15 +8438,34 @@ function renderOnline() {
       h(
         'select',
         {
+          id: 'online-source-select',
           onchange: (event) => {
             state.online.source = event.target.value
           },
         },
         h('option', { value: 'both', selected: state.online.source === 'both' }, 'arXiv + OpenAlex'),
+        h('option', { value: 'all', selected: state.online.source === 'all' }, '全源聚合（5 源）'),
+        h('option', { value: 'cn', selected: state.online.source === 'cn' }, '中文学术（知网/期刊）'),
         h('option', { value: 'arxiv', selected: state.online.source === 'arxiv' }, '仅 arXiv'),
         h('option', { value: 'openalex', selected: state.online.source === 'openalex' }, '仅 OpenAlex'),
+        h('option', { value: 'crossref', selected: state.online.source === 'crossref' }, '仅 Crossref（DOI 期刊）'),
+        h('option', { value: 'pubmed', selected: state.online.source === 'pubmed' }, '仅 PubMed（生物医学）'),
+        h('option', { value: 'semanticscholar', selected: state.online.source === 'semanticscholar' }, '仅 Semantic Scholar'),
       ),
       h('button', { class: 'primary', onclick: doSearch, disabled: state.online.loading }, state.online.loading ? '检索中…' : '检索'),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'ghost',
+          id: 'online-cnki-jump',
+          title: '在外部浏览器直达中国知网检索当前关键词（支持下载 PDF 或导出 RIS/BibTeX 后导入工作台）',
+          onclick: () => {
+            window.open(buildCnkiUrlClient(state.online.q), '_blank', 'noopener,noreferrer')
+          },
+        },
+        '知网检索 ↗',
+      ),
       h('button', { id: 'browse-history-toggle', 'aria-expanded': String(state.browseHistory.open), onclick: toggleBrowseHistory }, state.browseHistory.open ? '返回检索' : '浏览历史'),
       state.online.queried
         ? h('button', { class: 'ghost', onclick: () => { clearOnlineSearch(); render() } }, '返回学科与订阅流')
@@ -6831,7 +8825,16 @@ function askSelection(text, explicitSource = null) {
     state.layout.chatOpen = true
     saveLayout()
   }
-  sendChat('讲解这段选中的原文：\n> ' + String(text), chatContext({ selection: String(text), ...(explicitSource ? { explicitSource } : {}) }))
+  const customTpl = userQuickTemplate('askSelection')
+  const promptText = customTpl
+    ? renderPromptTemplate(customTpl, {
+        title: String(state.current.meta?.title || ''),
+        id: String(state.current.meta?.id || ''),
+        selection: String(text),
+        page: String(explicitSource?.page || state.page || 1),
+      })
+    : '讲解这段选中的原文：\n> ' + String(text)
+  sendChat(promptText, chatContext({ selection: String(text), ...(explicitSource ? { explicitSource } : {}) }))
 }
 
 /**
@@ -7060,8 +9063,7 @@ async function addHighlight(text, capturedPageRects = null) {
     }
   }
   const highlights = (notes.highlights || []).concat([{ page, text, note, rects, color: 'yellow', at: new Date().toISOString() }])
-  await saveNotes(highlights)
-  toast('已保存高亮')
+  if (await saveNotes(highlights)) toast('已保存高亮')
 }
 
 // ---------------------------------------------------------------- 会话注入（次要通道）
@@ -7079,30 +9081,62 @@ function insertGeneralPrompt(text) {
 }
 
 const P = {
-  guide: (m) =>
-    '请给我一份论文《' + m.title + '》（id="' + m.id + '"）的「3 分钟阅读导览」：\n' +
-    '1. 先用 paper_doc（id="' + m.id + '"，sections="outline"）与 paper_read 查看摘要、引言和结论；\n' +
-    '2. 按四个层次简洁输出：\n' +
-    '   - 核心痛点：现有工作卡在哪里？\n' +
-    '   - 核心直觉（Aha Moment）：这篇论文最关键的设计巧思是什么？\n' +
-    '   - 关键证据：最能支撑结论的 2-3 组实验/消融是什么（严禁编造数字）？\n' +
-    '   - 阅读路线建议：哪些章节/图表最值得精读，哪些可略读？\n' +
-    '3. 每条关键判断后保留工具返回的完整论文引用链接（或 [p.N]）。',
-  summarize: (m) =>
-    '请系统总结论文《' + m.title + '》（id="' + m.id + '"）的研究问题、核心方法架构、主要实验结论与局限性：\n' +
-    '- 按需调用 paper_doc / paper_read 核对正文与实验表，严禁凭记忆猜数字；\n' +
-    '- 涉及核心公式或机制时保留原符号并用通俗直觉解释；\n' +
-    '- 每条结论后附完整论文引用链接（或 [p.N]），点击即可跳回阅读器对应位置。',
-  deepRead: (m) =>
-    '请精读这篇论文并把结构化研读报告落到 Obsidian。\n标题：《' + m.title + '》\n库内 id：' + m.id + '\n\n步骤：\n1. 调用 paper_doc / paper_read（id="' + m.id + '"，按章节完整覆盖摘要、方法、实验与局限）读透全文；\n2. 用中文输出七节报告：摘要、研究问题与动机、核心方法（含关键公式与符号解释）、主要贡献、实验设置与核心结论、局限与边界条件、可复现实现要点；\n3. 调用 paper_obsidian（id="' + m.id + '"，report=<报告全文>）把报告写进卡片。\n\n要求：每条事实与实验结论后标注页码引用（如 [p.N]），绝不编造实验指标或对比基线。',
-  askSelection: (m, text) =>
-    '关于论文《' + m.title + '》（id="' + m.id + '"），我选中了这段原文：\n> ' + String(text) + '\n\n请用中文准确拆解它的技术含义、关键符号/术语定义，以及它在整篇论文论证链条中的作用；必要时用 paper_doc / paper_read（id="' + m.id + '"）回看上下文，并附上可点击的原文引用。',
-  syncCard: (m) =>
-    '请把论文《' + m.title + '》（id="' + m.id + '"）的知识化字段写进 Obsidian 卡片：\n先用 paper_doc / paper_read 核对全文核心内容，然后调用 paper_obsidian（id="' + m.id + '", sections={"一句话结论": "...", "研究问题": "...", "方法线索": "...", "应用场景": "...", "局限线索": "..."}）。\n每个字段 1-2 句，信息密度高、忠于原文实验与方法细节，不要空话套话。',
-  compare: (items) =>
-    '请对比下面几篇论文，写一篇高质量中文主题综述（注重脉络演进与横向洞察，不要写成孤立的逐篇摘要拼接）：\n' +
-    items.map((m, i) => i + 1 + '. 《' + m.title + '》 id="' + m.id + '"').join('\n') +
-    '\n\n步骤：\n1. 用 paper_doc / paper_read 逐篇核对摘要、方法骨架与主实验表；\n2. 先给一张清晰的多维对比表（问题设定 / 核心机制 / 复杂度或代价 / 数据集与关键指标 / 适用边界）；\n3. 再分析技术演进脉络：核心共识、路线分歧、trade-off 以及尚未解决的开放问题；\n4. 引用具体结论时明确标出所属论文与页码引用；最后用 paper_obsidian（action="survey", topic="<主题名>", markdown=<综述全文>）写入「方向综述」。',
+  guide: (m) => {
+    const tpl = userQuickTemplate('guide')
+    if (tpl) return renderPromptTemplate(tpl, { title: String(m.title || ''), id: String(m.id || '') })
+    return (
+      '请给我一份论文《' + m.title + '》（id="' + m.id + '"）的「3 分钟阅读导览」：\n' +
+      '1. 先用 paper_doc（id="' + m.id + '"，sections="outline"）与 paper_read 查看摘要、引言和结论；\n' +
+      '2. 按四个层次简洁输出：\n' +
+      '   - 核心痛点：现有工作卡在哪里？\n' +
+      '   - 核心直觉（Aha Moment）：这篇论文最关键的设计巧思是什么？\n' +
+      '   - 关键证据：最能支撑结论的 2-3 组实验/消融是什么（严禁编造数字）？\n' +
+      '   - 阅读路线建议：哪些章节/图表最值得精读，哪些可略读？\n' +
+      '3. 每条关键判断后保留工具返回的完整论文引用链接（或 [p.N]）。'
+    )
+  },
+  summarize: (m) => {
+    const tpl = userQuickTemplate('summarize')
+    if (tpl) return renderPromptTemplate(tpl, { title: String(m.title || ''), id: String(m.id || '') })
+    return (
+      '请系统总结论文《' + m.title + '》（id="' + m.id + '"）的研究问题、核心方法架构、主要实验结论与局限性：\n' +
+      '- 按需调用 paper_doc / paper_read 核对正文与实验表，严禁凭记忆猜数字；\n' +
+      '- 涉及核心公式或机制时保留原符号并用通俗直觉解释；\n' +
+      '- 每条结论后附完整论文引用链接（或 [p.N]），点击即可跳回阅读器对应位置。'
+    )
+  },
+  deepRead: (m) => {
+    const tpl = userQuickTemplate('deepRead')
+    if (tpl) return renderPromptTemplate(tpl, { title: String(m.title || ''), id: String(m.id || '') })
+    return '请精读这篇论文并把结构化研读报告落到 Obsidian。\n标题：《' + m.title + '》\n库内 id：' + m.id + '\n\n步骤：\n1. 调用 paper_doc / paper_read（id="' + m.id + '"，按章节完整覆盖摘要、方法、实验与局限）读透全文；\n2. 用中文输出七节报告：摘要、研究问题与动机、核心方法（含关键公式与符号解释）、主要贡献、实验设置与核心结论、局限与边界条件、可复现实现要点；\n3. 调用 paper_obsidian（id="' + m.id + '"，report=<报告全文>）把报告写进卡片。\n\n要求：每条事实与实验结论后标注页码引用（如 [p.N]），绝不编造实验指标或对比基线。'
+  },
+  askSelection: (m, text, page) => {
+    const tpl = userQuickTemplate('askSelection')
+    if (tpl) {
+      return renderPromptTemplate(tpl, {
+        title: String(m.title || ''),
+        id: String(m.id || ''),
+        selection: String(text),
+        page: String(page || state.page || 1),
+      })
+    }
+    return '关于论文《' + m.title + '》（id="' + m.id + '"），我选中了这段原文：\n> ' + String(text) + '\n\n请用中文准确拆解它的技术含义、关键符号/术语定义，以及它在整篇论文论证链条中的作用；必要时用 paper_doc / paper_read（id="' + m.id + '"）回看上下文，并附上可点击的原文引用。'
+  },
+  syncCard: (m) => {
+    const tpl = userQuickTemplate('syncCard')
+    if (tpl) return renderPromptTemplate(tpl, { title: String(m.title || ''), id: String(m.id || '') })
+    return '请把论文《' + m.title + '》（id="' + m.id + '"）的知识化字段写进 Obsidian 卡片：\n先用 paper_doc / paper_read 核对全文核心内容，然后调用 paper_obsidian（id="' + m.id + '", sections={"一句话结论": "...", "研究问题": "...", "方法线索": "...", "应用场景": "...", "局限线索": "..."}）。\n每个字段 1-2 句，信息密度高、忠于原文实验与方法细节，不要空话套话。'
+  },
+  compare: (items) => {
+    const papersList = items.map((m, i) => i + 1 + '. 《' + m.title + '》 id="' + m.id + '"').join('\n')
+    const tpl = userQuickTemplate('compare')
+    if (tpl) return renderPromptTemplate(tpl, { papersList, count: String(items.length) })
+    return (
+      '请对比下面几篇论文，写一篇高质量中文主题综述（注重脉络演进与横向洞察，不要写成孤立的逐篇摘要拼接）：\n' +
+      papersList +
+      '\n\n步骤：\n1. 用 paper_doc / paper_read 逐篇核对摘要、方法骨架与主实验表；\n2. 先给一张清晰的多维对比表（问题设定 / 核心机制 / 复杂度或代价 / 数据集与关键指标 / 适用边界）；\n3. 再分析技术演进脉络：核心共识、路线分歧、trade-off 以及尚未解决的开放问题；\n4. 引用具体结论时明确标出所属论文与页码引用；最后用 paper_obsidian（action="survey", topic="<主题名>", markdown=<综述全文>）写入「方向综述」。'
+    )
+  },
   vaultSearch: (query) =>
     '请在 Obsidian 论文知识库里检索与「' + query + '」相关的卡片（paper_obsidian action="search", query="' + query + '"），按技术路线归纳已有论文的核心结论、方法异同与当前知识空白。',
 }
@@ -7153,6 +9187,62 @@ document.addEventListener('click', (event) => {
 // ---------------------------------------------------------------- v3：搜索 / 深色 / 回收站 / 日志 / 自检 / 配图 / 原生会话
 
 const DARK_KEY = 'paper-workbench.dark'
+
+function normalizeUiTheme(value) {
+  return value === 'dark' || value === 'light' || value === 'system' ? value : 'system'
+}
+
+function loadUiTheme() {
+  try {
+    return normalizeUiTheme(localStorage.getItem(UI_THEME_KEY))
+  } catch {
+    return 'system'
+  }
+}
+
+function isSystemDark() {
+  try {
+    return Boolean(typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+  } catch {
+    return false
+  }
+}
+
+function effectiveUiDark() {
+  return state.uiTheme === 'dark' || (state.uiTheme === 'system' && isSystemDark())
+}
+
+function applyUiTheme() {
+  const dark = effectiveUiDark()
+  const forceLight = state.uiTheme === 'light'
+  if (document.body) {
+    document.body.classList.toggle('ui-dark', dark)
+    document.body.classList.toggle('ui-light', forceLight)
+  }
+  if (document.documentElement) {
+    document.documentElement.classList.toggle('ui-dark', dark)
+    document.documentElement.classList.toggle('ui-light', forceLight)
+  }
+}
+
+function setUiTheme(mode, opts = {}) {
+  state.uiTheme = normalizeUiTheme(mode)
+  try {
+    localStorage.setItem(UI_THEME_KEY, state.uiTheme)
+  } catch {
+    /* 隐私模式下 localStorage 可能不可写，忽略 */
+  }
+  applyUiTheme()
+  saveSessionSoon({ uiTheme: state.uiTheme })
+  if (!opts.silent) {
+    toast(state.uiTheme === 'dark' ? '界面主题：深色' : state.uiTheme === 'light' ? '界面主题：浅色' : '界面主题：跟随系统')
+  }
+  render()
+}
+
+function toggleUiTheme() {
+  setUiTheme(effectiveUiDark() ? 'light' : 'dark')
+}
 
 function loadDark() {
   try {
@@ -7208,7 +9298,7 @@ function openSearch() {
     return
   }
   state.search.open = true
-  render()
+  renderModals()
   setTimeout(() => {
     const input = document.querySelector('#search-input')
     if (input) {
@@ -7221,24 +9311,29 @@ function openSearch() {
 function closeSearch() {
   state.search.open = false
   state.search.error = ''
-  render()
+  renderModals()
 }
+
+let searchRequest = 0
 
 async function runSearch(query) {
   if (!state.current) return
   const id = state.current.meta.id
   const seq = state.openSeq
-  const stale = () => seq !== state.openSeq || !state.current || state.current.meta.id !== id
+  const request = ++searchRequest
+  const stale = () => request !== searchRequest || seq !== state.openSeq || !state.current || state.current.meta.id !== id
   const q = String(query || '').trim()
   state.search.q = q
   state.search.error = ''
   if (!q) {
     state.search.hits = []
-    render()
+    state.search.active = 0
+    state.search.busy = false
+    renderModals()
     return
   }
   state.search.busy = true
-  render()
+  renderModals()
   try {
     const value = await rpc('search.doc', { id, query: q, limit: 120 })
     if (stale()) return
@@ -7252,7 +9347,7 @@ async function runSearch(query) {
   }
   if (stale()) return
   state.search.busy = false
-  render()
+  renderModals()
   if (state.search.hits.length) gotoSearchHit(0)
 }
 
@@ -7522,7 +9617,7 @@ async function openLayoutReport() {
     if (!state.current || state.current.meta.id !== paperId) return
     state.layoutReport = report && report.exists ? report : null
     if (!state.layoutReport) toast('这篇还没有版面解析结果')
-    render()
+    renderModals()
   } catch (error) {
     if (!state.current || state.current.meta.id !== paperId) return
     toast('读取质量报告失败：' + error.message, 5000)
@@ -7531,7 +9626,7 @@ async function openLayoutReport() {
 
 function renderLayoutReport() {
   const report = state.layoutReport
-  const close = () => { state.layoutReport = null; render() }
+  const close = () => { state.layoutReport = null; renderModals() }
   const pages = report && Array.isArray(report.pages) ? report.pages.filter(page => page.status !== 'ready') : []
   const schemaVersion = report ? Number(report.schemaVersion) || 1 : 0
   const quality = report && report.quality ? report.quality.status : 'unknown'
@@ -7883,7 +9978,7 @@ async function openTrash() {
   state.trash.open = true
   state.trash.busy = true
   state.trash.error = ''
-  render()
+  renderModals()
   try {
     const value = await rpc('trash.list')
     state.trash.items = Array.isArray(value.items) ? value.items : []
@@ -7891,12 +9986,12 @@ async function openTrash() {
     state.trash.error = error.message
   }
   state.trash.busy = false
-  render()
+  renderModals()
 }
 
 function closeTrash() {
   state.trash.open = false
-  render()
+  renderModals()
 }
 
 async function restoreTrashItem(name) {
@@ -7904,6 +9999,7 @@ async function restoreTrashItem(name) {
     await rpc('trash.restore', { name })
     toast('已恢复到文献库')
     await loadLibrary()
+    render()
     await openTrash()
   } catch (error) {
     toast('恢复失败：' + error.message)
@@ -8563,7 +10659,7 @@ function renderConvBar() {
           state.convPicker.open = true
           state.convPicker.q = ''
           state.convMenu = false
-          render()
+          renderModals()
         },
       },
       '＋ 论文',
@@ -8605,7 +10701,7 @@ function renderConvPicker() {
   }
   return h(
     'div',
-    { class: 'overlay', onclick: (event) => { if (event.target.classList.contains('overlay')) { state.convPicker.open = false; render() } } },
+    { class: 'overlay', onclick: (event) => { if (event.target.classList.contains('overlay')) { state.convPicker.open = false; renderModals() } } },
     h(
       'div',
       { class: 'modal picker-modal', role: 'dialog', 'aria-label': '选择论文' },
@@ -8614,7 +10710,7 @@ function renderConvPicker() {
         { class: 'modal-head' },
         h('strong', null, '加入对话的论文'),
         h('span', { class: 'spacer' }),
-        h('button', { class: 'ghost', onclick: () => { state.convPicker.open = false; render() } }, '×'),
+        h('button', { class: 'ghost', onclick: () => { state.convPicker.open = false; renderModals() } }, '×'),
       ),
       h('input', {
         class: 'picker-search',
@@ -8622,7 +10718,7 @@ function renderConvPicker() {
         value: state.convPicker.q,
         oninput: (event) => {
           state.convPicker.q = event.target.value
-          render()
+          renderModals()
         },
       }),
       list,
@@ -8768,6 +10864,1565 @@ function retryFailedSegments() {
   translateKeys(failed)
 }
 
+// ---------------------------------------------------------------- v2.0 Epics（引用 / 截图与公式 / 双语导出 / 全库检索、引文图谱与学术导出）
+
+function handleStudyNoteLinkClick(event) {
+  const link = event.target && event.target.closest ? event.target.closest('a.study-note-link') : null
+  if (!link) return
+  const href = link.getAttribute('href') || ''
+  if (!href.startsWith('/paper-workbench/app?')) return
+  event.preventDefault()
+  try {
+    const parsed = new URL(href, location.origin)
+    const paperId = parsed.searchParams.get('paper')
+    const page = Number(parsed.searchParams.get('page') || 1)
+    if (paperId) {
+      void navigateReader({
+        paperId,
+        page: Number.isInteger(page) && page >= 1 ? page : 1,
+        blockId: parsed.searchParams.get('block') || null,
+        sectionId: parsed.searchParams.get('section') || null,
+        revision: parsed.searchParams.get('revision') || null,
+      })
+    }
+  } catch {
+    /* ignore malformed URL */
+  }
+}
+
+async function jumpToDocTarget({ paperId, page = 1, blockId = null, sectionId = null }) {
+  const safeId = String(paperId || '').trim()
+  if (!safeId) return
+  const safePage = Number.isInteger(Number(page)) && Number(page) >= 1 ? Number(page) : 1
+  if (state.current?.meta?.id !== safeId) {
+    await openPaper(safeId)
+  }
+  if (state.current?.meta?.id !== safeId) return
+  const docRev = state.doc?.revision || null
+  const matchedBlock = blockId && (state.doc?.paragraphs || []).some((p) => p.blockId === blockId)
+  if (matchedBlock && docRev) {
+    await navigateReader({ paperId: safeId, page: safePage, blockId, sectionId: sectionId || null, revision: docRev })
+    return
+  }
+  if (matchedBlock) {
+    const para = state.doc.paragraphs.find((p) => p.blockId === blockId)
+    if (para) {
+      state.tab = 'compare'
+      state.page = para.page || safePage
+      state.sectionId = para.section || sectionId || null
+      state.native.blockId = para.blockId
+      render(true)
+      const node = document.getElementById('para-' + para.id)
+      node?.scrollIntoView({ block: 'center' })
+      flashNode(node)
+      saveSession()
+      notifyReaderState()
+      return
+    }
+  }
+  await navigateReader({ paperId: safeId, page: safePage, blockId: null, sectionId: sectionId || null, revision: docRev })
+}
+
+// --- Epic 2B：原文页框选截图（存为笔记附图 / 发给右侧 Agent）
+
+async function saveCropToNote(paperId, page, rect, caption = '') {
+  if (!paperId || !rect) return
+  const seq = state.openSeq
+  try {
+    const res = await rpc('clips.save', {
+      id: paperId,
+      page,
+      bbox: [rect.x0, rect.y0, rect.x1, rect.y1],
+      ...(String(caption || '').trim() ? { caption: String(caption).trim() } : {}),
+      saveToNote: true,
+    })
+    if (seq !== state.openSeq || !state.current || state.current.meta.id !== paperId) return
+    try {
+      const notesRes = await rpc('studyNotes.list', { id: paperId })
+      if (seq !== state.openSeq || !state.current || state.current.meta.id !== paperId) return
+      if (Array.isArray(notesRes?.studyNotes)) state.studyNotes = notesRes.studyNotes
+    } catch {
+      if (res?.note) {
+        const list = Array.isArray(state.studyNotes) ? state.studyNotes.filter((n) => n.id !== res.note.id) : []
+        state.studyNotes = [res.note, ...list]
+      }
+    }
+    state.cropSelection = null
+    state.cropMode = false
+    render(true)
+    toast('已存为笔记附图（p.' + page + '）')
+  } catch (error) {
+    if (seq === state.openSeq) toast('保存附图失败：' + error.message)
+  }
+}
+
+async function sendCropToAgent(paperId, page, rect) {
+  if (!paperId || !rect) return
+  const seq = state.openSeq
+  state.cropSelection = null
+  state.cropMode = false
+  render(true)
+  toast('正在截取选中区域并发送到会话…')
+  try {
+    const res = await rpc('pdf.cropRegion', { id: paperId, page, rect })
+    if (seq !== state.openSeq || !state.current || state.current.meta.id !== paperId) return
+    const cleanTxt = String((res && res.text) || '').trim()
+    const promptLines = [
+      '请结合附带的论文第 ' + page + ' 页局部截图，深入讲解该框选区域的内容（若是架构图/实验表请拆解模块数据流与关键指标结论；若是公式/伪代码请逐项解释符号与核心直觉，并标注 [p.' + page + '] 引用）：',
+    ]
+    if (cleanTxt) {
+      promptLines.push('> 框选区提取文本：\n> ' + cleanTxt.replace(/\n+/g, '\n> '))
+    }
+    const attachment = res && res.imageBase64
+      ? { name: res.fileName || (paperId + '-p' + page + '-crop.png'), mime: res.mime || 'image/png', dataBase64: res.imageBase64 }
+      : undefined
+    await sendChat(
+      promptLines.join('\n\n'),
+      chatContext({
+        page,
+        scope: 'selection',
+        selection: cleanTxt || ('[第 ' + page + ' 页框选截图]'),
+        explicitSource: { page, sectionId: state.sectionId || null, blockId: null, revision: state.doc?.revision || null },
+        ...(attachment ? { attachment } : {}),
+      }),
+    )
+  } catch (error) {
+    if (seq === state.openSeq) toast('框选截图失败：' + error.message)
+  }
+}
+
+// --- Epic 2B：侧边 ∑ 公式面板
+
+let formulaReqSeq = 0
+let formulaSearchTimer = 0
+
+function formulaSummaryText(f) {
+  return f.loading
+    ? '正在提取与检索公式…'
+    : f.error
+      ? '加载失败：' + f.error
+      : f.query
+        ? '匹配 ' + f.matched + ' / ' + f.total + ' 条公式'
+        : '共提取 ' + f.total + ' 条公式'
+}
+
+function buildFormulaListNodes(f, id) {
+  if (!f.loading && !f.error && f.items.length === 0) {
+    return [h('div', { class: 'hint' }, f.query ? '没有匹配的 LaTeX 公式。' : '当前文档未识别到公式（可先在「对照」或「版面解析」重建文档模型）。')]
+  }
+  const nodes = []
+  for (const item of f.items) {
+    const mathBox = h('div', { class: 'formula-preview' })
+    if (!applyKatexToElement(mathBox, item.tex, Boolean(item.display))) {
+      mathBox.textContent = item.tex
+    }
+    nodes.push(
+      h(
+        'div',
+        { class: 'formula-card', 'data-formula-id': item.formulaId || '' },
+        h(
+          'div',
+          { class: 'formula-card-head' },
+          h('span', { class: 'badge' }, 'p.' + (item.page || '?')),
+          item.equationNumber ? h('span', { class: 'formula-eqno' }, item.equationNumber) : null,
+          item.sectionTitle ? h('span', { class: 'muted formula-sec', title: item.sectionTitle }, item.sectionTitle) : null,
+          h('span', { class: 'spacer' }),
+          h('span', { class: 'muted' }, item.display ? '行间' : '行内'),
+        ),
+        mathBox,
+        item.context ? h('div', { class: 'formula-context muted' }, item.context) : null,
+        h(
+          'div',
+          { class: 'formula-card-actions' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'ghost',
+              onclick: () => void jumpToDocTarget({ paperId: id, page: item.page || 1, blockId: item.blockId || null, sectionId: item.sectionId || null }),
+            },
+            '跳转原文',
+          ),
+          h('button', { type: 'button', class: 'ghost', onclick: () => copyText(item.tex) }, '复制 LaTeX'),
+          h('button', { type: 'button', class: 'primary-soft', onclick: () => sendFormulaToAgent(item) }, '推导讲解'),
+        ),
+      ),
+    )
+  }
+  return nodes
+}
+
+function patchFormulaPanelsInPlace() {
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return false
+  const panels = document.querySelectorAll('.formula-panel')
+  if (!panels || panels.length === 0) return false
+  const f = state.formulas
+  const id = state.current?.meta?.id || ''
+  const activeEl = document.activeElement
+  for (const panel of panels) {
+    const input = panel.querySelector('.formula-search-input')
+    if (input && input !== activeEl && input.value !== f.query) {
+      input.value = f.query
+    }
+    const clearBtn = panel.querySelector('.formula-clear-btn')
+    if (clearBtn) clearBtn.hidden = !f.query
+    const summaryEl = panel.querySelector('.formula-summary')
+    if (summaryEl) summaryEl.textContent = formulaSummaryText(f)
+    const listEl = panel.querySelector('.formula-list')
+    if (listEl && typeof listEl.replaceChildren === 'function') {
+      listEl.replaceChildren(...buildFormulaListNodes(f, id))
+    }
+  }
+  return true
+}
+
+async function loadFormulas(query = state.formulas.query) {
+  const id = state.current?.meta?.id
+  if (!id) return
+  const seq = state.openSeq
+  const req = ++formulaReqSeq
+  const q = String(query || '')
+  state.formulas = { ...state.formulas, paperId: id, query: q, loading: true, error: '' }
+  if (!patchFormulaPanelsInPlace()) render()
+  try {
+    const res = await rpc('doc.formulas', { id, query: q })
+    if (req !== formulaReqSeq || seq !== state.openSeq || state.current?.meta?.id !== id) return
+    state.formulas = {
+      paperId: id,
+      query: q,
+      loading: false,
+      error: '',
+      total: Number(res?.total) || 0,
+      matched: Number(res?.matched) || 0,
+      items: Array.isArray(res?.formulas) ? res.formulas : [],
+    }
+    if (!patchFormulaPanelsInPlace()) render()
+  } catch (error) {
+    if (req !== formulaReqSeq || seq !== state.openSeq || state.current?.meta?.id !== id) return
+    state.formulas = { ...state.formulas, loading: false, error: error.message }
+    if (!patchFormulaPanelsInPlace()) render()
+  }
+}
+
+function sendFormulaToAgent(item) {
+  const meta = state.current?.meta
+  if (!meta || !item) return
+  const lines = [
+    '请推导并深入讲解这篇论文第 ' + (item.page || 1) + ' 页' + (item.sectionTitle ? '（' + item.sectionTitle + '）' : '') + '的公式' + (item.equationNumber ? ' ' + item.equationNumber : '') + '，解释每个符号含义、物理/数学直觉与前提假设，并标注 [p.' + (item.page || 1) + ']：',
+    '$$\n' + item.tex + '\n$$',
+  ]
+  if (item.context) lines.push('> 上下文：' + item.context)
+  void sendChat(
+    lines.join('\n\n'),
+    chatContext({
+      page: item.page || 1,
+      sectionId: item.sectionId || null,
+      scope: 'selection',
+      selection: item.tex,
+      explicitSource: { page: item.page || 1, sectionId: item.sectionId || null, blockId: item.blockId || null, revision: state.doc?.revision || null },
+    }),
+  )
+}
+
+function renderFormulaPanelBody({ compact = false } = {}) {
+  const f = state.formulas
+  const id = state.current?.meta?.id || ''
+  const scheduleQuery = (val) => {
+    f.query = val
+    clearTimeout(formulaSearchTimer)
+    formulaSearchTimer = setTimeout(() => {
+      void loadFormulas(val)
+    }, 180)
+  }
+
+  const head = h(
+    'div',
+    { class: 'formula-search-bar' },
+    h('input', {
+      id: compact ? 'outline-formula-search-input' : 'formula-search-input',
+      type: 'search',
+      class: 'formula-search-input',
+      placeholder: '搜 LaTeX（如 QK^T, \\nabla, softmax）',
+      value: f.query,
+      oninput: (event) => scheduleQuery(event.target.value),
+      onkeydown: (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          clearTimeout(formulaSearchTimer)
+          void loadFormulas(event.target.value)
+        }
+      },
+    }),
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'ghost',
+        onclick: () => {
+          clearTimeout(formulaSearchTimer)
+          void loadFormulas(f.query)
+        },
+      },
+      '检索',
+    ),
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'ghost formula-clear-btn',
+        title: '清空检索',
+        hidden: !f.query,
+        onclick: () => {
+          clearTimeout(formulaSearchTimer)
+          void loadFormulas('')
+        },
+      },
+      '✕',
+    ),
+  )
+
+  const summary = h('div', { class: 'formula-summary muted' }, formulaSummaryText(f))
+  const list = h('div', { class: 'formula-list' + (compact ? ' compact' : '') }, ...buildFormulaListNodes(f, id))
+
+  return h('div', { class: 'formula-panel' + (compact ? ' compact' : '') }, head, summary, list)
+}
+
+function renderFormulaTabPane() {
+  return h('div', { class: 'pane formula-tab-pane' }, renderFormulaPanelBody({ compact: false }))
+}
+
+// --- Epic 2A：引用 / 导入导出弹窗
+
+const CITATION_FORMAT_META = [
+  { id: 'bibtex', label: 'BibTeX', ext: '.bib', mime: 'application/x-bibtex;charset=utf-8' },
+  { id: 'ris', label: 'RIS', ext: '.ris', mime: 'application/x-research-info-systems;charset=utf-8' },
+  { id: 'gbt7714', label: 'GB/T 7714', ext: '.txt', mime: 'text/plain;charset=utf-8' },
+  { id: 'apa', label: 'APA 7th', ext: '.txt', mime: 'text/plain;charset=utf-8' },
+  { id: 'ieee', label: 'IEEE', ext: '.txt', mime: 'text/plain;charset=utf-8' },
+]
+
+function openCitationsModal(tab = 'export') {
+  const m = state.citationsModal
+  m.exportReqSeq += 1
+  m.exportBusy = false
+  m.open = true
+  m.tab = tab
+  if (!state.current && m.scope === 'current') m.scope = 'all'
+  renderModals()
+  if (tab === 'export' && (state.current || state.papers.length > 0)) {
+    void runCitationExport()
+  }
+}
+
+async function runCitationExport() {
+  const m = state.citationsModal
+  const seq = ++m.exportReqSeq
+  m.exportBusy = true
+  m.exportError = ''
+  renderModals()
+  try {
+    const ids = m.scope === 'current' && state.current ? [state.current.meta.id] : undefined
+    const res = await rpc('citations.export', { ...(ids ? { ids } : {}), format: m.format })
+    if (seq !== m.exportReqSeq || !m.open) return
+    m.exportText = String(res?.text || '')
+    m.exportCount = Number(res?.count) || 0
+  } catch (error) {
+    if (seq !== m.exportReqSeq || !m.open) return
+    m.exportError = error.message
+  } finally {
+    if (seq === m.exportReqSeq) {
+      m.exportBusy = false
+      if (m.open) renderModals()
+    }
+  }
+}
+
+async function runBibImport(dryRun) {
+  const m = state.citationsModal
+  if (!String(m.bibText || '').trim()) {
+    m.bibError = '请先粘贴或选择 .bib / .ris 文件内容'
+    renderModals()
+    return
+  }
+  m.bibBusy = true
+  m.bibError = ''
+  renderModals()
+  try {
+    const res = await rpc('citations.importBib', {
+      text: m.bibText,
+      format: m.bibFormat,
+      ...(String(m.bibTopic || '').trim() ? { topic: String(m.bibTopic).trim() } : {}),
+      dryRun: Boolean(dryRun),
+      allowMetadataOnly: Boolean(m.bibAllowMetadataOnly),
+    })
+    m.bibResult = { ...res, dryRun: Boolean(dryRun) }
+    if (!dryRun && Number(res?.imported) > 0) {
+      await loadLibrary()
+      render()
+    }
+  } catch (error) {
+    m.bibError = error.message
+  } finally {
+    m.bibBusy = false
+    if (m.open) renderModals()
+  }
+}
+
+async function runZoteroImport(dryRun) {
+  const m = state.citationsModal
+  const dbPath = String(m.zoteroDbPath || '').trim()
+  if (!dbPath) {
+    m.zoteroError = '请输入本地 zotero.sqlite 路径'
+    renderModals()
+    return
+  }
+  m.zoteroBusy = true
+  m.zoteroError = ''
+  renderModals()
+  try {
+    const res = await rpc('citations.importZotero', {
+      dbPath,
+      ...(String(m.zoteroStorageDir || '').trim() ? { storageDir: String(m.zoteroStorageDir).trim() } : {}),
+      ...(String(m.zoteroCollection || '').trim() ? { collection: String(m.zoteroCollection).trim() } : {}),
+      dryRun: Boolean(dryRun),
+      allowMetadataOnly: Boolean(m.zoteroAllowMetadataOnly),
+    })
+    m.zoteroResult = { ...res, dryRun: Boolean(dryRun) }
+    if (!dryRun && Number(res?.imported) > 0) {
+      await loadLibrary()
+      render()
+    }
+  } catch (error) {
+    m.zoteroError = error.message
+  } finally {
+    m.zoteroBusy = false
+    if (m.open) renderModals()
+  }
+}
+
+function renderImportSummary(res) {
+  if (!res) return null
+  const skippedCount = Number(res.skipped ?? res.missingPdf ?? 0)
+  const warnings = Array.isArray(res.warnings) ? res.warnings : []
+  const items = Array.isArray(res.items) ? res.items : []
+  return h(
+    'div',
+    { class: 'v2-import-summary' },
+    h(
+      'div',
+      { class: 'row' },
+      h('strong', {}, res.dryRun ? '预览结果（未写入文库）' : '导入完成'),
+      h('span', { class: 'badge' }, '新增 ' + (Number(res.imported) || 0)),
+      h('span', { class: 'badge' }, '重复 ' + (Number(res.duplicates) || 0)),
+      h('span', { class: 'badge' }, '跳过 ' + skippedCount),
+    ),
+    warnings.length > 0
+      ? h(
+          'div',
+          { class: 'v2-warn-list' },
+          h('div', { class: 'muted' }, '告警 (' + warnings.length + ')：'),
+          h('ul', {}, warnings.slice(0, 12).map((w) => h('li', {}, w))),
+        )
+      : null,
+    items.length > 0
+      ? h(
+          'div',
+          { class: 'v2-import-items' },
+          items.slice(0, 20).map((it) =>
+            h(
+              'div',
+              { class: 'v2-import-item' },
+              h('span', { class: 'badge' }, it.status || 'unknown'),
+              h('span', { class: 'v2-import-title' }, it.title || it.citekey || '未命名条目'),
+              it.reason ? h('span', { class: 'muted' }, it.reason) : null,
+            ),
+          ),
+        )
+      : null,
+  )
+}
+
+function renderCitationsModal() {
+  const m = state.citationsModal
+  const close = () => {
+    m.exportReqSeq += 1
+    m.exportBusy = false
+    m.open = false
+    renderModals()
+  }
+  const activeFmt = CITATION_FORMAT_META.find((f) => f.id === m.format) || CITATION_FORMAT_META[0]
+
+  let body
+  if (m.tab === 'export') {
+    body = h(
+      'div',
+      { class: 'v2-modal-section' },
+      h(
+        'div',
+        { class: 'field-row' },
+        h('span', { class: 'muted' }, '引用格式：'),
+        ...CITATION_FORMAT_META.map((fmt) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'topic-pill' + (m.format === fmt.id ? ' active' : ''),
+              onclick: () => {
+                m.format = fmt.id
+                void runCitationExport()
+              },
+            },
+            fmt.label,
+          ),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'field-row' },
+        h('span', { class: 'muted' }, '导出范围：'),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'topic-pill' + (m.scope === 'current' ? ' active' : ''),
+            disabled: !state.current,
+            onclick: () => {
+              m.scope = 'current'
+              void runCitationExport()
+            },
+          },
+          '当前论文',
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'topic-pill' + (m.scope === 'all' ? ' active' : ''),
+            onclick: () => {
+              m.scope = 'all'
+              void runCitationExport()
+            },
+          },
+          '全库 (' + state.papers.length + ' 篇)',
+        ),
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', class: 'ghost', disabled: m.exportBusy, onclick: () => void runCitationExport() }, m.exportBusy ? '生成中…' : '刷新'),
+      ),
+      m.exportError ? h('div', { class: 'error', role: 'alert' }, m.exportError) : null,
+      h(
+        'div',
+        { class: 'field' },
+        h('label', {}, '引用文本（共 ' + m.exportCount + ' 条）'),
+        h('textarea', {
+          id: 'citations-export-text',
+          rows: 11,
+          readonly: true,
+          value: m.exportText,
+        }),
+      ),
+      h(
+        'div',
+        { class: 'row' },
+        h('button', { type: 'button', class: 'primary', disabled: !m.exportText, onclick: () => copyText(m.exportText) }, '一键复制'),
+        h(
+          'button',
+          {
+            type: 'button',
+            disabled: !m.exportText,
+            onclick: () => {
+              const name = (m.scope === 'current' && state.current ? state.current.meta.id : 'library') + activeFmt.ext
+              triggerDownload(name, m.exportText, activeFmt.mime)
+            },
+          },
+          '下载 ' + activeFmt.ext,
+        ),
+      ),
+    )
+  } else if (m.tab === 'importBib') {
+    body = h(
+      'div',
+      { class: 'v2-modal-section' },
+      h(
+        'div',
+        { class: 'field-row' },
+        h('span', { class: 'muted' }, '格式：'),
+        h('button', { type: 'button', class: 'topic-pill' + (m.bibFormat === 'bibtex' ? ' active' : ''), onclick: () => { m.bibFormat = 'bibtex'; renderModals() } }, 'BibTeX (.bib)'),
+        h('button', { type: 'button', class: 'topic-pill' + (m.bibFormat === 'ris' ? ' active' : ''), onclick: () => { m.bibFormat = 'ris'; renderModals() } }, 'RIS (.ris)'),
+        h('span', { class: 'spacer' }),
+        h(
+          'button',
+          {
+            type: 'button',
+            onclick: () => {
+              const input = h('input', { type: 'file', accept: '.bib,.ris,.txt,text/plain' })
+              input.onchange = async () => {
+                const file = input.files && input.files[0]
+                if (!file) return
+                m.bibText = await file.text()
+                if (/\.ris$/i.test(file.name)) m.bibFormat = 'ris'
+                else if (/\.bib$/i.test(file.name)) m.bibFormat = 'bibtex'
+                m.bibError = ''
+                renderModals()
+              }
+              input.click()
+            },
+          },
+          '选择 .bib / .ris 文件',
+        ),
+      ),
+      h(
+        'div',
+        { class: 'field' },
+        h('label', { for: 'citations-bib-text' }, '粘贴 BibTeX / RIS 内容'),
+        h('textarea', {
+          id: 'citations-bib-text',
+          rows: 8,
+          placeholder: '@inproceedings{vaswani2017attention, title={Attention Is All You Need}, ...}',
+          value: m.bibText,
+          oninput: (event) => { m.bibText = event.target.value },
+        }),
+      ),
+      h(
+        'div',
+        { class: 'field-row' },
+        h('input', {
+          type: 'text',
+          placeholder: '导入分类（可选）',
+          value: m.bibTopic,
+          oninput: (event) => { m.bibTopic = event.target.value },
+        }),
+        h(
+          'label',
+          { class: 'v2-check-label' },
+          h('input', {
+            type: 'checkbox',
+            checked: Boolean(m.bibAllowMetadataOnly),
+            onchange: (event) => { m.bibAllowMetadataOnly = Boolean(event.target.checked) },
+          }),
+          h('span', {}, '无本地 PDF 时仅导入元数据'),
+        ),
+      ),
+      m.bibError ? h('div', { class: 'error', role: 'alert' }, m.bibError) : null,
+      h(
+        'div',
+        { class: 'row' },
+        h('button', { id: 'citations-bib-preview', type: 'button', disabled: m.bibBusy, onclick: () => void runBibImport(true) }, m.bibBusy ? '解析中…' : '预览导入 (Dry Run)'),
+        h('button', { id: 'citations-bib-import', type: 'button', class: 'primary', disabled: m.bibBusy, onclick: () => void runBibImport(false) }, '正式导入'),
+      ),
+      renderImportSummary(m.bibResult),
+    )
+  } else {
+    body = h(
+      'div',
+      { class: 'v2-modal-section' },
+      h('div', { class: 'hint' }, '安全说明：插件会复制 zotero.sqlite 到临时只读副本后再读取，绝不修改原始 Zotero 数据库。'),
+      h(
+        'div',
+        { class: 'field' },
+        h('label', { for: 'zotero-db-path' }, 'zotero.sqlite 路径（必填）'),
+        h('input', {
+          id: 'zotero-db-path',
+          type: 'text',
+          placeholder: '例如 C:\\Users\\name\\Zotero\\zotero.sqlite',
+          value: m.zoteroDbPath,
+          oninput: (event) => { m.zoteroDbPath = event.target.value },
+        }),
+      ),
+      h(
+        'div',
+        { class: 'field' },
+        h('label', { for: 'zotero-storage-dir' }, 'storage 目录路径（可选，默认取同级 storage/）'),
+        h('input', {
+          id: 'zotero-storage-dir',
+          type: 'text',
+          placeholder: '例如 C:\\Users\\name\\Zotero\\storage',
+          value: m.zoteroStorageDir,
+          oninput: (event) => { m.zoteroStorageDir = event.target.value },
+        }),
+      ),
+      h(
+        'div',
+        { class: 'field' },
+        h('label', { for: 'zotero-collection' }, '限定集合名称（可选）'),
+        h('input', {
+          id: 'zotero-collection',
+          type: 'text',
+          placeholder: '例如 Agents / Survey',
+          value: m.zoteroCollection,
+          oninput: (event) => { m.zoteroCollection = event.target.value },
+        }),
+      ),
+      h(
+        'label',
+        { class: 'v2-check-label' },
+        h('input', {
+          type: 'checkbox',
+          checked: Boolean(m.zoteroAllowMetadataOnly),
+          onchange: (event) => { m.zoteroAllowMetadataOnly = Boolean(event.target.checked) },
+        }),
+        h('span', {}, '缺失本地 PDF 附件时仅导入题录元数据'),
+      ),
+      m.zoteroError ? h('div', { class: 'error', role: 'alert' }, m.zoteroError) : null,
+      h(
+        'div',
+        { class: 'row', style: { marginTop: '8px' } },
+        h('button', { id: 'zotero-preview', type: 'button', disabled: m.zoteroBusy, onclick: () => void runZoteroImport(true) }, m.zoteroBusy ? '读取中…' : '预览导入 (Dry Run)'),
+        h('button', { id: 'zotero-import', type: 'button', class: 'primary', disabled: m.zoteroBusy, onclick: () => void runZoteroImport(false) }, '只读安全导入'),
+      ),
+      renderImportSummary(m.zoteroResult),
+    )
+  }
+
+  return h(
+    'div',
+    { class: 'overlay', onclick: (event) => { if (event.target === event.currentTarget) close() } },
+    h(
+      'div',
+      { class: 'modal v2-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '引用与导入导出' },
+      h(
+        'div',
+        { class: 'modal-head' },
+        h('strong', {}, '引用 / 导入导出'),
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', onclick: close }, '关闭'),
+      ),
+      h(
+        'div',
+        { class: 'prompts-tabs' },
+        [
+          ['export', '导出引用'],
+          ['importBib', '导入 BibTeX / RIS'],
+          ['importZotero', '从 Zotero 导入'],
+        ].map(([tabId, label]) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'prompts-tab' + (m.tab === tabId ? ' active' : ''),
+              onclick: () => openCitationsModal(tabId),
+            },
+            label,
+          ),
+        ),
+      ),
+      body,
+    ),
+  )
+}
+
+// --- Epic 2C：双语 PDF 模式选择弹窗
+
+const ZHPDF_MODES = [
+  { id: 'zh-only', label: '中文覆盖版 (zh-only)', desc: '按原文行框覆盖中文译文，可在「原文页」就地切换阅读' },
+  { id: 'interleaved', label: '逐页交替对照 (interleaved)', desc: '第 2p-1 页英文原页 + 第 2p 页中文译页，自动重映射目录书签' },
+  { id: 'side-by-side', label: '左右分栏拼版 (side-by-side)', desc: '单页双倍宽度矢量化左右对照，保留原版图公式清晰度' },
+]
+
+let zhModalPollTimer = 0
+
+function openZhPdfModal(mode) {
+  const id = state.current?.meta?.id
+  if (!id) { toast('先打开一篇论文'); return }
+  const zm = state.zhModal
+  zm.open = true
+  zm.paperId = id
+  if (mode) zm.mode = mode
+  zm.error = ''
+  renderModals()
+  void refreshZhPdfModalStatus()
+}
+
+async function refreshZhPdfModalStatus() {
+  const zm = state.zhModal
+  const id = state.current?.meta?.id
+  if (!zm.open || !id || zm.paperId !== id) return
+  const seq = state.openSeq
+  const targetMode = zm.mode
+  zm.loading = true
+  renderModals()
+  try {
+    const status = await rpc('zhpdf.status', { id, mode: targetMode })
+    if (!zm.open || seq !== state.openSeq || state.current?.meta?.id !== id || zm.mode !== targetMode) return
+    zm.status = status
+    zm.error = ''
+    if (status?.job?.status === 'running') {
+      clearTimeout(zhModalPollTimer)
+      zhModalPollTimer = setTimeout(() => { void refreshZhPdfModalStatus() }, 1500)
+    }
+  } catch (error) {
+    if (zm.open && seq === state.openSeq && zm.mode === targetMode) zm.error = error.message
+  } finally {
+    if (zm.open && seq === state.openSeq && zm.mode === targetMode) {
+      zm.loading = false
+      renderModals()
+    }
+  }
+}
+
+async function startZhPdfModal() {
+  const zm = state.zhModal
+  const id = state.current?.meta?.id
+  if (!id || zm.busy) return
+  const seq = state.openSeq
+  const mode = zm.mode
+  const autoFit = Boolean(zm.autoFit)
+  const minFontSize = clampNumber(zm.minFontSize, 3, 13, 5.5)
+  zm.minFontSize = minFontSize
+  zm.busy = true
+  zm.error = ''
+  renderModals()
+  try {
+    try {
+      await rpc('zhpdf.start', { id, mode, autoFit, minFontSize })
+    } catch (err) {
+      if (/no such method/i.test(String(err?.message || ''))) {
+        await rpc('zhpdf.prepare', { id, mode, autoFit, minFontSize })
+      } else {
+        throw err
+      }
+    }
+    if (seq !== state.openSeq || !zm.open || zm.paperId !== id) return
+    toast('已启动双语 PDF 生成任务（' + mode + '）')
+    await refreshZhPdfModalStatus()
+  } catch (error) {
+    if (seq === state.openSeq && zm.open) {
+      zm.error = error.message
+      renderModals()
+    }
+  } finally {
+    if (seq === state.openSeq) {
+      zm.busy = false
+      if (zm.open) renderModals()
+    }
+  }
+}
+
+function renderZhPdfModal() {
+  const zm = state.zhModal
+  const id = state.current?.meta?.id || ''
+  const st = zm.status || {}
+  const job = st.job || null
+  const showJob = !st.exists && job?.status === 'done' ? null : job
+  const result = st.exists ? (showJob?.result || st) : null
+  const autoScaled = st.exists ? (Number(result?.autoScaledBlocks ?? st.autoScaledBlocks ?? 0) || 0) : 0
+  const overflowBlocks = Array.isArray(result?.overflowBlocks)
+    ? result.overflowBlocks
+    : Array.isArray(showJob?.overflowBlocks)
+      ? showJob.overflowBlocks
+      : Array.isArray(st.overflowBlocks) && st.exists
+        ? st.overflowBlocks
+        : []
+  const close = () => {
+    clearTimeout(zhModalPollTimer)
+    zm.open = false
+    renderModals()
+  }
+  const downloadHref = API + 'zhpdf?id=' + encodeURIComponent(id) + '&mode=' + encodeURIComponent(zm.mode)
+
+  return h(
+    'div',
+    { class: 'overlay', onclick: (event) => { if (event.target === event.currentTarget) close() } },
+    h(
+      'div',
+      { class: 'modal v2-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '双语 PDF 导出与防溢出设置' },
+      h(
+        'div',
+        { class: 'modal-head' },
+        h('strong', {}, '双语 / 中文版 PDF 模式'),
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', onclick: close }, '关闭'),
+      ),
+      h(
+        'div',
+        { class: 'v2-mode-list' },
+        ZHPDF_MODES.map((m) =>
+          h(
+            'label',
+            { class: 'v2-mode-card' + (zm.mode === m.id ? ' active' : '') },
+            h('input', {
+              type: 'radio',
+              name: 'zhpdf-mode',
+              value: m.id,
+              checked: zm.mode === m.id,
+              onchange: () => {
+                zm.mode = m.id
+                zm.status = null
+                void refreshZhPdfModalStatus()
+              },
+            }),
+            h('div', {}, h('strong', {}, m.label), h('div', { class: 'muted' }, m.desc)),
+          ),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'field-row', style: { marginTop: '10px' } },
+        h(
+          'label',
+          { class: 'v2-check-label' },
+          h('input', {
+            id: 'zhmodal-autofit',
+            type: 'checkbox',
+            checked: Boolean(zm.autoFit),
+            onchange: (event) => { zm.autoFit = Boolean(event.target.checked) },
+          }),
+          h('span', {}, '自适应防溢出 (autoFit)'),
+        ),
+        h('label', { for: 'zhmodal-min-font', class: 'muted' }, '最小字号 (pt)：'),
+        h('input', {
+          id: 'zhmodal-min-font',
+          type: 'number',
+          step: '0.5',
+          min: '3',
+          max: '13',
+          style: { width: '76px' },
+          value: String(zm.minFontSize),
+          oninput: (event) => { zm.minFontSize = Number(event.target.value) || 5.5 },
+        }),
+      ),
+      zm.error ? h('div', { class: 'error', role: 'alert' }, zm.error) : null,
+      h(
+        'div',
+        { class: 'v2-status-box' },
+        h(
+          'div',
+          { class: 'row' },
+          h('span', { class: 'badge' }, st.exists ? (st.stale ? '已有产物（需更新）' : '已生成') : '未生成'),
+          showJob ? h('span', { class: 'badge' }, '任务：' + showJob.status + (zhProgress(showJob) ? ' · ' + zhProgress(showJob) : '')) : null,
+          st.pages ? h('span', { class: 'muted' }, st.pages + ' 页') : null,
+          st.writtenBlocks !== undefined ? h('span', { class: 'muted' }, '写入 ' + st.writtenBlocks + ' 块') : null,
+          autoScaled > 0 ? h('span', { class: 'badge' }, '自适应缩字 ' + autoScaled + ' 块') : null,
+        ),
+        showJob?.error ? h('div', { class: 'error', style: { marginTop: '6px' } }, showJob.error) : null,
+        overflowBlocks.length > 0
+          ? h(
+              'div',
+              { class: 'v2-warn-list', style: { marginTop: '8px' } },
+              h('strong', {}, '溢出告警清单 (' + overflowBlocks.length + ' 块即使缩至最小字号仍超出框高)：'),
+              h(
+                'ul',
+                {},
+                overflowBlocks.slice(0, 15).map((ov) =>
+                  h(
+                    'li',
+                    {},
+                    'p.' + (ov.page || '?') + ' · ' + (ov.blockId || 'block') + ' (' + (ov.kind || 'body') + ') · 需要高度 ' +
+                      Number(ov.requiredHeight || 0).toFixed(1) + 'pt / 框高 ' + Number(ov.boxHeight || 0).toFixed(1) + 'pt',
+                  ),
+                ),
+              ),
+            )
+          : null,
+      ),
+      h(
+        'div',
+        { class: 'row', style: { marginTop: '10px' } },
+        h('button', { id: 'zhmodal-start', type: 'button', class: 'primary', disabled: zm.busy || showJob?.status === 'running', onclick: () => void startZhPdfModal() }, zm.busy ? '启动中…' : st.exists && !st.stale ? '重新生成' : '开始生成'),
+        showJob?.status === 'running'
+          ? h('button', { type: 'button', onclick: () => void rpc('zhpdf.pause', { id, mode: zm.mode }).then(() => refreshZhPdfModalStatus()).catch((e) => toast(e.message)) }, '暂停')
+          : null,
+        showJob?.status === 'paused'
+          ? h('button', { type: 'button', onclick: () => void rpc('zhpdf.resume', { id, mode: zm.mode }).then(() => refreshZhPdfModalStatus()).catch((e) => toast(e.message)) }, '继续')
+          : null,
+        h('button', { type: 'button', class: 'ghost', disabled: zm.loading, onclick: () => void refreshZhPdfModalStatus() }, zm.loading ? '刷新中…' : '刷新状态'),
+        st.exists
+          ? h('a', { id: 'zhmodal-download', class: 'btn-link primary', href: downloadHref, target: '_blank', rel: 'noopener', download: id + '-' + zm.mode + '.pdf' }, '下载 PDF')
+          : null,
+        st.exists && zm.mode === 'zh-only' && !st.stale
+          ? h(
+              'button',
+              {
+                type: 'button',
+                onclick: () => {
+                  state.zhMode = true
+                  state.pendingPage = state.page
+                  close()
+                  switchTab('page')
+                },
+              },
+              '在原文页查看',
+            )
+          : null,
+        st.exists
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'danger',
+                onclick: () => void rpc('zhpdf.clear', { id, mode: zm.mode }).then(() => refreshZhPdfModalStatus()).catch((e) => toast(e.message)),
+              },
+              '清除缓存',
+            )
+          : null,
+      ),
+    ),
+  )
+}
+
+// --- Epic 2D：跨论文全库检索弹窗
+
+let globalSearchSeq = 0
+
+function openGlobalSearch() {
+  state.globalSearch.open = true
+  state.globalSearch.error = ''
+  renderModals()
+}
+
+async function runGlobalSearch() {
+  const gs = state.globalSearch
+  const q = String(gs.q || '').trim()
+  if (!q) {
+    gs.hits = []
+    gs.total = 0
+    gs.error = ''
+    renderModals()
+    return
+  }
+  const req = ++globalSearchSeq
+  gs.loading = true
+  gs.error = ''
+  renderModals()
+  try {
+    const res = await rpc('library.search', { query: q, scope: gs.scope, limit: Number(gs.limit) || 20 })
+    if (req !== globalSearchSeq || !gs.open) return
+    gs.engine = String(res?.engine || '').toUpperCase()
+    gs.total = Number(res?.total) || 0
+    gs.hits = Array.isArray(res?.hits) ? res.hits : []
+  } catch (error) {
+    if (req === globalSearchSeq && gs.open) gs.error = error.message
+  } finally {
+    if (req === globalSearchSeq) {
+      gs.loading = false
+      if (gs.open) renderModals()
+    }
+  }
+}
+
+async function rebuildGlobalIndex() {
+  const gs = state.globalSearch
+  gs.reindexing = true
+  gs.error = ''
+  renderModals()
+  try {
+    const res = await rpc('library.reindex', {})
+    toast('索引重建完成：' + (res?.papers || 0) + ' 篇 / ' + (res?.chunks || 0) + ' 段')
+    if (String(gs.q || '').trim()) await runGlobalSearch()
+  } catch (error) {
+    gs.error = error.message
+  } finally {
+    gs.reindexing = false
+    if (gs.open) renderModals()
+  }
+}
+
+function renderGlobalSearchModal() {
+  const gs = state.globalSearch
+  const close = () => {
+    gs.open = false
+    renderModals()
+  }
+  const sourceLabels = { doc: '原文', trans: '译文', notes: '笔记' }
+  return h(
+    'div',
+    { class: 'overlay', onclick: (event) => { if (event.target === event.currentTarget) close() } },
+    h(
+      'div',
+      { class: 'modal v2-modal v2-modal-wide', role: 'dialog', 'aria-modal': 'true', 'aria-label': '跨论文全库检索' },
+      h(
+        'div',
+        { class: 'modal-head' },
+        h('strong', {}, '全库检索'),
+        gs.engine ? h('span', { class: 'badge', id: 'global-search-engine' }, gs.engine) : null,
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', class: 'ghost', disabled: gs.reindexing, onclick: () => void rebuildGlobalIndex() }, gs.reindexing ? '重建中…' : '重建索引'),
+        h('button', { type: 'button', onclick: close }, '关闭'),
+      ),
+      h(
+        'div',
+        { class: 'field-row' },
+        h('input', {
+          id: 'global-search-input',
+          type: 'search',
+          style: { flex: '1' },
+          placeholder: '搜索全库中英文原文、译文与研读笔记…',
+          value: gs.q,
+          oninput: (event) => { gs.q = event.target.value },
+          onkeydown: (event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              void runGlobalSearch()
+            }
+          },
+        }),
+        h(
+          'select',
+          {
+            id: 'global-search-scope',
+            value: gs.scope,
+            onchange: (event) => { gs.scope = event.target.value; void runGlobalSearch() },
+          },
+          h('option', { value: 'all', selected: gs.scope === 'all' }, '全部范围'),
+          h('option', { value: 'doc', selected: gs.scope === 'doc' }, '仅原文'),
+          h('option', { value: 'trans', selected: gs.scope === 'trans' }, '仅译文'),
+          h('option', { value: 'notes', selected: gs.scope === 'notes' }, '仅笔记'),
+        ),
+        h('button', { id: 'global-search-submit', type: 'button', class: 'primary', disabled: gs.loading, onclick: () => void runGlobalSearch() }, gs.loading ? '检索中…' : '检索'),
+      ),
+      gs.error ? h('div', { class: 'error', role: 'alert' }, gs.error) : null,
+      h('div', { class: 'muted', style: { marginBottom: '8px' } }, gs.hits.length > 0 ? '共命中 ' + gs.total + ' 条（引擎 ' + (gs.engine || 'AUTO') + '）' : '支持中英文混合关键词检索，点击命中定位按钮可直接打开论文并跳转对应页/节。'),
+      h(
+        'div',
+        { class: 'v2-hit-list' },
+        gs.hits.map((hit) =>
+          h(
+            'div',
+            { class: 'v2-hit-card' },
+            h(
+              'div',
+              { class: 'v2-hit-head' },
+              h('strong', {}, hit.title || hit.paperId),
+              h('span', { class: 'badge' }, sourceLabels[hit.source] || hit.source || 'doc'),
+              h('span', { class: 'spacer' }),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'primary-soft global-hit-jump',
+                  onclick: () => {
+                    close()
+                    void jumpToDocTarget({ paperId: hit.paperId, page: hit.page || 1, blockId: hit.blockId || null, sectionId: hit.sectionId || null })
+                  },
+                },
+                hit.citationRef || ('[' + hit.paperId + ' / p.' + (hit.page || 1) + ']'),
+              ),
+            ),
+            h('div', { class: 'v2-hit-snippet' }, hit.snippet || ''),
+          ),
+        ),
+      ),
+    ),
+  )
+}
+
+// --- Epic 2D：引文谱系 SVG 图谱弹窗
+
+let graphReqSeq = 0
+
+function svgNode(tag, attrs = {}, text) {
+  const el = typeof document.createElementNS === 'function'
+    ? document.createElementNS('http://www.w3.org/2000/svg', tag)
+    : document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v !== undefined && v !== null) el.setAttribute(k, String(v))
+  }
+  if (text !== undefined && text !== null) el.textContent = String(text)
+  return el
+}
+
+function openGraphModal() {
+  const id = state.current?.meta?.id
+  if (!id) { toast('先打开一篇论文'); return }
+  const gm = state.graphModal
+  gm.open = true
+  gm.paperId = id
+  gm.error = ''
+  renderModals()
+  if (!gm.data || gm.data._forPaper !== id) {
+    void loadCitationGraph(false)
+  }
+}
+
+async function loadCitationGraph(forceRefresh = false) {
+  const gm = state.graphModal
+  const id = state.current?.meta?.id
+  if (!id) return
+  const seq = state.openSeq
+  const req = ++graphReqSeq
+  gm.loading = true
+  gm.error = ''
+  renderModals()
+  try {
+    const res = await rpc('graph.build', {
+      id,
+      depth: Number(gm.depth) || 1,
+      maxNodes: Number(gm.maxNodes) || 60,
+      forceRefresh: Boolean(forceRefresh),
+    })
+    if (req !== graphReqSeq || seq !== state.openSeq || state.current?.meta?.id !== id || !gm.open) return
+    gm.data = { ...res, _forPaper: id }
+    gm.selectedNode = (res?.nodes || []).find((n) => n.id === res.rootId) || (res?.nodes || [])[0] || null
+  } catch (error) {
+    if (req === graphReqSeq && seq === state.openSeq && gm.open) gm.error = error.message
+  } finally {
+    if (req === graphReqSeq && seq === state.openSeq) {
+      gm.loading = false
+      if (gm.open) renderModals()
+    }
+  }
+}
+
+function buildGraphLayout(data, width = 860, height = 500) {
+  const nodes = Array.isArray(data?.nodes) ? data.nodes : []
+  const edges = Array.isArray(data?.edges) ? data.edges : []
+  const cx = width / 2
+  const cy = height / 2
+  const pos = new Map()
+  const rootId = data?.rootId || (nodes[0] && nodes[0].id)
+
+  const citesIds = new Set()
+  const citedByIds = new Set()
+  for (const e of edges) {
+    if (e.from === rootId && e.relation === 'cites') citesIds.add(e.to)
+    else if (e.from === rootId && e.relation === 'cited_by') citedByIds.add(e.to)
+  }
+
+  const leftNodes = nodes.filter((n) => n.id !== rootId && citesIds.has(n.id))
+  const rightNodes = nodes.filter((n) => n.id !== rootId && !citesIds.has(n.id) && citedByIds.has(n.id))
+  const otherNodes = nodes.filter((n) => n.id !== rootId && !citesIds.has(n.id) && !citedByIds.has(n.id))
+
+  if (rootId) pos.set(rootId, { x: cx, y: cy })
+
+  const placeArc = (list, angleStart, angleEnd, rx, ry) => {
+    const count = list.length
+    list.forEach((n, idx) => {
+      const t = count === 1 ? 0.5 : idx / (count - 1)
+      const angle = angleStart + (angleEnd - angleStart) * t
+      const ringOffset = count > 10 && idx % 2 === 1 ? 0.76 : 1
+      pos.set(n.id, {
+        x: Math.max(46, Math.min(width - 46, cx + Math.cos(angle) * rx * ringOffset)),
+        y: Math.max(40, Math.min(height - 40, cy + Math.sin(angle) * ry * ringOffset)),
+      })
+    })
+  }
+
+  placeArc(leftNodes, Math.PI * 0.65, Math.PI * 1.35, 290, 195)
+  placeArc(rightNodes, -Math.PI * 0.35, Math.PI * 0.35, 290, 195)
+  if (otherNodes.length > 0) {
+    placeArc(otherNodes, -Math.PI * 0.9, Math.PI * 0.9, 365, 215)
+  }
+
+  // 轻量确定性斥力迭代，减少节点重叠
+  const ids = nodes.map((n) => n.id).filter((id) => id !== rootId && pos.has(id))
+  for (let iter = 0; iter < 8; iter += 1) {
+    for (let i = 0; i < ids.length; i += 1) {
+      for (let j = i + 1; j < ids.length; j += 1) {
+        const a = pos.get(ids[i])
+        const b = pos.get(ids[j])
+        const dx = b.x - a.x
+        const dy = b.y - a.y
+        const dist = Math.hypot(dx, dy) || 0.1
+        if (dist < 56) {
+          const push = (56 - dist) * 0.28
+          const ux = dx / dist
+          const uy = dy / dist
+          a.x = Math.max(46, Math.min(width - 46, a.x - ux * push))
+          a.y = Math.max(40, Math.min(height - 40, a.y - uy * push))
+          b.x = Math.max(46, Math.min(width - 46, b.x + ux * push))
+          b.y = Math.max(40, Math.min(height - 40, b.y + uy * push))
+        }
+      }
+    }
+  }
+  return pos
+}
+
+function renderGraphSvg(data) {
+  const width = 860
+  const height = 500
+  const svg = svgNode('svg', { class: 'citation-graph-svg', viewBox: '0 0 ' + width + ' ' + height, role: 'img', 'aria-label': '引文谱系有向图' })
+  const defs = svgNode('defs')
+  const makeMarker = (id, color) => {
+    const marker = svgNode('marker', { id, viewBox: '0 0 10 10', refX: '18', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' })
+    marker.append(svgNode('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: color }))
+    return marker
+  }
+  defs.append(makeMarker('pb-arrow-cites', '#3b82f6'), makeMarker('pb-arrow-cited', '#10b981'))
+  svg.append(defs)
+
+  const pos = buildGraphLayout(data, width, height)
+  const edges = Array.isArray(data?.edges) ? data.edges : []
+  const edgeLayer = svgNode('g', { class: 'graph-edges' })
+  for (const edge of edges) {
+    const p1 = pos.get(edge.from)
+    const p2 = pos.get(edge.to)
+    if (!p1 || !p2) continue
+    const isCites = edge.relation === 'cites'
+    edgeLayer.append(
+      svgNode('line', {
+        x1: p1.x.toFixed(1),
+        y1: p1.y.toFixed(1),
+        x2: p2.x.toFixed(1),
+        y2: p2.y.toFixed(1),
+        class: 'graph-edge ' + (isCites ? 'cites' : 'cited-by'),
+        'marker-end': isCites ? 'url(#pb-arrow-cites)' : 'url(#pb-arrow-cited)',
+      }),
+    )
+  }
+  svg.append(edgeLayer)
+
+  const gm = state.graphModal
+  const currentPaperId = state.current?.meta?.id
+  const nodeLayer = svgNode('g', { class: 'graph-nodes' })
+  for (const node of data?.nodes || []) {
+    const pt = pos.get(node.id)
+    if (!pt) continue
+    const isRoot = node.id === data.rootId
+    const isSelected = gm.selectedNode && gm.selectedNode.id === node.id
+    const radius = isRoot ? 20 : Math.max(10, Math.min(18, 9 + Math.log10((node.citations || 0) + 10) * 2.5))
+    const cls = ['graph-node', isRoot ? 'root' : '', node.inLibrary ? 'in-library' : 'external', isSelected ? 'selected' : ''].filter(Boolean).join(' ')
+    const g = svgNode('g', {
+      class: cls,
+      transform: 'translate(' + pt.x.toFixed(1) + ',' + pt.y.toFixed(1) + ')',
+      tabindex: '0',
+      role: 'button',
+      'data-node-id': node.id,
+      ...(node.inLibrary ? { 'data-in-library': 'true' } : {}),
+    })
+    g.append(svgNode('title', {}, (node.title || node.id) + (node.year ? ' (' + node.year + ')' : '') + ' · 被引 ' + (node.citations || 0)))
+    g.append(svgNode('circle', { r: String(radius) }))
+    const shortTitle = String(node.title || node.id).slice(0, 20) + (String(node.title || '').length > 20 ? '…' : '')
+    g.append(svgNode('text', { y: String(radius + 13), 'text-anchor': 'middle', class: 'graph-label' }, shortTitle))
+    g.addEventListener('click', () => {
+      if (node.inLibrary && node.paperId && node.paperId !== currentPaperId) {
+        gm.open = false
+        renderModals()
+        void openPaper(node.paperId)
+        return
+      }
+      gm.selectedNode = node
+      renderModals()
+    })
+    nodeLayer.append(g)
+  }
+  svg.append(nodeLayer)
+  return svg
+}
+
+function renderGraphModal() {
+  const gm = state.graphModal
+  const close = () => {
+    gm.open = false
+    renderModals()
+  }
+  const sel = gm.selectedNode
+  const doiUrl = sel?.doi ? 'https://doi.org/' + String(sel.doi).replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').split('/').map((seg) => encodeURIComponent(seg)).join('/') : ''
+  const arxivUrl = sel?.arxivId ? 'https://arxiv.org/abs/' + encodeURIComponent(sel.arxivId) : ''
+  const openalexUrl = sel?.openalexId ? 'https://openalex.org/' + encodeURIComponent(sel.openalexId) : ''
+
+  return h(
+    'div',
+    { class: 'overlay', onclick: (event) => { if (event.target === event.currentTarget) close() } },
+    h(
+      'div',
+      { class: 'modal v2-modal v2-modal-wide', role: 'dialog', 'aria-modal': 'true', 'aria-label': '引文谱系图谱' },
+      h(
+        'div',
+        { class: 'modal-head' },
+        h('strong', {}, '引文谱系 SVG 图谱'),
+        gm.data?.cached ? h('span', { class: 'badge' }, '缓存') : null,
+        gm.data?.truncated ? h('span', { class: 'badge' }, '已截断至上限') : null,
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', onclick: close }, '关闭'),
+      ),
+      h(
+        'div',
+        { class: 'field-row' },
+        h('label', { class: 'muted' }, '深度：'),
+        h(
+          'select',
+          {
+            value: String(gm.depth),
+            onchange: (event) => { gm.depth = Number(event.target.value) || 1; void loadCitationGraph(false) },
+          },
+          h('option', { value: '1', selected: gm.depth === 1 }, '1 跳'),
+          h('option', { value: '2', selected: gm.depth === 2 }, '2 跳'),
+        ),
+        h('label', { class: 'muted' }, '节点上限：'),
+        h(
+          'select',
+          {
+            value: String(gm.maxNodes),
+            onchange: (event) => { gm.maxNodes = Number(event.target.value) || 60; void loadCitationGraph(false) },
+          },
+          h('option', { value: '30', selected: gm.maxNodes === 30 }, '30'),
+          h('option', { value: '60', selected: gm.maxNodes === 60 }, '60'),
+          h('option', { value: '80', selected: gm.maxNodes === 80 }, '80'),
+        ),
+        h('button', { type: 'button', disabled: gm.loading, onclick: () => void loadCitationGraph(true) }, gm.loading ? '构建中…' : '刷新图谱'),
+        h('span', { class: 'spacer' }),
+        h('span', { class: 'muted' }, '实心高亮 = 已在本地库（点击直接打开） · 虚线 = 未入库（点击查看元数据，不自动入库）'),
+      ),
+      gm.error ? h('div', { class: 'error', role: 'alert' }, gm.error) : null,
+      gm.loading && !gm.data ? h('div', { class: 'hint' }, '正在向 OpenAlex 查询引文谱系…') : null,
+      gm.data ? renderGraphSvg(gm.data) : null,
+      sel
+        ? h(
+            'div',
+            { class: 'v2-graph-detail' },
+            h(
+              'div',
+              { class: 'row' },
+              h('strong', {}, sel.title || sel.id),
+              sel.year ? h('span', { class: 'badge' }, String(sel.year)) : null,
+              h('span', { class: 'badge' }, '被引 ' + (sel.citations || 0)),
+              h('span', { class: 'badge' }, sel.inLibrary ? '已入库' : '未入库'),
+            ),
+            h(
+              'div',
+              { class: 'row', style: { marginTop: '6px' } },
+              sel.inLibrary && sel.paperId
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      class: 'primary',
+                      onclick: () => {
+                        close()
+                        void openPaper(sel.paperId)
+                      },
+                    },
+                    '在工作台打开论文',
+                  )
+                : null,
+              openalexUrl ? h('a', { href: openalexUrl, target: '_blank', rel: 'noopener' }, 'OpenAlex') : null,
+              doiUrl ? h('a', { href: doiUrl, target: '_blank', rel: 'noopener' }, 'DOI: ' + sel.doi) : null,
+              arxivUrl ? h('a', { href: arxivUrl, target: '_blank', rel: 'noopener' }, 'arXiv: ' + sel.arxivId) : null,
+            ),
+          )
+        : null,
+    ),
+  )
+}
+
+// --- Epic 2D：审稿 / Rebuttal / 组会 PPT 一键导出
+
+const ACADEMIC_EXPORT_DEFS = [
+  { template: 'review', label: '审稿报告' },
+  { template: 'rebuttal', label: 'Rebuttal 框架' },
+  { template: 'slides', label: '组会 PPT (Marp)' },
+]
+
+function renderAcademicExportButtons(cls = '') {
+  return ACADEMIC_EXPORT_DEFS.map((item) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        ...(cls ? { class: cls } : {}),
+        'data-export-template': item.template,
+        onclick: () => void openAcademicExport(item.template),
+      },
+      item.label,
+    ),
+  )
+}
+
+let exportReqSeq = 0
+
+async function openAcademicExport(template = 'review') {
+  const id = state.current?.meta?.id
+  if (!id) { toast('先打开一篇论文'); return }
+  const seq = state.openSeq
+  const req = ++exportReqSeq
+  const em = state.exportModal
+  em.open = true
+  em.paperId = id
+  em.template = template
+  em.loading = true
+  em.error = ''
+  em.data = null
+  renderModals()
+  try {
+    const res = await rpc('explain.export', {
+      id,
+      template,
+      includeNotes: true,
+      includeHighlights: true,
+    })
+    if (req !== exportReqSeq || seq !== state.openSeq || state.current?.meta?.id !== id || !em.open) return
+    em.data = res
+  } catch (error) {
+    if (req === exportReqSeq && seq === state.openSeq && em.open) em.error = error.message
+  } finally {
+    if (req === exportReqSeq && seq === state.openSeq) {
+      em.loading = false
+      if (em.open) renderModals()
+    }
+  }
+}
+
+function renderExportModal() {
+  const em = state.exportModal
+  const close = () => {
+    em.open = false
+    renderModals()
+  }
+  const md = em.data?.markdown || ''
+  const stats = em.data?.stats || {}
+  return h(
+    'div',
+    { class: 'overlay', onclick: (event) => { if (event.target === event.currentTarget) close() } },
+    h(
+      'div',
+      { class: 'modal v2-modal v2-modal-wide', role: 'dialog', 'aria-modal': 'true', 'aria-label': '学术成果一键导出' },
+      h(
+        'div',
+        { class: 'modal-head' },
+        h('strong', {}, '学术模板导出（含 R0/R1/R2 证据分级）'),
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', onclick: close }, '关闭'),
+      ),
+      h(
+        'div',
+        { class: 'prompts-tabs' },
+        ACADEMIC_EXPORT_DEFS.map((item) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'prompts-tab' + (em.template === item.template ? ' active' : ''),
+              onclick: () => void openAcademicExport(item.template),
+            },
+            item.label,
+          ),
+        ),
+      ),
+      em.error ? h('div', { class: 'error', role: 'alert' }, em.error) : null,
+      em.loading ? h('div', { class: 'hint' }, '正在组装结构化模板与笔记证据…') : null,
+      em.data
+        ? h(
+            'div',
+            { class: 'v2-modal-section' },
+            h(
+              'div',
+              { class: 'row', style: { marginBottom: '8px' } },
+              h('span', { class: 'badge' }, '章节 ' + (stats.sectionsCount || 0)),
+              h('span', { class: 'badge' }, '图表 ' + (stats.figuresCount || 0)),
+              h('span', { class: 'badge' }, '笔记 ' + (stats.notesCount || 0)),
+              h('span', { class: 'badge' }, '标注 ' + (stats.highlightsCount || 0)),
+            ),
+            h('textarea', { id: 'academic-export-preview', rows: 15, readonly: true, value: md }),
+            h(
+              'div',
+              { class: 'row', style: { marginTop: '8px' } },
+              h('button', { type: 'button', class: 'primary', disabled: !md, onclick: () => copyText(md) }, '一键复制'),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  disabled: !md,
+                  onclick: () => triggerDownload((em.paperId || 'paper') + '-' + em.template + '.md', md, 'text/markdown;charset=utf-8'),
+                },
+                '下载 .md',
+              ),
+            ),
+          )
+        : null,
+    ),
+  )
+}
+
 // 启动失败不能静默：以前 boot 里任何一步抛错，界面就停在「还没有论文」而没有任何提示。
 async function boot() {
   try {
@@ -8782,18 +12437,56 @@ async function boot() {
 
 async function bootInner() {
   applyDark()
+  applyUiTheme()
+  try {
+    const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null
+    if (mq) {
+      const onThemeChange = () => {
+        if (state.uiTheme === 'system') {
+          applyUiTheme()
+          render()
+        }
+      }
+      if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onThemeChange)
+      else if (typeof mq.addListener === 'function') mq.addListener(onThemeChange)
+    }
+  } catch {
+    /* 忽略不支持 matchMedia 监听的环境 */
+  }
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && state.cropMode) {
-      state.cropMode = false
-      render(true)
-      return
+    if (event.key === 'Escape') {
+      if (state.cropSelection) {
+        state.cropSelection = null
+        render(true)
+        return
+      }
+      if (state.cropMode) {
+        state.cropMode = false
+        render(true)
+        return
+      }
+      if (state.exportModal.open) { state.exportModal.open = false; renderModals(); return }
+      if (state.graphModal.open) { state.graphModal.open = false; renderModals(); return }
+      if (state.globalSearch.open) { state.globalSearch.open = false; renderModals(); return }
+      if (state.zhModal.open) { state.zhModal.open = false; renderModals(); return }
+      if (state.citationsModal.open) { state.citationsModal.exportReqSeq += 1; state.citationsModal.exportBusy = false; state.citationsModal.open = false; renderModals(); return }
+      if (state.classifyModal.open && !state.classifyModal.applying) { state.classifyModal.reqSeq += 1; state.classifyModal.loading = false; state.classifyModal.open = false; renderModals(); return }
     }
     if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || String(event.key).toLowerCase() !== 'f') return
     if (event.isComposing) return
     const target = event.target
     // 输入框 / 可编辑区 / 设置与回收站弹层里的 Ctrl+F 交给浏览器自己的查找
     if (target && (target.isContentEditable || (target.closest && target.closest('input, textarea, select, [contenteditable="true"]')))) return
-    if (state.showSettings || state.trash.open || state.convPicker.open) return
+    if (
+      state.showSettings ||
+      state.trash.open ||
+      state.convPicker.open ||
+      state.citationsModal.open ||
+      state.zhModal.open ||
+      state.globalSearch.open ||
+      state.graphModal.open ||
+      state.exportModal.open
+    ) return
     // 旧宿主没有文内搜索接口：不 preventDefault，让浏览器的查找照常可用
     if (!state.current || !hostReady()) return
     event.preventDefault()
@@ -8808,23 +12501,27 @@ async function bootInner() {
   render()
   // 面板关掉再打开等于重开页面：把上次看到哪儿、停在哪个页签还原回去。
   // 本地一份（同端口刷新快）+ 服务端一份（桌面端重启换端口也不丢），取较新的。
-  const session = pickSession(loadSession(), await loadSessionRemote())
+  const remoteSession = await loadSessionRemote()
+  const session = pickSession(loadSession(), remoteSession)
+  const useRemotePrefs = session === remoteSession
   if (session && typeof session === 'object') {
     state.onlineNavCollapsed = session.onlineNavCollapsed === true
     let localHasLayout = false
     let localHasTree = false
     let localHasAi = false
     let localHasDark = false
+    let localHasUiTheme = false
     try {
       localHasLayout = localStorage.getItem(LAYOUT_KEY) !== null
       localHasTree = localStorage.getItem(TREE_KEY) !== null
       localHasAi = localStorage.getItem(AI_KEY) !== null
       localHasDark = localStorage.getItem(DARK_KEY) !== null
+      localHasUiTheme = localStorage.getItem(UI_THEME_KEY) !== null
     } catch {
       /* 隐私模式下忽略 */
     }
     let appliedRemotePrefs = false
-    if (!localHasLayout && session.layout && typeof session.layout === 'object') {
+    if ((useRemotePrefs || !localHasLayout) && session.layout && typeof session.layout === 'object') {
       state.layout = {
         side: clampNumber(session.layout.side, LAYOUT_LIMITS.side.min, LAYOUT_LIMITS.side.max, state.layout.side),
         outline: clampNumber(session.layout.outline, LAYOUT_LIMITS.outline.min, LAYOUT_LIMITS.outline.max, state.layout.outline),
@@ -8835,11 +12532,11 @@ async function bootInner() {
       }
       appliedRemotePrefs = true
     }
-    if (!localHasTree && Array.isArray(session.expanded)) {
+    if ((useRemotePrefs || !localHasTree) && Array.isArray(session.expanded)) {
       state.expanded = new Set(session.expanded.filter((item) => typeof item === 'string'))
       appliedRemotePrefs = true
     }
-    if (!localHasAi && session.readerAi && typeof session.readerAi === 'object') {
+    if ((useRemotePrefs || !localHasAi) && session.readerAi && typeof session.readerAi === 'object') {
       state.ai = {
         translateOn: session.readerAi.translateOn === true,
         onlyZh: session.readerAi.onlyZh === true,
@@ -8848,12 +12545,29 @@ async function bootInner() {
       }
       appliedRemotePrefs = true
     }
-    if (!localHasDark && [0, 1, 2].includes(session.dark)) {
+    if ((useRemotePrefs || !localHasDark) && [0, 1, 2].includes(session.dark)) {
       state.dark = session.dark
       applyDark()
       appliedRemotePrefs = true
     }
-    if (appliedRemotePrefs) render()
+    if ((useRemotePrefs || !localHasUiTheme) && ['light', 'dark', 'system'].includes(session.uiTheme)) {
+      state.uiTheme = session.uiTheme
+      applyUiTheme()
+      appliedRemotePrefs = true
+    }
+    if (appliedRemotePrefs) {
+      // The selected session also owns the dedicated caches used on the next boot.
+      try {
+        localStorage.setItem(LAYOUT_KEY, JSON.stringify(state.layout))
+        localStorage.setItem(TREE_KEY, JSON.stringify([...state.expanded]))
+        localStorage.setItem(AI_KEY, JSON.stringify(state.ai))
+        localStorage.setItem(DARK_KEY, String(state.dark))
+        localStorage.setItem(UI_THEME_KEY, state.uiTheme)
+      } catch {
+        /* 隐私模式下忽略 */
+      }
+      render()
+    }
   }
   if (session && session.paperId && state.papers.some((paper) => paper.id === session.paperId)) {
     sessionRestoring = true
@@ -8889,10 +12603,17 @@ window.__pb = {
   state,
   rpc,
   render,
+  renderModals,
+  renderKatexCached,
+  renderPromptTemplate,
+  userQuickTemplate,
+  P,
   loadDoc,
   openPaper,
   openSettings,
   loadDoctor,
+  loadPrompts,
+  loadUsageStats,
   translateSection,
   translateAll,
   translateSelection,
@@ -8916,6 +12637,19 @@ window.__pb = {
   sectionsOf,
   saveSession,
   loadSession,
+  openCitationsModal,
+  openZhPdfModal,
+  openGlobalSearch,
+  openGraphModal,
+  openAcademicExport,
+  loadFormulas,
+  saveCropToNote,
+  sendCropToAgent,
+  setUiTheme,
+  toggleUiTheme,
+  applyUiTheme,
+  runAutoClassify,
+  runCitationExport,
 }
 
 boot()

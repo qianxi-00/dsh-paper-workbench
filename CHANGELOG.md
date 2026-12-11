@@ -1,5 +1,25 @@
 # Changelog
 
+## [2.1.0] - 2026-12-11
+
+- **规则 + AI 双层混合论文自动分类管理**：新增零依赖分类引擎 `lib/classify.js`，第一层在入库时提供零 Token 规则自动归类（优先级：用户期望分类 > 已有分类复用 > 订阅主题 > 内置 12 方向高精度规则 > arXiv 官方学科映射，绝不覆盖显式或目录指定分类），第二层通过侧边栏「✨ 智能分类」弹窗调用独立 AI 通道批量生成分类、精炼标签与一句话依据，预览勾选编辑后再落库（无模型时优雅降级为本地规则）；接入 `classify` 可配置提示词槽位与 `paper_library(action="classify_suggest")` 工具，并实时同步 RAG 专题检索索引。
+- **全局 UI 暗黑主题与界面打磨**：顶栏新增独立 `☀️ / 🌙` 全局暗黑主题切换（设置页支持「跟随系统 / 浅色 / 深色」并跨重启持久化至 `ui.json`），与「◐ PDF 深色」画布反相独立共存；全量适配侧栏、弹窗、输入控件、提示词编辑器与引文图谱暗色对比度；修复侧栏工具栏按钮在默认宽度下竖排折行、分类弹窗未定义 `--border` 变量、手动输入分类名未即时解锁应用按钮、以及原文页底部框选操作条越界遮挡。
+- **多源学术检索与知网支持**：扩展在线检索引擎支持 Crossref、PubMed、Semantic Scholar 与中文学术/知网多源聚合分页，完善 PubMed 业务错误与摘要失败后的分页恢复及重试游标保留，并透传 `networkConfig` 代理配置至在线入库与 `paper_import` 工具。
+- **DSH 0.2.3 兼容与 PDF/阅读器稳定性**：适配 `@deepseek-ai/dsh@0.2.3` 的 `connection.admit` + `auth: 'required'` 鉴权与 `sessions.retain` `facets: { conversation: true }`；修复矢量架构图内部大字号标签导致配图上半截被裁切（Figure 3/4/9）、双栏论文单栏配图丢失、90°/270° 旋转页位图坐标错位（`FIGURES_VERSION` 升至 `3` 自动重抽）；修复悬停段落 `.para-tools` 被 `content-visibility: auto` 裁切，并实现对照页 ↔ 原文页切页签多帧收敛段落锚定保位（`0–1.6px` 级精度）及 `pageScrollTop` 跨会话持久化。
+- **检索、书目导入与 CI 性能**：修复 SQLite FTS5 `bm25()` 10 列权重错位恢复标题 2× 加权，消除 FTS5 模式下增量同步重写 `rag-bm25.json` 写放大；划词精译占位符同时兼容 `{{context}}` 与 `{{contextText}}`；BibTeX/Zotero 本地 PDF 导入复用 `importOne` 保留页数探测、`copy/link` 策略与自动分类；Windows CI 经只读共享快照与并行安装器池提速 ~3.6×。
+
+## [2.0.0] - 2026-12-11
+
+- **常驻毫秒级 PDF 协处理引擎**：`assets/pdf_tool.py` 新增常驻 JSONL Worker（`--worker`，空闲 300 秒自动退出、`PB_PDF_NO_WORKER=1` 一键回退单次模式、优先 `import pymupdf as fitz`），8 条按 `(realpath, mtime_ns, size, blake2b_16)` 键控的文档 LRU 缓存避免 Windows 文件锁并确保同 stat 替换失效；新增 `crop_region` / `page_bundle` 复合热调用与 `scripts/bench-perf.mjs`（8 页实测 `info` **101.8x**、`pageLines` **68.3x**、`cropRegion` **42.9x**、`pageBundle` **10.1x**、`renderPage` **9.9x**）。
+- **HTTP、存储与数据库 100x 优化**：`lib/server.js` 新增零依赖 `node:zlib` 静态资源内存缓存（预压缩 `br`/`gzip` + 强 `ETag`/`304`）及 `/api/page`、`/api/figure` 强 `ETag`/`304`；`lib/store.js` 新增 O(1) 写穿透 `indexCache`/`metaCache` 与 8 条 `docCache` LRU（严格归档读自动绕过并失效缓存）；SQLite 启用 `busy_timeout`/`cache_size`/`temp_store`/`mmap_size` 调优，并在 SQLite / PostgreSQL / MySQL 幂等补齐复合二级索引。
+- **阅读器渲染与翻页预取**：新增 2,000 条 KaTeX 公式 LRU 缓存（`renderKatexCached`）、CSS 原生虚拟化（`content-visibility: auto`）、独立 `#pb-modal-root` 弹窗层（打开/编辑/关闭弹窗不再重建阅读 DOM）、SSE 译文 `requestAnimationFrame` 合批渲染，以及 `pageImage` 有界去重非阻塞邻页预取（`page+1`/`page-1`）。
+- **公开可配置提示词引擎与多语言/用量看板**：新增零依赖纯模块 `lib/prompts.js`（导出 `./prompts`）与契约文档 `docs/v9-prompts-api.md`，内置 6 套学科预设（`academic-default` 与旧版逐字兼容、`cs-ai`、`biomed`、`math-physics`、`reviewer`、`plain-guide`）、500 条自定义术语表、翻译/标题/审校协议壳只读锁定、Prefix-Cache 固定前缀排序、安全 `{{var}}` 占位符清洗、多目标语言（`zh`/`zh-TW`/`en`/`ja`/自定义 ≤32 字符）、`standard`/`fast` 自适应批大小与纯符号块零成本预跳过；暴露 `prompts.get/set/reset/preview/export/import` 与 `stats.usage` 公开 RPC/HTTP 接口及设置页「提示词与预设」可视化管理与 Token/耗时统计。
+- **备份校验、检索与市场元数据**：拒绝畸形快照导入并忽略迟到的文内搜索回包（PR #207）；`package.json` 声明 `engines.dsh: ">=0.2.0-rc.2"` 与 ≤140 字中文卖点描述；`scripts/loop/market.mjs` 登记 10 个目标 DSH 插件市场并支持双语隐私透明简介同步。
+- **引文、截图与公式**：支持 Zotero 本地库只读副本及 BibTeX/RIS 导入（校验绝对路径、禁符号链接及 `%PDF-` 文件头）、五格式引文导出，新增论文区域截图存储、笔记/Agent 联动和原地局部更新不丢光标的 `∑` 公式检索面板。Refs #213、#214。
+- **双语 PDF 与跨篇研读**：新增原译文并排/交错 PDF 导出及自适应防溢出缩字，接入跨篇混合检索（FTS5/BM25 并发句柄安全 + 批量同步 + 译文完成自动同步）、OpenAlex 引文图谱、R0/R1/R2 证据分级和审稿/Rebuttal/PPT 学术导出模板。Refs #215、#216。
+- **高亮保存反馈**：仅在保存成功后提示“已保存高亮”，失败时保留错误原因。Refs #218。
+- **MySQL 查询恢复**：响应解析失败后先关闭旧连接再放行排队查询或归还连接池，避免后续查询继续读取遗留响应；完整服务端 ERR 保留原错误码与同连接复用。Refs #49。
+
 ## [1.3.3] - 2026-12-10
 
 - **目录批量导入**：达到 4 层子目录或每次 500 份 PDF 的扫描上限、目录读取失败时，明确显示扫描不完整，列出未扫描路径、原因及补导办法；完成统计仅覆盖已扫描范围。Refs #199。
