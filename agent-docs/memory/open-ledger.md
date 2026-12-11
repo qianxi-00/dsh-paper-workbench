@@ -1792,3 +1792,17 @@
 - **未测边界**：Windows/Node24合成数据、DOM/VM及临时库；未验真实DSH/浏览器视觉、实时OpenAlex、用户PDF/真实笔记/文库、物理磁盘/权限错误、跨进程并发、外置数据库、其他OS/Node或完整npm/CI。业务网络尝试0；报告中的来源请求使用离线夹具。
 
 <!-- loop-v4-open:open-20261211T133000Z fingerprint:store-catalog-recovery-meta-read-error-publishes-incomplete-index fingerprint:citation-graph-modal-reopen-reuses-data-from-previous-depth issue:257 -->
+
+## Open145 — 2026-12-11T14:30Z：双路功能边界与状态一致性巡检
+
+- **基线与执行**：固定 dev `12c75bf0a7cd96d3408cf0003584b02ff7db1b44` / tree `2d9bd8b5e24b6851b2cc644b78131fdea5cad031`；初始化及正式 question 原生 turn_context 均核验 codex + xingchiapi/gpt-6.1-sol + xhigh，无嵌套。A chat e8f185d7-5ed7-4387-905f-6bd14c12980b、贡献705；B chat 0ecaaf42-78bd-4aae-97cd-5346d3d5b722、贡献706，均Done并正式回邮。在线硬守卫最高观测5/6，未超6。
+- **A · NEW_FINDING / P2**：fingerprint `zhpdf-startup-partial-read-failure-orphans-running-manager` → [#264 / A](https://github.com/qianxi-00/dsh-paper-workbench/issues/264)。原zhpdf.status启动恢复A后读取B断点单次EIO/EACCES失败，getZhPdfJobs在ready成功前未保留旧manager；解除错误重试又启动A，公开pause确认paused后旧实例仍发布并落盘done，暖态paused与磁盘/冷读done分叉。index.js:327–341、zhpdf-jobs.js:179–189/255–265/134–150。仅文档/PDF子进程边界内存hook，API/调度/存储/覆盖/暂停/发布保持原链。
+- **A 对照与验收**：SQLite/JSON各control/EIO/EACCES，12独立业务PID；warm58P/20F+cold10P/8F=68P/28F/0SKIP/0fixtureErrors；正常对照32P/0F已计入，原zhpdf-jobs7P/0F、lifecycle22P/0F另计。须保留部分恢复所有权、同篇同模式唯一执行、pause/all制止迟到发布、暖/磁盘/冷读一致，并覆盖三PDF模式及双引擎。区别#124移出协调、#137补译父子暂停、#195断点写入、#203旧任务ID；旧账本单篇paused初始化读取可重试的对照未覆盖已launch的部分恢复。
+- **B · NEW_FINDING / P2**：fingerprint `browse-history-cleared-items-restored-by-older-response` → [#264 / B](https://github.com/qianxi-00/dsh-paper-workbench/issues/264)。完整原app/DOM-VM按钮及真实API/ui.json，fetch仅延迟既有响应交付：list→clear后旧list复原两行，remove→clear后旧remove复原一行，API/磁盘/冷读始终空；普通关闭重开恢复。app.js:8297旧list、8307clear无失效、8318旧remove无条件覆盖，错误为空。不证明磁盘历史复活或真实数据丢失。
+- **B 对照与验收**：warm24P/4F+cold4P/0F=28P/4F/0SKIP/0fixtureErrors，原browse-history另16P/0F；串行打开/筛选/删除/清空/重复/重开及page/会话状态通过。须共享操作顺序/有效身份，覆盖旧成功/错误/finally、连续清空/重开及合法后续新记录，并保留200条/最小字段/正常错误与无关UI状态。区别#126持久读失败、#172URL别名、#189跨论文聊天、#179文库分类回包。
+- **证据核验**：Leader独立重算A43/43、B252/252 raw Git blob无差异，审读原探针接缝、实际/预期暖冷JSON及代表日志，未代跑业务测试。证据根`C:/Users/15146/loop/dsh-paper-workbench/open145`：A a/probe.mjs/results.json/existing.json及sqlite-EIO-warm.log；B open-b/probe.mjs/warm.json/cold.json/scenarios.json及baseline.log。初次A遍历顺序与B选择器夹具偏差单列保留，不计产品失败；32红断言仅缺陷检出，两路共2根因。
+- **全状态去重与唯一建单**：`2026-12-11T14:51:34.300Z`全页113业务Issue（50OPEN/63CLOSED/55CLOSED+fixed-in-dev/0needs-human）、150全状态PR、112评论，开放259/261/263；核#78七项、closed/fixed #87及双支完整ledger/LESSONS，Seen最高2，无晋升项。两枚指纹本地/GitHub/双支记录无同根；仅创建合并Issue [#264](https://github.com/qianxi-00/dsh-paper-workbench/issues/264)且正文逐字回读一致，v4两指纹均关联该单。本轮未修复，既有单不改判。
+- **CI与滚动日更**：固定基线CI48803777432/48803809006已success。仅向固定agent/loop-memory追加本段，独立Git索引与hash-object --no-filters保全历史原始字节，普通快进push并远端字节核验；不修改业务源码/主checkout索引/版本/CHANGELOG。上次账本汇总PR242于2026-12-11T11:17:41Z合入，下一24h门槛2026-12-12T11:17:41Z，本轮不建日更PR。收口仅释放本轮精确身份守卫，不触碰其他轮次。
+- **未测边界**：Windows/Node24、合成数据、DOM/VM/临时库；未验真实DSH/浏览器、实际PDF生成质量、用户PDF/笔记/文库、物理权限/断电/多宿主、实时网络/OCR/模型、外置DB、其他OS/Node及完整npm。A另两PDF模式和补译支路未动态验；固定基线CI成功不替代以上实机边界。
+
+<!-- loop-v4-open:open-20261211T143000Z fingerprint:zhpdf-startup-partial-read-failure-orphans-running-manager fingerprint:browse-history-cleared-items-restored-by-older-response issue:264 -->
