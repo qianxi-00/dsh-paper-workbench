@@ -1618,3 +1618,16 @@
 - **全量防重**：最终核对104业务Issue（43 OPEN/61 CLOSED，53 CLOSED fixed-in-dev、0 needs-human）、128PR、110条Issue/PR评论、#78七项/#87、两分支ledger/LESSONS和本地openDedupe。建单前两指纹均不存在，建单后各 `v4.mjs dedupe --issue 233` 返回duplicate=false。A不同于#223删除后未触发索引同步、#98正文身份、#114导出完整性及#45讲解材料；B的#216/PR219是功能交付，不同于#197链接渲染、#222/#224书目输入与引用旧结果及#227附图归档。
 - **滚动账本**：仅追加固定 `agent/loop-memory` 本文件，保持原Git blob所有字节前缀。上次日更PR173 mergedAt=`2026-12-10T02:44:21Z`，本轮距其约20h，未满24h，不另开账本PR；无开放旧账本PR，未合入dev。两支LESSONS最高Seen均2，本轮无晋升条目。
 - **证据与边界**：证据按轮次 `open-20261210T223009Z/` 最小保留：A probe.mjs/source-blobs.txt/final.log；B probe.mjs/probe.log/probe-initial.log/suite.log/REPORT.md/dedupe.json。白名单子进程、随机合成数据、真实本地SQLite/JSON、原完整app的DOM/VM平台夹具及真实API，A无公网调用，B networkAttempts/subprocessAttempts均0；未触真实用户库/模型/付费服务。未测真实DSH/浏览器视觉、真实系统I/O故障、外置数据库、其他OS、跨进程竞争/断电或完整npm/CI。
+
+<!-- loop-open:open-20261210T2330Z -->
+
+## Open130 — open-20261210T2330Z（2026-12-11 07:30 +08:00）
+
+- **基线与专属执行**：固定 `dev@f7d9c25a58dd5977f291fb3b8a4a5708b26a8b80` / tree `6294908285d9a2973852861360fb9e9ede776816`。Leader chat `0db1afe7-4b46-4a86-a99e-a1a939a3994b` / 父事项632；A chat `05c45e42-c207-4fcb-97a5-45c9734ec476` / 贡献633；B chat `0b92ef7e-d811-4038-8b5a-3fc8f9e75403` / 贡献634。两专属 Bot 正式回合原生 `turn_context` 均核验 `codex / xingchiapi/gpt-6.1-sol / xhigh`；无子代理，Leader观测峰值5/6。
+- **唯一建单**：A/B各复现一项独立 P2，合并至 [#235](https://github.com/qianxi-00/dsh-paper-workbench/issues/235)。固定SHA仓外归档，Leader独立核对248/248 Git blob、0差异。两贡献项均 Done，各Bot仅释放自身guard；未改产品源码。
+- **A · `citations-metadata-title-dedup-outside-index-lock`**：原双页面书目导入同一无标识同题名/年份BibTeX时，两次`citations.importBib`并发均报新增，产生不同paperId并持久化两条；BibTeX/RIS交叉并发相同。根因：`lib/citations.js:2028,2113,2126`使用调用开始时旧快照查重后调用`addPaper`；`lib/store.js:619,622–628`锁内未复核导入语义的题名/年份。探针`a/probe.mjs prepare`及`run`；暖SQLite/JSON各15P/4F、冷各7P/2F，共44 PASS/12 FAIL/0 SKIP/0 fixtureErrors，四业务进程与wrapper exit1。失败均为该重复身份/统计/冷读根因；串行、批内、DOI、不同DOI同题名、预览零写与重试对照通过。
+- **A验收**：并发BibTeX/BibTeX及BibTeX/RIS在共同临界区最终查重，只存一ID且1新增/1重复、暖冷读一致；保留不同DOI同题名、多年份、合法缺年、预览零写与普通`addPaper`原语义；覆盖Zotero共享路径及失败重试。未验证真实浏览器双页调度；曾有的“普通重试自动合并旧重复”夹具预期无效，已排除。
+- **B · `citation-graph-query-failure-caches-incomplete-graph-without-disclosure`**：原图谱先得到root/reference/citing三节点，再分别令reference或citing OpenAlex mock请求503；任一失败后静默返回2节点/1边，错误为空且无不完整提示；关闭重开、新页面与独立冷进程仍命中持久缺边缓存，手动刷新才恢复。根因：`lib/graph.js:348–369,495–529,573–580`吞请求失败、继续构图并正常缓存；`assets/app/app.js:11321–11329,11527–11533`按完整图渲染且无不完整状态。缓存TTL 24h。
+- **B验证与验收**：`b/probe.mjs run <固定源码导出目录>` warm18P/8F、cold6P/2F、恢复/空图14P/0F，共38 PASS/10 FAIL/0 SKIP/0 fixtureErrors；warm/cold exit1、recovery exit0。原`node scripts/test-rag-and-graph.mjs` 10P/0F/0SKIP、exit0但未覆盖该失败路径。验收使任一方向失败明确提示且不存完整缓存，网络恢复普通重开可取全图，并保留合法空图、节点上限与截断语义。
+- **全量去重**：最终刷新105张业务Issue（44 OPEN、53 CLOSED+`fixed-in-dev`、0`needs-human`）、129 PR及110评论；唯一开放`→dev` PR #234。两个指纹在Issue/PR/评论、dev与`agent/loop-memory` ledger/LESSONS均无匹配；核对#78七项、closed #87。近似项#229/#223是身份匹配、#193是在线检索来源失败、#233是重建读取/导出等级、#126/#234是UI读取状态，均非本轮根因。
+- **滚动账本及边界**：仅向固定`agent/loop-memory`追加本段；PR #173于`2026-12-10T02:44:21Z`合入，距本轮不足24h，不提日更PR；两支LESSONS最高Seen 2。证据根`C:/Users/15146/loop/dsh-paper-workbench/open-20261210T2330Z/`，A/B保留probe与raw日志、Leader核验`leader-evidence-check.json`及Issue正文。未测真实DSH/浏览器视觉与双页调度、实时OpenAlex、用户文库/PDF、跨进程或崩溃故障、外置DB、其他OS/Node及完整npm/CI；本轮不表示新Issue已修复。
