@@ -206,8 +206,9 @@ async function createFixture(extraHandlers = {}, opts = {}) {
     navigator: { clipboard: { writeText: async () => {} } },
     fetch,
     localStorage: { getItem: (k) => ls.get(k) ?? null, setItem: (k, v) => ls.set(k, v) },
-    setTimeout: () => 1,
-    clearTimeout() {},
+    setTimeout: opts.setTimeout || (() => 1),
+    clearTimeout: opts.clearTimeout || (() => {}),
+    ...(opts.requestAnimationFrame ? { requestAnimationFrame: opts.requestAnimationFrame } : {}),
     setInterval: () => 1,
     clearInterval() {},
     console: { ...console, error: (...a) => errors.push(a) },
@@ -922,6 +923,79 @@ await check('P2-13 对照页按 data-key 锚定防漂移、pageScrollTop 跨会�
     assert.equal(f.pb.state.compareAnchor, null, '切换新论文时必须清空 compareAnchor')
   } finally {
     Element.prototype.getBoundingClientRect = origRect
+  }
+})
+
+await check('对照页锚点随多帧布局与延迟布局收敛，用户滚动、切页签或切篇后停止校正', async () => {
+  const originalRect = Element.prototype.getBoundingClientRect
+  try {
+    for (const cancel of ['', 'wheel', 'tab', 'paper']) {
+      const frames = []
+      const advanceFrame = () => {
+        assert.equal(typeof frames[0], 'function', '布局尚未稳定时必须继续安排校正帧')
+        frames.shift()()
+      }
+      const timers = new Map()
+      let timerId = 0
+      let paragraphTop = 1000
+      Element.prototype.getBoundingClientRect = function () {
+        if (this.classList.contains('compare-scroll')) return { top: 50, bottom: 750 }
+        const key = this.getAttribute('data-key')
+        if (key === 'h1' || key === 'h2') {
+          const top = 50 + (key === 'h1' ? 100 : paragraphTop) - (this.closest('.compare-scroll')?.scrollTop || 0)
+          return { top, bottom: top + 80 }
+        }
+        return originalRect.call(this)
+      }
+      const f = await createFixture({}, {
+        requestAnimationFrame: (fn) => { frames.push(fn) },
+        setTimeout: (fn, delay) => { const id = ++timerId; timers.set(id, { fn, delay }); return id },
+        clearTimeout: (id) => { timers.delete(id) },
+      })
+      await f.pb.openPaper('paper-a')
+      await f.settle()
+      const before = f.document.querySelector('.compare-scroll')
+      before.scrollTop = 988
+      await before.emit('scroll')
+      await f.document.querySelector('[data-tab="page"]').emit('click')
+      await f.settle()
+      // 等待原文页异步加载和绘制结束，只观察本次切回对照页的收敛帧。
+      frames.length = 0
+      await f.document.querySelector('[data-tab="compare"]').emit('click')
+      const scroller = f.document.querySelector('.compare-scroll')
+      assert.equal(scroller.scrollTop, 988)
+      assert.equal(frames.length, 1, '切回对照页后必须安排布局收敛帧')
+
+      paragraphTop += 300
+      advanceFrame()
+      assert.equal(scroller.scrollTop, 1288, '首帧布局变化后保持段落相对视口位置')
+      paragraphTop += 200
+      advanceFrame()
+      assert.equal(scroller.scrollTop, 1488, '下一帧继续校正新展开的段落高度')
+      advanceFrame()
+      advanceFrame()
+      const delayed = [...timers.values()].find((timer) => timer.delay === 160)
+      assert.ok(delayed, '连续稳定帧后仍需校正延迟布局')
+
+      if (cancel === 'wheel') {
+        await scroller.emit('wheel')
+        scroller.scrollTop = 1700
+        await scroller.emit('scroll')
+      } else if (cancel === 'tab') {
+        await f.document.querySelector('[data-tab="page"]').emit('click')
+      } else if (cancel === 'paper') {
+        await f.pb.openPaper('paper-b')
+      }
+      const stoppedAt = scroller.scrollTop
+      paragraphTop += 100
+      delayed.fn()
+      assert.equal(scroller.scrollTop, cancel ? stoppedAt : 1588, cancel ? '取消后的迟到回调不得夺回滚动控制权' : '延迟布局后仍保持原锚点')
+      if (cancel === 'wheel') {
+        assert.equal(f.pb.state.compareScrollTop, 1700, '用户滚动必须更新保存位置')
+      }
+    }
+  } finally {
+    Element.prototype.getBoundingClientRect = originalRect
   }
 })
 
