@@ -1742,3 +1742,15 @@
 - **去重快照**：全分页读取110张业务Issue（48 OPEN、62 CLOSED，其中54 CLOSED+fixed-in-dev）；纳入#78 OPEN、#87 CLOSED/fixed-in-dev。开放PR为#242（每日账本）和#248（PubMed恢复），均指向dev。两支open-ledger/LESSONS已读取；LESSONS为相同blob `925d8c6d2a4f5b020dbf93919c564ebf683cd5ae`，50条Seen记录、最高2，无晋升项。没有候选fingerprint，不写空指纹、不创建新Issue。
 - **滚动账本**：仅追加本段并保留远端旧账本全部字节，使用仓外独立Git索引及普通快进push；不改现有工作区。上次每日PR#173于`2026-12-10T02:44:21Z`合入，已超过24h；复用开放PR[#242](https://github.com/qianxi-00/dsh-paper-workbench/pull/242)，不重复建PR。追加前head `e9ed7dedfc288d04e84b0473179d922f8a33037d`的6项CI成功仅属于旧head；新head/base必须重新绑定CI和独立QA，本Open不合入dev。
 - **收口边界**：本轮两路巡检延期，不代表产品无问题；仅释放本Leader自己的guard，其他会话保留。后续沿现有Open调度重新核容量，不创建重复提醒、不要求Owner决策。
+
+<!-- loop-open:open-20261211T103201Z -->
+
+## Open141 — open-20261211T103201Z（2026-12-11 18:30 +08:00）
+
+- **固定基线与合规**：`dev@070bc0b4d7868a387fdee6389c15734c19d9d1ef`，tree `132a26c13b82c8a1e0fa5f9d40dbdc42e4d6d65d`；Leader chat `19f140ac-70d5-4529-b9c2-cf03db86ebb9`、事项680。A chat `f21036c6-252f-498b-b418-50f91da2b44d`、B chat `bfca6689-4f0e-4aeb-b786-df4756786b86` 均专属Bot显式新开codex/model/xhigh；Leader独立核初始化与正式question的原生turn_context，均为`xingchiapi/gpt-6.1-sol/xhigh`；无嵌套subagent。在线guard观测最高4/6，临时预留均释放。
+- **A — NO_NEW_FINDING**：原`clips.save → clips/store`路径同noteTitle截图追加，在SQLite/JSON分别验证顺序3次、6组每组8并发后再顺序追加；每引擎63PNG/7笔记，暖态40/0、独立冷读10/0，原专项7/0；报告合计107 PASS/0 FAIL/0 SKIP。命令`node a-clip-probe.mjs sqlite`、`node a-clip-probe.mjs json`、`node a-clip-verify.mjs`；后者包含独立冷进程及原`node scripts/test-clips-and-formulas.mjs`。未发现可建单候选，不推断所有写入时序安全。
+- **B — NO_NEW_FINDING**：原library.search/reindex、studyNotes.save/delete、library.remove、paper_search_library及完整原app DOM/VM界面，验证原文/译文/笔记隔离、中英文/专题查询、页节引用、笔记修订删除、移出邻篇与重开恢复；SQLite暖33/冷5、JSON暖24/冷4，专项66/0/0；原`test-rag-and-graph`另11/0/0。命令`node open-b/run.mjs`。首跑file URL路径及JSON显式fts5夹具假设已更正、红日志保留，不计产品失败；与#223相近的元信息索引同步线索排除，不作为新发现。
+- **证据核验**：两路用固定Git对象archive至仓外副本，Leader再次逐项Git blob比对各251/251一致，0差异；暖态JSON与原专项日志回读符合报告，未重跑完整测试。证据根`C:/Users/15146/loop/dsh-paper-workbench/open-20261211T103201Z`，A为a-report/probe/verify及结果JSON，B为open-b/REPORT.txt、run/probe、results.json与原日志；贡献681/682均Done并正式答复Leader。正常业务子进程经env.mjs收窄，B所测网络尝试0。
+- **最终去重与建单**：Leader刷新110张全状态Issue（48 OPEN、62 CLOSED、54 CLOSED+fixed-in-dev、0 needs-human），开放PR #242/#248；纳入#78七项、#87及dev/agent-loop-memory完整ledger/LESSONS，Seen最高2。无新候选、fingerprint=null，不登记占位指纹，不创建Issue；NO_NEW_FINDING仅适用于所测子集，既有单不作已修复声明。
+- **滚动与日更**：仅追加本段到`agent/loop-memory`，保全追加前511949字节历史前缀；上次日更PR #173于`2026-12-10T02:44:21Z`合入、已逾24h，继续复用PR #242/事项648，不重复建PR。追加前head `b400a8178832f7cbbed89ad04cce1d486c353de2`已6/6成功，但本条产生新head后必须重核精确CI、独立QA与merge-lock，旧head结果不得继承；本Open不合入dev。
+- **未测边界**：真实DSH/浏览器视觉交互、用户文库/PDF、真实外部PG/MySQL、OS物理I/O故障、崩溃与跨写进程竞争、其他OS/Node、模型/付费服务及完整npm/CI均未验。未改业务源码、版本号或CHANGELOG；两路自有guard已释放，Leader收口后仅释放本轮身份，不触碰其他轮次。
