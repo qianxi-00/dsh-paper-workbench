@@ -25,6 +25,7 @@ const AI_KEY = 'pb.ai.v1'
 // 面板每次重新挂载（关掉再打开 / 切走切回）都等于重开一个页面：
 // 当前论文、页签、页码、滚动位置都记在这儿，回来时还原成离开时的样子。
 const SESSION_KEY = 'pb.session.v1'
+const UI_THEME_KEY = 'paper-workbench.uiTheme'
 const LAYOUT_DEFAULT = { side: 272, outline: 200, chat: 340, sideOpen: true, outlineOpen: true, chatOpen: true }
 // 三条分隔条：min/max 与默认值（与 CSS 的视觉宽度一致，拖到 <120 松手即收起）
 const LAYOUT_LIMITS = {
@@ -47,6 +48,7 @@ const state = {
     preferredText: '',
     loading: false,
     applying: false,
+    reqSeq: 0,
     error: '',
     llmError: '',
     engine: '',
@@ -68,6 +70,7 @@ const state = {
   pageInfo: null,
   pageDims: {}, // 每页的 pt 尺寸（用于占位比例，避免滚动时页面高度乱跳）
   compareScrollTop: 0, // 对照页连续滚动的位置（切页签/重绘后还原）
+  compareAnchor: null, // 对照页视口顶锚定段落 { key, offset }，避免 content-visibility 估计高度漂移
   pageScrollTop: 0, // 原文连续滚动的位置（切页签/重绘后还原）
   pendingPage: 0, // 重绘后要滚到的页码（跳转/缩放时用）
   pageObserver: null,
@@ -126,6 +129,7 @@ const state = {
   // v3：文内搜索 / PDF 深色 / 回收站 / 任务日志 / 自检 / 配图 / 原生会话
   search: { open: false, q: '', hits: [], active: 0, busy: false, error: '' },
   dark: loadDark(),
+  uiTheme: loadUiTheme(),
   trash: { open: false, items: [], busy: false, error: '' },
   logs: { open: false, events: [], lastSeq: 0, timer: null },
   review: null,
@@ -155,7 +159,7 @@ const state = {
   promptsData: { loaded: false, loading: false, unsupported: false, error: '', schemaVersion: 1, config: null, resolved: null, presets: [], slots: [], targetLanguages: [] },
   promptsDraft: null,
   promptsDirty: false,
-  promptsUi: { open: false, tab: 'translate', previewSlot: '', previewResult: null, previewLoading: false, bulkOpen: false, bulkText: '', importOpen: false, importText: '', importMode: 'merge', busy: '', customTargetOpen: false },
+  promptsUi: { open: false, tab: 'translate', previewSlot: '', previewResult: null, previewLoading: false, previewReqSeq: 0, bulkOpen: false, bulkText: '', importOpen: false, importText: '', importMode: 'merge', busy: '', customTargetOpen: false },
   usageStats: { loaded: false, loading: false, unsupported: false, data: null },
   outlineTab: 'toc',
   cropSelection: null,
@@ -168,6 +172,7 @@ const state = {
     exportText: '',
     exportCount: 0,
     exportBusy: false,
+    exportReqSeq: 0,
     exportError: '',
     bibFormat: 'bibtex',
     bibText: '',
@@ -739,6 +744,7 @@ function saveSession(patch = {}, opts = {}) {
   if (sessionRestoring) return
   const meta = state.current && state.current.meta
   const scroller = document.querySelector('.compare-scroll')
+  const pageScroller = document.querySelector('.page-scroll')
   const existing = loadSession()
   const hasExplicitPaper = Object.hasOwn(patch, 'paperId')
   // 没打开论文时（刚启动）不要把上次的 paperId 抹成 null，除非显式传了 paperId: null
@@ -748,10 +754,12 @@ function saveSession(patch = {}, opts = {}) {
     page: state.page,
     sectionId: state.sectionId || null,
     scrollTop: scroller ? scroller.scrollTop : state.current ? state.compareScrollTop : existing.scrollTop,
+    pageScrollTop: pageScroller ? pageScroller.scrollTop : state.current ? state.pageScrollTop : existing.pageScrollTop,
     layout: { ...state.layout },
     expanded: [...state.expanded],
     readerAi: { ...state.ai },
     dark: state.dark,
+    uiTheme: state.uiTheme,
     onlineNavCollapsed: state.onlineNavCollapsed,
     ...patch,
   }
@@ -762,18 +770,20 @@ function saveSession(patch = {}, opts = {}) {
   }
   // 同时写一份到插件自己的数据目录：桌面端重启后端口会变，localStorage 按站点隔离会丢，
   // 服务端这份能让「退出再进」跨重启也回到原处。
-  const hasPrefPatch = ['paperId', 'layout', 'expanded', 'readerAi', 'dark', 'onlineNavCollapsed'].some((k) => Object.hasOwn(patch, k))
+  const hasPrefPatch = ['paperId', 'layout', 'expanded', 'readerAi', 'dark', 'uiTheme', 'onlineNavCollapsed'].some((k) => Object.hasOwn(patch, k))
   if (state.current || hasPrefPatch) {
     const remoteState = {
       paperId: next.paperId,
       tab: next.tab,
       page: next.page,
       scrollTop: next.scrollTop,
+      pageScrollTop: next.pageScrollTop,
       sectionId: next.sectionId,
       layout: next.layout,
       expanded: next.expanded,
       readerAi: next.readerAi,
       dark: next.dark,
+      uiTheme: next.uiTheme,
       onlineNavCollapsed: next.onlineNavCollapsed,
     }
     if (opts && opts.keepalive && typeof fetch === 'function') {
@@ -804,7 +814,7 @@ function pickSession(local, remote) {
   const remoteTime = String((remote && (remote.updatedAt || remote.at)) || '')
   const localTime = String((local && (local.updatedAt || local.at)) || '')
   const hasRemote = Boolean(
-    remote && (remote.paperId || remoteTime || remote.layout || remote.readerAi || typeof remote.dark === 'number' || Array.isArray(remote.expanded)),
+    remote && (remote.paperId || remoteTime || remote.layout || remote.readerAi || typeof remote.dark === 'number' || typeof remote.uiTheme === 'string' || Array.isArray(remote.expanded)),
   )
   const hasLocal = Boolean(local && (local.paperId || localTime))
   if (!hasRemote) return local || {}
@@ -2104,7 +2114,8 @@ async function openPaper(id, options = {}) {
     state.chat.error = ''
     state.chat.busy = false
     state.compareScrollTop = restore && Number.isFinite(Number(restore.scrollTop)) ? Number(restore.scrollTop) : 0
-    state.pageScrollTop = 0
+    state.compareAnchor = null
+    state.pageScrollTop = restore && Number.isFinite(Number(restore.pageScrollTop)) ? Math.max(0, Number(restore.pageScrollTop)) : 0
     pendingScrollReset = !restore
     state.figures = []
     state.figuresByKey = {}
@@ -2177,6 +2188,12 @@ async function openPaper(id, options = {}) {
           state.compareScrollTop = Number(restore.scrollTop)
           const scroller = document.querySelector('.compare-scroll')
           if (scroller) scroller.scrollTop = state.compareScrollTop
+        }
+        if (restore && Number.isFinite(Number(restore.pageScrollTop)) && Number(restore.pageScrollTop) > 0) {
+          state.pageScrollTop = Math.max(0, Number(restore.pageScrollTop))
+          state.pendingPage = 0
+          const pageScroller = document.querySelector('.page-scroll')
+          if (pageScroller) pageScroller.scrollTop = state.pageScrollTop
         }
         saveSession({ paperId: id, tab: state.tab, page: state.page, sectionId: state.sectionId })
         if (!restore) void rememberPaper({ ...state.current.meta, paperId: id })
@@ -2406,6 +2423,47 @@ function flushDeferredRender(force = false) {
   render(true)
 }
 
+function captureCompareAnchor(scroller) {
+  if (!scroller || !(scroller.scrollTop > 0)) return null
+  const sRect = typeof scroller.getBoundingClientRect === 'function' ? scroller.getBoundingClientRect() : null
+  if (!sRect) return null
+  const items = typeof scroller.querySelectorAll === 'function' ? scroller.querySelectorAll('[data-key]') : null
+  if (!items || !items.length) return null
+  let bestKey = ''
+  let bestOffset = 0
+  let bestDist = Infinity
+  for (const el of items) {
+    const key = el.getAttribute('data-key')
+    if (!key || typeof el.getBoundingClientRect !== 'function') continue
+    const rect = el.getBoundingClientRect()
+    const relTop = rect.top - sRect.top
+    const relBottom = rect.bottom !== undefined ? rect.bottom - sRect.top : relTop + (rect.height || 0)
+    // 优先取视口顶部第一段真正可见的段落（跨顶边或紧贴顶边）
+    if (relBottom > 12) return { key, offset: relTop }
+    const dist = Math.abs(relTop)
+    if (dist < bestDist) {
+      bestDist = dist
+      bestKey = key
+      bestOffset = relTop
+    }
+  }
+  return bestKey ? { key: bestKey, offset: bestOffset } : null
+}
+
+function alignCompareAnchor(scroller, anchor) {
+  if (!scroller || !anchor || !anchor.key) return 0
+  if (typeof scroller.getBoundingClientRect !== 'function') return 0
+  const anchorEl = scroller.querySelector('[data-key="' + cssKey(anchor.key) + '"]')
+  if (!anchorEl || typeof anchorEl.getBoundingClientRect !== 'function') return 0
+  const actualRelTop = anchorEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+  const delta = actualRelTop - (Number(anchor.offset) || 0)
+  if (Math.abs(delta) > 1) {
+    scroller.scrollTop = Math.max(0, scroller.scrollTop + delta)
+    state.compareScrollTop = scroller.scrollTop
+  }
+  return delta
+}
+
 function render(force = false) {
   // 用户正在正文里选字时别整页重绘：app.replaceChildren() 会把选区所在的节点一起换掉，
   // 拖选到一半节点被换掉，Chrome 会把选区挪到新节点上，mouseup 时取到的就不是用户选的那段。
@@ -2433,12 +2491,17 @@ function render(force = false) {
   const pageEl = document.querySelector('.page-scroll')
   if (pendingScrollReset) {
     state.compareScrollTop = 0
+    state.compareAnchor = null
     state.pageScrollTop = 0
   } else {
-    if (compareEl) state.compareScrollTop = compareEl.scrollTop
+    if (compareEl) {
+      state.compareScrollTop = compareEl.scrollTop
+      state.compareAnchor = captureCompareAnchor(compareEl)
+    }
     if (pageEl) state.pageScrollTop = pageEl.scrollTop
   }
   const previousScroll = state.compareScrollTop || 0
+  const previousAnchor = previousScroll > 0 && state.compareAnchor ? { ...state.compareAnchor } : null
   const previousPageScroll = state.pageScrollTop || 0
   const previousOutline = (document.querySelector('.outline') || {}).scrollTop || 0
   // 重绘会换掉输入框节点：正在对话里打字时把焦点与光标还回去
@@ -2461,12 +2524,61 @@ function render(force = false) {
   paintAllTranslations()
   const scroller = document.querySelector('.compare-scroll')
   if (scroller) {
-    if (previousScroll) scroller.scrollTop = previousScroll
-    // 位置变化就记一下，退出再进来或切页签都能回到同一处
+    let restoringAnchor = false
+    if (previousScroll) {
+      scroller.scrollTop = previousScroll
+      if (previousAnchor) {
+        alignCompareAnchor(scroller, previousAnchor)
+        const seqAtRestore = state.openSeq
+        if (typeof requestAnimationFrame === 'function') {
+          restoringAnchor = true
+          let frames = 0
+          let stableFrames = 0
+          let settleTimer = 0
+          const cancelRestore = () => {
+            restoringAnchor = false
+            if (settleTimer) {
+              clearTimeout(settleTimer)
+              settleTimer = 0
+            }
+          }
+          // 用户主动滚轮/拖拽/按键时立刻交还滚动控制权
+          for (const evName of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
+            scroller.addEventListener(evName, cancelRestore, { passive: true, once: true })
+          }
+          // content-visibility: auto 在大文档切回时会逐帧展开新入屏段落高度，多帧收敛直到锚定段落稳定
+          const step = () => {
+            if (!restoringAnchor || state.openSeq !== seqAtRestore || state.tab !== 'compare' || scroller.isConnected === false) {
+              cancelRestore()
+              return
+            }
+            const delta = alignCompareAnchor(scroller, previousAnchor)
+            frames += 1
+            if (Math.abs(delta) <= 2) stableFrames += 1
+            else stableFrames = 0
+            if (stableFrames >= 2 || frames >= 10) {
+              settleTimer = setTimeout(() => {
+                settleTimer = 0
+                if (restoringAnchor && state.openSeq === seqAtRestore && state.tab === 'compare' && scroller.isConnected !== false) {
+                  alignCompareAnchor(scroller, previousAnchor)
+                }
+                restoringAnchor = false
+              }, 160)
+              return
+            }
+            requestAnimationFrame(step)
+          }
+          requestAnimationFrame(step)
+        }
+      }
+    }
+    // 位置变化就记一下，退出再进来或切页签都能回到同一处（锚定收敛期间不覆盖原锚点）
     scroller.addEventListener(
       'scroll',
       () => {
+        if (restoringAnchor) return
         state.compareScrollTop = scroller.scrollTop
+        state.compareAnchor = captureCompareAnchor(scroller)
         saveSessionSoon()
       },
       { passive: true },
@@ -2619,14 +2731,25 @@ function renderSide() {
       h(
         'div',
         { class: 'tree-toolbar' },
-        h('span', { class: 'hint' }, searching ? '搜索：命中分组临时展开' : '展开 ' + topicKeys.filter((topic) => state.expanded.has(topic)).length + ' / ' + topicKeys.length + ' 组'),
-        h('span', { class: 'library-state-legend', 'aria-label': '阅读状态图例：灰色未读，橙黄色阅读中，绿色已读' },
+        h(
+          'div',
+          { class: 'tree-toolbar-row' },
+          h('span', { class: 'hint tree-toolbar-count' }, searching ? '搜索：命中分组临时展开' : '展开 ' + topicKeys.filter((topic) => state.expanded.has(topic)).length + ' / ' + topicKeys.length + ' 组'),
+          h('span', { class: 'spacer' }),
+          h(
+            'div',
+            { class: 'tree-toolbar-actions' },
+            h('button', { class: 'ghost', title: '展开所有分组', onclick: () => expandAllGroups(topicKeys, searching) }, '全部展开'),
+            h('button', { class: 'ghost', title: '收起所有分组', onclick: () => collapseAllGroups(topicKeys, searching) }, '全部收起'),
+          ),
+        ),
+        h(
+          'span',
+          { class: 'library-state-legend', 'aria-label': '阅读状态图例：灰色未读，橙黄色阅读中，绿色已读' },
           h('span', { class: 'legend-item' }, h('i', { class: 'dot unread', title: '未读' }), '未读'),
           h('span', { class: 'legend-item' }, h('i', { class: 'dot reading', title: '阅读中' }), '阅读中'),
-          h('span', { class: 'legend-item' }, h('i', { class: 'dot read', title: '已读' }), '已读')),
-        h('span', { class: 'spacer' }),
-        h('button', { class: 'ghost', title: '展开所有分组', onclick: () => expandAllGroups(topicKeys, searching) }, '全部展开'),
-        h('button', { class: 'ghost', title: '收起所有分组', onclick: () => collapseAllGroups(topicKeys, searching) }, '全部收起'),
+          h('span', { class: 'legend-item' }, h('i', { class: 'dot read', title: '已读' }), '已读'),
+        ),
       ),
     ),
     h(
@@ -2777,6 +2900,7 @@ function renderCategoryEditor() {
 function openClassifyModal() {
   const cm = state.classifyModal
   const unclassifiedCount = state.papers.filter((p) => !Array.isArray(p.topics) || p.topics.length === 0).length
+  cm.reqSeq += 1
   cm.open = true
   cm.scope = state.picked.size > 0 ? 'selected' : unclassifiedCount > 0 ? 'unclassified' : 'all'
   cm.mode = 'hybrid'
@@ -2793,7 +2917,8 @@ function openClassifyModal() {
 
 async function runAutoClassify() {
   const cm = state.classifyModal
-  if (cm.loading || cm.applying) return
+  if (cm.applying) return
+  const seq = ++cm.reqSeq
   cm.loading = true
   cm.error = ''
   cm.llmError = ''
@@ -2809,6 +2934,7 @@ async function runAutoClassify() {
       paperIds: cm.scope === 'selected' ? [...state.picked] : [],
       preferredTopics,
     })
+    if (seq !== cm.reqSeq || !cm.open) return
     cm.engine = String((res && res.engine) || cm.mode)
     cm.model = String((res && res.model) || '')
     cm.llmError = String((res && res.llmError) || '')
@@ -2822,13 +2948,16 @@ async function runAutoClassify() {
       source: it.source || 'none',
       confidence: it.confidence || 'none',
       reason: it.reason || '',
-      selected: Boolean(it.suggestedTopic && it.changed),
+      selected: Boolean(it.source && it.source !== 'none' && it.suggestedTopic && it.changed),
     }))
   } catch (error) {
+    if (seq !== cm.reqSeq || !cm.open) return
     cm.error = error && error.message ? error.message : String(error)
   } finally {
-    cm.loading = false
-    renderModals()
+    if (seq === cm.reqSeq) {
+      cm.loading = false
+      if (cm.open) renderModals()
+    }
   }
 }
 
@@ -2882,8 +3011,34 @@ function renderClassifyModal() {
   const cm = state.classifyModal
   const close = () => {
     if (cm.applying) return
+    cm.reqSeq += 1
+    cm.loading = false
     cm.open = false
     renderModals()
+  }
+  const syncClassifySelectionDom = (targetEl, item) => {
+    const rowEl =
+      (targetEl && typeof targetEl.closest === 'function' && targetEl.closest('.classify-item')) ||
+      document.querySelector('[data-classify-row="' + cssKey(item.id) + '"]')
+    if (rowEl) {
+      rowEl.classList.toggle('is-selected', Boolean(item.selected))
+      const rowCheck = rowEl.querySelector('input[type="checkbox"]')
+      if (rowCheck) rowCheck.checked = Boolean(item.selected)
+    }
+    const nextSelected = cm.items.filter((x) => x.selected).length
+    const nextAll = cm.items.length > 0 && nextSelected === cm.items.length
+    const selectAll = document.getElementById('classify-select-all')
+    if (selectAll) selectAll.checked = nextAll
+    const selectAllLabel = document.getElementById('classify-select-all-label')
+    if (selectAllLabel) selectAllLabel.textContent = '全选（已选 ' + nextSelected + ' / ' + cm.items.length + ' 篇）'
+    const applyBtn = document.getElementById('classify-apply-btn')
+    if (applyBtn) {
+      const disabled = Boolean(cm.loading || cm.applying || nextSelected === 0)
+      applyBtn.disabled = disabled
+      if (disabled) applyBtn.setAttribute('disabled', '')
+      else applyBtn.removeAttribute('disabled')
+      applyBtn.textContent = cm.applying ? '应用中…' : '应用已选（' + nextSelected + ' 篇）'
+    }
   }
   const unclassifiedCount = state.papers.filter((p) => !Array.isArray(p.topics) || p.topics.length === 0).length
   const pickedCount = state.picked.size
@@ -3002,7 +3157,7 @@ function renderClassifyModal() {
                       renderModals()
                     },
                   }),
-                  h('span', {}, '全选（已选 ' + selectedCount + ' / ' + cm.items.length + ' 篇）'),
+                  h('span', { id: 'classify-select-all-label' }, '全选（已选 ' + selectedCount + ' / ' + cm.items.length + ' 篇）'),
                 ),
                 h('span', { class: 'hint' }, '可直接修改每篇的建议分类或标签，确认后才会写库'),
               ),
@@ -3049,7 +3204,10 @@ function renderClassifyModal() {
                           disabled: cm.applying,
                           oninput: (e) => {
                             it.topic = e.target.value
-                            if (it.topic.trim()) it.selected = true
+                            if (it.topic.trim()) {
+                              it.selected = true
+                              syncClassifySelectionDom(e.target, it)
+                            }
                           },
                         }),
                         h('input', {
@@ -3238,6 +3396,26 @@ function renderTopbar() {
       h('button', { class: 'ghost', 'data-act': 'global-search', title: '跨论文全库检索', onclick: () => openGlobalSearch() }, '全库检索'),
       meta ? h('button', { class: 'ghost', 'data-act': 'citation-graph', title: '查看当前论文引文谱系图谱', onclick: () => openGraphModal() }, '引文图谱') : null,
       h('button', { class: 'ghost', 'data-act': 'citations', title: '引用导出 / BibTeX / RIS / Zotero 导入', onclick: () => openCitationsModal('export') }, '引用'),
+      h(
+        'button',
+        {
+          id: 'ui-theme-toggle',
+          class: 'ghost' + (effectiveUiDark() ? ' active' : ''),
+          'data-act': 'ui-theme',
+          'data-ui-theme': state.uiTheme,
+          'aria-pressed': effectiveUiDark() ? 'true' : 'false',
+          title:
+            '全局界面主题：' +
+            (state.uiTheme === 'system'
+              ? '跟随系统（当前' + (effectiveUiDark() ? '深色' : '浅色') + '）'
+              : state.uiTheme === 'dark'
+                ? '深色'
+                : '浅色') +
+            '（点击一键切换深浅；可在「⚙ 设置」中选跟随系统）',
+          onclick: toggleUiTheme,
+        },
+        effectiveUiDark() ? '🌙' : '☀️',
+      ),
       h('button', { class: 'ghost', 'data-act': 'dark', title: 'PDF 深色（三档：关/柔和/强）', onclick: cycleDark }, state.dark === 0 ? '◐' : state.dark === 1 ? '◑' : '◒'),
       h('button', { class: 'ghost', 'data-act': 'trash', disabled: !hostReady(), title: hostReady() ? '回收站' : '重启桌面端后可用', onclick: openTrash }, '🗑'),
       meta
@@ -3276,7 +3454,10 @@ function renderTopbar() {
 
 function switchTab(key) {
   const compareEl = document.querySelector('.compare-scroll')
-  if (compareEl) state.compareScrollTop = compareEl.scrollTop
+  if (compareEl) {
+    state.compareScrollTop = compareEl.scrollTop
+    state.compareAnchor = captureCompareAnchor(compareEl)
+  }
   const pageEl = document.querySelector('.page-scroll')
   if (pageEl) state.pageScrollTop = pageEl.scrollTop
   state.tab = key
@@ -4987,17 +5168,21 @@ function buildCropOverlayActionBar(meta, page, rect) {
       if (state.cropSelection) state.cropSelection.caption = event.target.value
     },
   })
+  const placeAbove = rect.y1 > 0.78
+  const barStyle = {
+    left: Math.max(2, Math.min(62, rect.x0 * 100)).toFixed(2) + '%',
+    ...(placeAbove
+      ? { bottom: Math.min(92, Math.max(2, (1 - rect.y0) * 100 + 1.5)).toFixed(2) + '%' }
+      : { top: Math.min(90, rect.y1 * 100 + 1.5).toFixed(2) + '%' }),
+  }
   return h(
     'div',
     {
-      class: 'crop-action-bar',
+      class: 'crop-action-bar' + (placeAbove ? ' place-above' : ''),
       onpointerdown: stop,
       onpointerup: stop,
       onclick: stop,
-      style: {
-        left: Math.max(2, Math.min(62, rect.x0 * 100)).toFixed(2) + '%',
-        top: Math.min(90, rect.y1 * 100 + 1.5).toFixed(2) + '%',
-      },
+      style: barStyle,
     },
     captionInput,
     h(
@@ -6027,7 +6212,7 @@ const TRANSLATE_REVIEW_SLOTS = [
     protocolLocked: false,
     fields: [
       { key: 'system', label: '角色定位（system）', rows: 2, placeholder: '留空继承当前预设' },
-      { key: 'userTemplate', label: '用户提示词模板（支持 {{text}} {{context}} {{targetLanguage}}）', rows: 3, placeholder: '留空继承当前预设' },
+      { key: 'userTemplate', label: '用户提示词模板（支持 {{text}} {{contextText}} {{targetLanguage}}）', rows: 3, placeholder: '留空继承当前预设' },
       { key: 'appendInstructions', label: '补充指令（appendInstructions）', rows: 2, placeholder: '可选追加要求' },
     ],
   },
@@ -6293,18 +6478,23 @@ function renderPromptsSection(aiDraftObj) {
   }
 
   const runPreview = async (slot) => {
+    const seq = ++ui.previewReqSeq
     ui.previewSlot = slot
     ui.previewLoading = true
     ui.previewResult = null
     renderModals()
     try {
       const res = await rpc('prompts.preview', { slot, config: cleanPromptsDraft(draft), target: effectiveTarget })
+      if (seq !== ui.previewReqSeq || !state.showSettings) return
       ui.previewResult = res
     } catch (error) {
+      if (seq !== ui.previewReqSeq || !state.showSettings) return
       ui.previewResult = { error: String((error && error.message) || error) }
     } finally {
-      ui.previewLoading = false
-      renderModals()
+      if (seq === ui.previewReqSeq) {
+        ui.previewLoading = false
+        if (state.showSettings) renderModals()
+      }
     }
   }
 
@@ -6411,6 +6601,8 @@ function renderPromptsSection(aiDraftObj) {
             type: 'button',
             class: 'ghost',
             onclick: () => {
+              ui.previewReqSeq += 1
+              ui.previewLoading = false
               ui.previewSlot = ''
               ui.previewResult = null
               renderModals()
@@ -6875,6 +7067,8 @@ function openSettings() {
   state.netTestResult = null
   state.topicEditor = null
   state.promptsDirty = false
+  state.promptsUi.previewReqSeq += 1
+  state.promptsUi.previewLoading = false
   state.promptsUi.previewSlot = ''
   state.promptsUi.previewResult = null
   state.promptsUi.importOpen = false
@@ -6971,6 +7165,8 @@ function closeSettings() {
   state.showSettings = false
   state.promptsDirty = false
   state.promptsDraft = null
+  state.promptsUi.previewReqSeq += 1
+  state.promptsUi.previewLoading = false
   state.promptsUi.previewSlot = ''
   state.promptsUi.previewResult = null
   state.promptsUi.importOpen = false
@@ -7288,6 +7484,34 @@ function renderSettings() {
         },
         h('option', { value: 'link', selected: sd.storage !== 'copy' }, 'link：只记原路径（省磁盘）'),
         h('option', { value: 'copy', selected: sd.storage === 'copy' }, 'copy：复制进库（移动原文件也不怕）'),
+      ),
+    ),
+
+    h(
+      'div',
+      { class: 'field' },
+      h('label', {}, '全局界面主题（独立于顶栏「◐ PDF 深色」画布反相）'),
+      h(
+        'div',
+        { class: 'quick-chips', id: 'settings-ui-theme' },
+        [
+          ['system', '跟随系统'],
+          ['light', '☀️ 浅色'],
+          ['dark', '🌙 深色'],
+        ].map(([mode, label]) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'quick-chip' + (state.uiTheme === mode ? ' active' : ''),
+              'data-ui-theme-opt': mode,
+              onclick: () => {
+                setUiTheme(mode)
+              },
+            },
+            label,
+          ),
+        ),
       ),
     ),
 
@@ -7944,6 +8168,8 @@ function renderSettings() {
             state.ocrToken = ''
             state.ocrClear = false
             state.promptsDraft = null
+            state.promptsUi.previewReqSeq += 1
+            state.promptsUi.previewLoading = false
             state.promptsUi.previewSlot = ''
             state.promptsUi.previewResult = null
             state.promptsUi.importOpen = false
@@ -8961,6 +9187,62 @@ document.addEventListener('click', (event) => {
 // ---------------------------------------------------------------- v3：搜索 / 深色 / 回收站 / 日志 / 自检 / 配图 / 原生会话
 
 const DARK_KEY = 'paper-workbench.dark'
+
+function normalizeUiTheme(value) {
+  return value === 'dark' || value === 'light' || value === 'system' ? value : 'system'
+}
+
+function loadUiTheme() {
+  try {
+    return normalizeUiTheme(localStorage.getItem(UI_THEME_KEY))
+  } catch {
+    return 'system'
+  }
+}
+
+function isSystemDark() {
+  try {
+    return Boolean(typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+  } catch {
+    return false
+  }
+}
+
+function effectiveUiDark() {
+  return state.uiTheme === 'dark' || (state.uiTheme === 'system' && isSystemDark())
+}
+
+function applyUiTheme() {
+  const dark = effectiveUiDark()
+  const forceLight = state.uiTheme === 'light'
+  if (document.body) {
+    document.body.classList.toggle('ui-dark', dark)
+    document.body.classList.toggle('ui-light', forceLight)
+  }
+  if (document.documentElement) {
+    document.documentElement.classList.toggle('ui-dark', dark)
+    document.documentElement.classList.toggle('ui-light', forceLight)
+  }
+}
+
+function setUiTheme(mode, opts = {}) {
+  state.uiTheme = normalizeUiTheme(mode)
+  try {
+    localStorage.setItem(UI_THEME_KEY, state.uiTheme)
+  } catch {
+    /* 隐私模式下 localStorage 可能不可写，忽略 */
+  }
+  applyUiTheme()
+  saveSessionSoon({ uiTheme: state.uiTheme })
+  if (!opts.silent) {
+    toast(state.uiTheme === 'dark' ? '界面主题：深色' : state.uiTheme === 'light' ? '界面主题：浅色' : '界面主题：跟随系统')
+  }
+  render()
+}
+
+function toggleUiTheme() {
+  setUiTheme(effectiveUiDark() ? 'light' : 'dark')
+}
 
 function loadDark() {
   try {
@@ -10921,6 +11203,8 @@ const CITATION_FORMAT_META = [
 
 function openCitationsModal(tab = 'export') {
   const m = state.citationsModal
+  m.exportReqSeq += 1
+  m.exportBusy = false
   m.open = true
   m.tab = tab
   if (!state.current && m.scope === 'current') m.scope = 'all'
@@ -10932,19 +11216,24 @@ function openCitationsModal(tab = 'export') {
 
 async function runCitationExport() {
   const m = state.citationsModal
+  const seq = ++m.exportReqSeq
   m.exportBusy = true
   m.exportError = ''
   renderModals()
   try {
     const ids = m.scope === 'current' && state.current ? [state.current.meta.id] : undefined
     const res = await rpc('citations.export', { ...(ids ? { ids } : {}), format: m.format })
+    if (seq !== m.exportReqSeq || !m.open) return
     m.exportText = String(res?.text || '')
     m.exportCount = Number(res?.count) || 0
   } catch (error) {
+    if (seq !== m.exportReqSeq || !m.open) return
     m.exportError = error.message
   } finally {
-    m.exportBusy = false
-    if (m.open) renderModals()
+    if (seq === m.exportReqSeq) {
+      m.exportBusy = false
+      if (m.open) renderModals()
+    }
   }
 }
 
@@ -11056,6 +11345,8 @@ function renderImportSummary(res) {
 function renderCitationsModal() {
   const m = state.citationsModal
   const close = () => {
+    m.exportReqSeq += 1
+    m.exportBusy = false
     m.open = false
     renderModals()
   }
@@ -11543,10 +11834,10 @@ function renderZhPdfModal() {
               {
                 type: 'button',
                 onclick: () => {
-                  state.tab = 'page'
                   state.zhMode = true
+                  state.pendingPage = state.page
                   close()
-                  render()
+                  switchTab('page')
                 },
               },
               '在原文页查看',
@@ -12146,6 +12437,22 @@ async function boot() {
 
 async function bootInner() {
   applyDark()
+  applyUiTheme()
+  try {
+    const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null
+    if (mq) {
+      const onThemeChange = () => {
+        if (state.uiTheme === 'system') {
+          applyUiTheme()
+          render()
+        }
+      }
+      if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onThemeChange)
+      else if (typeof mq.addListener === 'function') mq.addListener(onThemeChange)
+    }
+  } catch {
+    /* 忽略不支持 matchMedia 监听的环境 */
+  }
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       if (state.cropSelection) {
@@ -12162,7 +12469,8 @@ async function bootInner() {
       if (state.graphModal.open) { state.graphModal.open = false; renderModals(); return }
       if (state.globalSearch.open) { state.globalSearch.open = false; renderModals(); return }
       if (state.zhModal.open) { state.zhModal.open = false; renderModals(); return }
-      if (state.citationsModal.open) { state.citationsModal.open = false; renderModals(); return }
+      if (state.citationsModal.open) { state.citationsModal.exportReqSeq += 1; state.citationsModal.exportBusy = false; state.citationsModal.open = false; renderModals(); return }
+      if (state.classifyModal.open && !state.classifyModal.applying) { state.classifyModal.reqSeq += 1; state.classifyModal.loading = false; state.classifyModal.open = false; renderModals(); return }
     }
     if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || String(event.key).toLowerCase() !== 'f') return
     if (event.isComposing) return
@@ -12202,11 +12510,13 @@ async function bootInner() {
     let localHasTree = false
     let localHasAi = false
     let localHasDark = false
+    let localHasUiTheme = false
     try {
       localHasLayout = localStorage.getItem(LAYOUT_KEY) !== null
       localHasTree = localStorage.getItem(TREE_KEY) !== null
       localHasAi = localStorage.getItem(AI_KEY) !== null
       localHasDark = localStorage.getItem(DARK_KEY) !== null
+      localHasUiTheme = localStorage.getItem(UI_THEME_KEY) !== null
     } catch {
       /* 隐私模式下忽略 */
     }
@@ -12240,6 +12550,11 @@ async function bootInner() {
       applyDark()
       appliedRemotePrefs = true
     }
+    if ((useRemotePrefs || !localHasUiTheme) && ['light', 'dark', 'system'].includes(session.uiTheme)) {
+      state.uiTheme = session.uiTheme
+      applyUiTheme()
+      appliedRemotePrefs = true
+    }
     if (appliedRemotePrefs) {
       // The selected session also owns the dedicated caches used on the next boot.
       try {
@@ -12247,6 +12562,7 @@ async function bootInner() {
         localStorage.setItem(TREE_KEY, JSON.stringify([...state.expanded]))
         localStorage.setItem(AI_KEY, JSON.stringify(state.ai))
         localStorage.setItem(DARK_KEY, String(state.dark))
+        localStorage.setItem(UI_THEME_KEY, state.uiTheme)
       } catch {
         /* 隐私模式下忽略 */
       }
@@ -12329,6 +12645,11 @@ window.__pb = {
   loadFormulas,
   saveCropToNote,
   sendCropToAgent,
+  setUiTheme,
+  toggleUiTheme,
+  applyUiTheme,
+  runAutoClassify,
+  runCitationExport,
 }
 
 boot()

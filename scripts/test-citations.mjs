@@ -22,6 +22,7 @@ process.env.DSH_PAPER_WORKBENCH_DATA = dataRoot
 
 const store = await import('../lib/store.js')
 const citations = await import('../lib/citations.js')
+const { createApi } = await import('../lib/index.js')
 
 const {
   CITATION_FORMATS,
@@ -677,6 +678,86 @@ async function main() {
     skip('importZoteroLibrary 支持 dryRun、缺 PDF 统计与跨导入源 DOI 去重', '当前 Node 缺少 node:sqlite')
   }
 
+  // 9. P2-12: BibTeX / Zotero 本地 PDF 条目复用 importOne 钩子（copy 策略、零 Token 自动分类、dryRun 与纯元数据契约不变）
+  await test('importBibEntries 与 citations.importBib 本地 PDF 复用 importOne（copy 策略 + 自动分类），纯元数据直写不变', async () => {
+    const hookPdf = await createSyntheticPdf(path.join(tmpRoot, 'pdfs', 'hook-flash-attn.pdf'), 'hook-flash-attn')
+    const bibHook = `
+@article{hook_pdf_paper,
+  title = {FlashAttention-3: Fast and Accurate Attention with Asynchrony},
+  author = {Jay Shah},
+  year = {2024},
+  doi = {10.5555/hook-fa3-2024},
+  file = {PDF:${hookPdf.path.replace(/\\/g, '\\\\').replace(':', '\\:')}:application/pdf}
+}
+@misc{hook_meta_only,
+  title = {Metadata Only Hook Paper 2026},
+  author = {Dana Lee},
+  year = {2026},
+  doi = {10.5555/hook-meta-only-2026}
+}
+`
+    // 1) dryRun 不调用 importPaper 回调
+    let hookCalledOnDryRun = 0
+    const dryRes = await importBibEntries(store, {
+      text: bibHook,
+      format: 'bibtex',
+      dryRun: true,
+      allowMetadataOnly: true,
+      importPaper: async () => {
+        hookCalledOnDryRun += 1
+        throw new Error('dryRun 不应触发 importPaper')
+      },
+    })
+    assert.equal(hookCalledOnDryRun, 0)
+    assert.equal(dryRes.imported, 2)
+
+    // 2) 通过 createApi().['citations.importBib']：配置 storage='copy'，无显式 topic
+    const prevCfg = await store.getConfig()
+    await store.setConfig({ storage: 'copy' })
+    try {
+      const api = createApi()
+      const res = await api['citations.importBib']({
+        text: bibHook,
+        format: 'bibtex',
+        allowMetadataOnly: true,
+      })
+      assert.equal(res.imported, 2)
+      assert.equal(res.duplicates, 0)
+      assert.equal(res.skipped, 0)
+
+      const pdfItem = res.items.find((it) => it.reason === 'pdf')
+      const metaItem = res.items.find((it) => it.reason === 'metadata_only')
+      assert.ok(pdfItem && pdfItem.meta, '应导入本地 PDF 条目')
+      assert.ok(metaItem && metaItem.meta, '纯元数据条目应走原有直写路径')
+
+      // 本地 PDF 条目由 importOne 处理：遵循 config.storage='copy'，复制到库内副本，保留 originPath
+      assert.equal(pdfItem.meta.storage, 'copy', '本地 PDF 条目应遵循 config.storage=copy')
+      assert.equal(path.resolve(pdfItem.meta.originPath), path.resolve(hookPdf.path))
+      assert.notEqual(path.resolve(pdfItem.meta.srcPath), path.resolve(hookPdf.path))
+      assert.ok(await fsp.stat(pdfItem.meta.srcPath).then((s) => s.isFile()).catch(() => false), 'copy 模式下库内 paper.pdf 应存在')
+
+      // 第一层零 Token 规则自动分类应生效（未显式传 topic）
+      assert.ok(
+        Array.isArray(pdfItem.meta.topics) && pdfItem.meta.topics.length > 0,
+        '本地 PDF 条目应通过 importOne 获得第一层零 Token 规则自动分类',
+      )
+
+      // 原始 PDF 字节保持不变
+      assert.equal(sha256Buffer(await fsp.readFile(hookPdf.path)), hookPdf.sha256)
+
+      // 再次导入全部去重（不破坏去重契约）
+      const dupRes = await api['citations.importBib']({
+        text: bibHook,
+        format: 'bibtex',
+        allowMetadataOnly: true,
+      })
+      assert.equal(dupRes.imported, 0)
+      assert.equal(dupRes.duplicates, 2)
+    } finally {
+      await store.setConfig({ storage: prevCfg && prevCfg.storage ? prevCfg.storage : 'link' }).catch(() => {})
+    }
+  })
+
   console.log(`\nSUMMARY: ${passed} passed, ${skipped} skipped, ${failed} failed`)
   if (failed > 0) process.exitCode = 1
 }
@@ -684,6 +765,8 @@ async function main() {
 try {
   await main()
 } finally {
+  const rag = await import('../lib/rag.js').catch(() => null)
+  if (rag && typeof rag.closeRagIndex === 'function') rag.closeRagIndex()
   await store.closeDb().catch(() => {})
   await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => {})
 }
