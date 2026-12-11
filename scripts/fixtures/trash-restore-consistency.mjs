@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 const self = fileURLToPath(import.meta.url)
 const cases = ['normal', 'write-once', 'write-always', 'rename-once', 'rename-always',
   'rollback-write', 'rollback-rename', 'journal-write', 'journal-rename', 'move-failure',
-  'cleanup', 'cleanup-direct', 'interrupt-intent', 'interrupt-move', 'interrupt-rollback', 'interrupt-commit']
+  'cleanup', 'cleanup-direct', 'interrupt-intent', 'interrupt-move', 'interrupt-rollback', 'interrupt-commit', 'purge-caller']
 
 export async function checkTrashRestoreConsistency(test) {
   let sqliteAvailable = false
@@ -64,6 +64,64 @@ async function worker(root, engine, scenario, phase) {
   try {
     const { dbInfo } = await import('../../lib/db.js')
     assert.equal(dbInfo().engine, engine, 'requested real local DB engine must be available')
+    if (scenario === 'purge-caller') {
+      const rag = await import('../../lib/rag.js')
+      const tokens = { doc: 'OriginalPurgeBody7144', trans: 'OriginalPurgeTranslation7144', notes: 'OriginalPurgeNote7144' }
+      const hits = async present => {
+        for (const [scope, query] of Object.entries(tokens)) {
+          const result = await api['library.search']({ query, scope })
+          assert.equal(result.engine, engine === 'sqlite' ? 'fts5' : 'bm25')
+          assert.equal(result.hits.some(hit => hit.paperId === id), present, `${scope}: live paper search isolation`)
+        }
+      }
+      try {
+        if (phase === 'warm') {
+          await store.addPaper({ id, title: 'original paper' })
+          await fs.writeFile(path.join(store.paperDir(id), 'paper.pdf'), Buffer.from([0, 255, 13, 10, 42]))
+          await store.writeDoc(id, { paragraphs: [{ id: 'body', text: tokens.doc, page: 1 }] })
+          await store.writeNotes(id, { highlights: [{ quote: 'original quote', note: tokens.notes }] })
+          await store.writeTrans(id, { entries: { body: { zh: tokens.trans } } })
+          await store.saveStudyNote(id, { id: 'original-note', markdown: tokens.notes })
+          const original = await api['library.remove']({ id })
+          await store.addPaper({ id, title: 'discarded paper' })
+          const discarded = await api['library.remove']({ id })
+          assert.notEqual(original.trashed, discarded.trashed)
+          await store.addPaper({ id: neighbor, title: 'retained trash neighbor' })
+          const retained = await api['library.remove']({ id: neighbor })
+          await api['trash.restore']({ name: path.basename(original.trashed) })
+          await hits(true)
+          const saved = {
+            files: await snapshot(store.paperDir(id)), db: await dbBytes(),
+            index: await fs.readFile(store.INDEX_FILE, 'utf8'), retained: path.basename(retained.trashed),
+            trans: await store.readTrans(id), notes: await store.readStudyNotes(id),
+          }
+          await api['trash.purge']({ name: path.basename(discarded.trashed) })
+          await assert.rejects(fs.stat(discarded.trashed), { code: 'ENOENT' })
+          await fs.writeFile(path.join(root, 'seed.json'), JSON.stringify(saved))
+        }
+        const saved = JSON.parse(await fs.readFile(path.join(root, 'seed.json'), 'utf8'))
+        await hits(true)
+        assert.deepEqual(await snapshot(store.paperDir(id)), saved.files)
+        assert.deepEqual(await store.readTrans(id), saved.trans)
+        assert.deepEqual(await store.readStudyNotes(id), saved.notes)
+        assert.equal(await dbBytes(), saved.db)
+        assert.equal(await fs.readFile(store.INDEX_FILE, 'utf8'), saved.index)
+        assert.ok((await api['library.list']()).items.some(paper => paper.id === id))
+        assert.deepEqual((await api['trash.list']()).items.map(item => item.name), [saved.retained])
+        if (phase === 'cold') {
+          // Store-only removal leaves a real stale search index for the purge caller to clean.
+          const removed = await store.removePaper(id)
+          await hits(true)
+          await api['trash.purge']({ name: path.basename(removed.trashed) })
+          await hits(false)
+          assert.deepEqual((await api['library.list']()).items, [])
+          assert.deepEqual(await store.readStudyNotes(id), [])
+          assert.deepEqual((await store.readTrans(id)).entries, {})
+          assert.deepEqual((await api['trash.list']()).items.map(item => item.name), [saved.retained])
+        }
+      } finally { rag.closeRagIndex() }
+      return
+    }
     if (phase === 'warm') {
       for (const paperId of [id, neighbor]) {
         await store.addPaper({ id: paperId, title: '保全 ' + paperId })
