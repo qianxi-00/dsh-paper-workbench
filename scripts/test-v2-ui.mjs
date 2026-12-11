@@ -831,6 +831,113 @@ await check('P1-9 请求序号竞态守卫：runAutoClassify 与 citations.expor
   assert.equal(fPrompts.pb.state.promptsUi.previewResult?.system, 'NEW-PREVIEW', '旧 prompts.preview 响应不得覆盖最新槽位预览')
 })
 
+for (const from of ['translate', 'explain']) {
+  for (const leave of ['other-tab', 'round-trip', 'close-settings', 'close-preview']) {
+    for (const outcome of ['success', 'failure']) {
+      await check(`提示词预览 ${from}/${leave}/${outcome} 作废旧回包且保留新请求与草稿`, async () => {
+        const pending = []
+        const f = await createFixture({
+          'settings.get': async () => ({ config: {}, dataRoot: '/tmp/pb' }),
+          'doctor.run': async () => ({ ok: true, checks: [] }),
+          'stats.usage': async () => ({ totals: { calls: 0, totalTokens: 0 } }),
+          'prompts.get': async () => ({
+            config: { version: 1, preset: 'academic-default', glossary: [] },
+            presets: [{ id: 'academic-default', name: '学术精译' }],
+          }),
+          'prompts.preview': async (args) => new Promise((resolve, reject) => pending.push({ args, resolve, reject })),
+        })
+        const ui = f.pb.state.promptsUi
+        const root = () => f.document.getElementById('pb-modal-root')
+        const clickTab = async (tab) => {
+          const label = tab === 'translate' ? '翻译与审校' : '深度解读框架'
+          await root().querySelectorAll('.prompts-tab').find((b) => b.textContent === label).emit('click')
+        }
+        const startPreview = () => root().querySelectorAll('button').find((b) => b.textContent === '实时预览').emit('click')
+        const open = async () => {
+          f.pb.openSettings()
+          await f.settle()
+          ui.open = true
+          f.pb.renderModals()
+          await clickTab(from)
+        }
+        const leavePreview = async () => {
+          if (leave === 'close-settings') {
+            await f.document.getElementById('settings-close').emit('click')
+          } else if (leave === 'close-preview') {
+            await root().querySelectorAll('button').find((b) => b.textContent === '关闭预览').emit('click')
+          } else {
+            const previousTab = ui.tab
+            await clickTab(previousTab === 'translate' ? 'explain' : 'translate')
+            if (leave === 'round-trip') await clickTab(previousTab)
+          }
+        }
+        const finishOld = (request) => outcome === 'success'
+          ? request.resolve({ system: 'STALE_FROM_OLD_TAB' })
+          : request.reject(new Error('STALE_FAILURE_FROM_OLD_TAB'))
+        const assertEmpty = () => {
+          assert.equal(ui.previewResult, null, '离开后迟到的成功或失败不得发布')
+          assert.equal(ui.previewSlot, '')
+          assert.equal(ui.previewLoading, false)
+          assert.equal(root().querySelector('#prompt-preview-box'), null)
+          assert.doesNotMatch(root().textContent, /STALE_(?:FROM|FAILURE)/)
+        }
+        await open()
+        const textarea = root().querySelector('.prompts-tab-body textarea')
+        textarea.value = 'UNSAVED_DRAFT'
+        await textarea.emit('input')
+        const draft = f.pb.state.promptsDraft
+        const draftBytes = JSON.stringify(draft)
+        const old = startPreview()
+        await f.settle()
+        assert.equal(pending.length, 1)
+        await leavePreview()
+        finishOld(pending[0])
+        await old
+        await f.settle()
+        assertEmpty()
+        if (leave !== 'close-settings') {
+          assert.equal(f.pb.state.promptsDraft, draft)
+          assert.equal(JSON.stringify(draft), draftBytes)
+          assert.equal(f.pb.state.promptsDirty, true)
+        } else {
+          await open()
+        }
+
+        // 再离开一次；旧成功/失败的 finally 不得把新页签请求标成空闲。
+        const late = startPreview()
+        await f.settle()
+        await leavePreview()
+        assertEmpty()
+        if (leave === 'close-settings') await open()
+        const current = startPreview()
+        await f.settle()
+        assert.equal(pending.length, 3)
+        assert.equal(ui.previewSlot, pending[2].args.slot)
+        assert.equal(ui.previewLoading, true)
+        finishOld(pending[1])
+        await late
+        await f.settle()
+        assert.equal(ui.previewLoading, true, '旧 finally 不得结束新请求的 busy 状态')
+        assert.equal(ui.previewResult, null)
+        assert.equal(ui.previewSlot, pending[2].args.slot)
+        pending[2].resolve({ system: 'CURRENT_PREVIEW' })
+        await current
+        await f.settle()
+        assert.equal(ui.previewLoading, false)
+        assert.equal(ui.previewResult.system, 'CURRENT_PREVIEW')
+        assert.match(root().querySelector('#prompt-preview-box').textContent, /CURRENT_PREVIEW/)
+        await clickTab(ui.tab)
+        assert.equal(ui.previewResult.system, 'CURRENT_PREVIEW', '重复点击当前页签应保留正常预览')
+        if (leave !== 'close-settings') {
+          assert.equal(f.pb.state.promptsDraft, draft)
+          assert.equal(JSON.stringify(draft), draftBytes)
+          assert.equal(f.pb.state.promptsDirty, true)
+        }
+      })
+    }
+  }
+}
+
 await check('P2-13 对照页按 data-key 锚定防漂移、pageScrollTop 跨会话持久化与双语弹窗切原文保位', async () => {
   const f = await createFixture({
     'zhpdf.status': async () => ({ exists: true, stale: false, pages: 6, writtenBlocks: 2, overflowBlocks: [], job: { status: 'done' } }),
