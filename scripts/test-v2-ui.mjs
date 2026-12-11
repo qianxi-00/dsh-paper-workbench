@@ -361,6 +361,14 @@ await check('Epic 2B：侧边 ∑ 公式面板支持 LaTeX 检索、KaTeX 渲染
   assert.ok(f.document.querySelector('.formula-card[data-formula-id="f-1"]'))
   assert.match(f.document.querySelector('.formula-preview').innerHTML, /katex-mock/)
 
+  // 验证公式面板检索原地局部更新，不销毁搜索框 DOM（防止输入 180ms 后光标丢失）
+  const searchInputBefore = f.document.querySelector('#outline-formula-search-input')
+  assert.ok(searchInputBefore)
+  f.document.activeElement = searchInputBefore
+  await f.pb.loadFormulas('QK^T')
+  await f.settle()
+  assert.strictEqual(f.document.querySelector('#outline-formula-search-input'), searchInputBefore, 'loadFormulas 不应重建公式搜索框 DOM')
+
   // 验证跳转原文段落
   await f.document.querySelector('.formula-card-actions button').emit('click')
   await f.settle()

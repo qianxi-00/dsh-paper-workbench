@@ -377,6 +377,41 @@ async function main() {
         toolsMap.has('paper_search_library') &&
         toolsMap.has('paper_citation_graph'),
     )
+
+    // 10. 并发 library.search + library.reindex 稳定性 & 翻译完成回调触发 RAG 同步
+    connection = { requestRejection: () => undefined }
+    const [searchA, reindexRes, searchB] = await Promise.all([
+      rpc('library.search', { query: 'test' }),
+      rpc('library.reindex', {}),
+      rpc('library.search', { query: 'test' }),
+    ])
+    check(
+      '并发 library.search 与 library.reindex 无 SQLite 句柄冲突',
+      typeof searchA?.total === 'number' && typeof reindexRes?.chunks === 'number' && typeof searchB?.total === 'number',
+    )
+
+    const { createTranslateJobManager } = await import('../lib/translate-jobs.js')
+    let translatedPaperId = ''
+    const mockAi = {
+      translate: async function* () {
+        yield { event: 'end', data: { ok: true, done: 1, failed: 0, model: 'mock' } }
+      },
+    }
+    const tjMgr = createTranslateJobManager({
+      ai: mockAi,
+      store,
+      onPaperTranslated: (pid) => { translatedPaperId = pid },
+    })
+    const syncPaper = await store.addPaper({ id: 'tr-rag-sync', title: 'Translate Sync Paper', storage: 'link', srcPath: '' })
+    await store.writeDoc(syncPaper.meta.id, {
+      version: 1,
+      sections: [{ id: 's1', title: 'Intro', page: 1 }],
+      paragraphs: [{ id: 'p1', order: 0, page: 1, section: 's1', kind: 'body', text: 'Original paragraph.', hash: 'h-sync-1' }],
+    })
+    const tj = await tjMgr.startJob({ id: syncPaper.meta.id })
+    for await (const _frame of tjMgr.stream(tj.id)) { /* wait for done */ }
+    await new Promise((r) => setTimeout(r, 30))
+    check('翻译任务完成后触发 onPaperTranslated 自动同步 RAG 索引', translatedPaperId === syncPaper.meta.id)
   } finally {
     await new Promise((resolve) => server.close(resolve))
     rag.closeRagIndex()
