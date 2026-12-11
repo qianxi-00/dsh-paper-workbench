@@ -1806,3 +1806,15 @@
 - **未测边界**：Windows/Node24、合成数据、DOM/VM/临时库；未验真实DSH/浏览器、实际PDF生成质量、用户PDF/笔记/文库、物理权限/断电/多宿主、实时网络/OCR/模型、外置DB、其他OS/Node及完整npm。A另两PDF模式和补译支路未动态验；固定基线CI成功不替代以上实机边界。
 
 <!-- loop-v4-open:open-20261211T143000Z fingerprint:zhpdf-startup-partial-read-failure-orphans-running-manager fingerprint:browse-history-cleared-items-restored-by-older-response issue:264 -->
+
+
+<!-- loop-open:open-20261211T163022Z -->
+
+## Open147 — open-20261211T163022Z（2026-12-12 00:30 +08:00）
+
+- **固定基线**：origin/dev `04307c818a3b992dfd1c1c41f0a60b7950b986d2`，tree `b8fe87dfff3dc785c93e643f9d4f8c26d0d53893`；Leader chat `65005e4c-476e-4136-ac7e-d7e8a07bdd8d`，事项717。主仓库 fetch 成功，仅作调度与远端事实读取。
+- **调度结果 — DEFERRED**：本轮 Leader 在线 guard 返回 activeCount=6/maxConcurrency=6；按容量门槛不再申请角色槽、不启动 open-a/open-b 新 chat，无候选指纹、无新 Issue，不记为 NO_NEW_FINDING。未使用裸 worker 或嵌套 subagent。
+- **容量核查**：Open146 Leader chat bd7c5e73 已由原生 agent read 确认为 done，两准备 chat a09bfc63/open-a 与 b17a0729/open-b 均为 done、末条 READY，其守卫仍在保留期内；没有以空闲快照替代守卫门禁。独立 QA d99c5d8e 仍 working，保留其他轮次全部守卫和任务；Open146 未收口事项711由其原协调上下文处理，本轮不重复巡检。
+- **去重资料**：刷新114张全状态业务 Issue：50 OPEN、64 CLOSED，其中56 CLOSED+fixed-in-dev、0 needs-human；读取 #78 七项与已关闭 fixed-in-dev #87。开放 PR 为 #261（dev）与 #270（main）。读取 dev/agent/loop-memory 两支完整 open-ledger.md 和 LESSONS.md，Seen 最高均为2。无业务候选，仅完成资料刷新，不宣称产品验收或候选去重完成。
+- **滚动账本与日更**：仅追加本段并逐字节保留远端历史前缀。最近日更 PR #242 于 2026-12-11T11:17:41Z 合入 dev，距今不足24小时，本轮不新提账本 PR；滚动分支更新后核对远端内容与单次 marker。仅释放本轮 Leader 守卫，本轮未启动 worker。
+- **未测边界**：未运行产品复现、完整 npm/CI、真实 DSH/浏览器或外部能力验收；产品巡检顺延至后续有容量的 Open 轮次。没有修改业务代码、版本号或 CHANGELOG，没有触发 needs_you。
