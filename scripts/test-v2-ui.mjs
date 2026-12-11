@@ -503,4 +503,51 @@ await check('Epic 2D：全库检索跳转、SVG 引文图谱区分入库状态�
   assert.match(f.document.getElementById('academic-export-preview').value, /^# Export slides/)
 })
 
+await check('CSS: 悬停/聚焦段落解除 content-visibility paint 裁切，保证 .para-tools 完整可见', async () => {
+  const css = await readFile(new URL('../assets/app/style.css', import.meta.url), 'utf8')
+  assert.match(css, /\.para:hover,\s*\.para:focus-within,[\s\S]*?content-visibility:\s*visible;/)
+})
+
+await check('对照页与原文页来回切换保留各自上次滚动位置，切换新论文时重置到顶部', async () => {
+  const f = await createFixture()
+  await f.pb.openPaper('paper-a')
+  await f.settle()
+  // 对照页滚动到 680
+  const compare1 = f.document.querySelector('.compare-scroll')
+  assert.ok(compare1)
+  compare1.scrollTop = 680
+  await compare1.emit('scroll')
+  // 切到原文页并滚动到 1240
+  await f.document.querySelector('[data-tab="page"]').emit('click')
+  await f.settle()
+  const page1 = f.document.querySelector('.page-scroll')
+  assert.ok(page1)
+  page1.scrollTop = 1240
+  await page1.emit('scroll')
+  // 切回对照页：应恢复 680，而不是回顶 0
+  await f.document.querySelector('[data-tab="compare"]').emit('click')
+  await f.settle()
+  assert.equal(f.document.querySelector('.compare-scroll').scrollTop, 680)
+  // 再切回原文页：应恢复 1240，而不是回顶 0
+  await f.document.querySelector('[data-tab="page"]').emit('click')
+  await f.settle()
+  assert.equal(f.document.querySelector('.page-scroll').scrollTop, 1240)
+  // 在原文页主动滚回顶部 0，再往返切换也应忠实保持 0（不被旧值拉回 1240）
+  f.document.querySelector('.page-scroll').scrollTop = 0
+  await f.document.querySelector('[data-tab="compare"]').emit('click')
+  await f.settle()
+  assert.equal(f.document.querySelector('.compare-scroll').scrollTop, 680)
+  await f.document.querySelector('[data-tab="page"]').emit('click')
+  await f.settle()
+  assert.equal(f.document.querySelector('.page-scroll').scrollTop, 0)
+  // 打开另一篇论文：重置滚动位置到顶部
+  await f.document.querySelector('[data-tab="compare"]').emit('click')
+  await f.settle()
+  await f.pb.openPaper('paper-b')
+  await f.settle()
+  assert.equal(f.document.querySelector('.compare-scroll').scrollTop, 0)
+  assert.equal(f.pb.state.compareScrollTop, 0)
+  assert.equal(f.pb.state.pageScrollTop, 0)
+})
+
 console.log('\nPASS ' + passed + ' / FAIL 0')
