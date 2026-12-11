@@ -1692,3 +1692,17 @@
 - **证据、守卫与未测**：证据根`C:/Users/15146/loop/dsh-paper-workbench/open-20261211T043014Z`；A `a/probe.mjs/raw.log/results.json`，B `b/run.mjs/probe.log/citations.log/pdf-validation.log/run-cdlOGR/result.json`。A贡献653、B654均Done且真实chat守卫均已释放；观测峰值6/6，Leader收口再释放自有槽，不动其他轮次。白名单子进程、随机合成库、业务网络尝试0；未验真实DSH/浏览器/Zotero/用户库、真实磁盘/权限/崩溃与跨进程写竞争、外置DB、其他OS/Node或完整npm/CI；未改业务源码、版本号、CHANGELOG。
 
 <!-- loop-v4-open:open-20261211T043014Z fingerprint:store-addpaper-index-commit-failure-leaves-orphan-retry-duplicates fingerprint:zotero-first-missing-attachment-shadows-valid-pdf issue:243 -->
+
+<!-- loop-open:open-20261211T053000Z -->
+
+## Open136 · 2026-12-11 13:30 +08 · 两项独立 P2 / 一张合并单
+
+- **固定基线**：`origin/dev@b9b29b072a250104f58c155bb77cd8165e89ba73`，tree `52c01b7a76d163131a3b52881dd6e9ba2ce40cf2`；Leader chat `a70e0c31-8fa4-43f8-9fc2-aa2c9b1a3a58`，父事项659。收口刷新后dev未漂移。
+- **双路专属派工**：open-a新chat `f66aad25-d22f-4be0-b227-c39277cb678d`、open-b新chat `5ad26075-4189-4286-a2c3-7b5f69dc1dc9`；显式codex/xingchiapi/gpt-6.1-sol/xhigh启动，原生turn_context核验；无嵌套subagent/worker。在线guard观测最高5/6；预留槽均释放，仅按本轮实际chat收口。Leader独立核验两路源码各248/248 blob匹配固定SHA。
+- **A · NEW_FINDING / P2**：fingerprint `zhpdf-clear-file-removal-failure-reports-success-retains-download`。三模式清除吞掉PDF/元数据删除错误仍返回`{ok:true,exists:false}`；真实Windows只读句柄触发EBUSY时PDF原字节保留、元数据已删，原status exists=true/stale=true，真实HTTP仍200，独立冷读仍存在。JSON/SQLite共238P/68F，22冷进程，0SKIP/0fixtureErrors；无故障对照84P/0F，原zhpdf专项34P/0F另计。单次EACCES/EPERM及all=true补充覆盖，解除错误可重试；未观察源PDF/笔记/邻篇丢失。区别#231的清除已完成后旧UI回包及HTTP404、#185的回收站DB清理。
+- **B · NEW_FINDING / P2**：fingerprint `prompts-single-slot-reset-discards-unrelated-unsaved-draft`。三个局部恢复默认入口以服务端持久配置替换整份promptsDraft、清除dirty，丢弃其他组未保存文本；后续保存成功、导出、原快捷讲解请求与三独立冷进程均仍用旧值。完整原app+DOM/VM+真实隔离API/store/config.json：warm24P/21F、cold9P/3F，总33P/24F/0SKIP/0fixtureErrors；原prompts专项12P/0F另计。直接保存及重置失败保草稿对照通过；只证未保存草稿丢失，非已存兄弟配置删除。区别#8/#105/#131/#161/#182/#186。
+- **全量去重与唯一建单**：Leader在`2026-12-11T05:45:26Z`刷新108业务Issue（46OPEN、62CLOSED、54CLOSED+fixed-in-dev、0needs-human）、136全状态PR及111评论；核对#78七项、closed/fixed-in-dev #87、近期#243/#238/#235/#233、开放PR#242/#244以及两支ledger/LESSONS。精确指纹GitHub/账本/本地状态均无命中；仅创建合并Issue [#245](https://github.com/qianxi-00/dsh-paper-workbench/issues/245)，读回OPEN+bug且含两独立验收。红断言表示发现检出，不表示修复通过。两支LESSONS最高Seen=2，无晋升项。
+- **滚动账本与日更**：仅追加本段、保留完整历史字节前缀；追加前滚动head `bd997183b3b7f22448d07eec181730b7e6648c6d`。上次日更PR#173于`2026-12-10T02:44:21Z`合入，已超24h；复用既有日更[#242](https://github.com/qianxi-00/dsh-paper-workbench/pull/242)，不再提PR。每日汇总事项648原定14:00 loop-close新Leader续核；本次追加产生新head，旧head的CI/QA不作为新head合入依据，须独立close-qa+6/6 CI+merge-lock后合dev；本轮不合入dev。
+- **证据与未测**：根`C:/Users/15146/loop/dsh-paper-workbench/open-20261211T053000Z`；A `open-a/probe-clear.mjs/run-isolated.mjs/evidence-summary.json`，B `open-b/probe.mjs/run.mjs/run.json`，Leader `final-dedupe.json/source-verification.json/created-issue.json`。贡献661/A、660/B均交付Done。未验真实DSH/浏览器、真实PDF排版、模型输出、用户库/付费服务、其他OS/Node、PG/MySQL、断电/强杀、多窗口及B重置在途编辑；业务网络0、未跑完整npm/CI、未改业务源码/版本/CHANGELOG。
+
+<!-- loop-v4-open:open-20261211T053000Z fingerprint:zhpdf-clear-file-removal-failure-reports-success-retains-download fingerprint:prompts-single-slot-reset-discards-unrelated-unsaved-draft issue:245 -->
