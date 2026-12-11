@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { REPO, PROTOCOL, WORKFLOW, FRESH_SMOKE, REQUIRED_CHECKS, isMainSyncBranch, canonical, digest, dispatchIdentity, envelopeDigest, packageIntegrity, parseVersion, signEnvelope, verifyEnvelope, createCandidate, appendEvidence, validateReleaseEnvelope, validateChecks, validateMainTreeDiff, validateControllerTreeDiff, validatePromotion, validateTag, comparePayloads, publishPackage, publicCommandEnv } from './release-candidate.mjs'
+import { REPO, PROTOCOL, WORKFLOW, FRESH_SMOKE, REQUIRED_CHECKS, isMainSyncBranch, canonical, digest, dispatchIdentity, envelopeDigest, packageIntegrity, parseVersion, signEnvelope, verifyEnvelope, createCandidate, appendEvidence, validateReleaseEnvelope, validateChecks, validateMainTreeDiff, validateControllerTreeDiff, validatePromotion, validateTag, comparePayloads, publishPackage, publicCommandEnv, sanitizeNpmText } from './release-candidate.mjs'
 
 const need = (value, message) => { if (!value) throw new Error(message) }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -76,7 +76,18 @@ function readSnapshotChangelogNotes(snapshot, version) {
 
 export function createReleaseClient({ run = commandRun, env = process.env, clock = Date.now, sleep = syncSleep } = {}) {
   const keys = () => { let value; try { value = JSON.parse(env.RELEASE_TRUSTED_KEYS || '') } catch {}; need(value && Object.keys(value).length, 'RELEASE_TRUSTED_KEYS missing (independent pinned trust required)'); return value }
-  const successful = (bin, args, opts) => { const result = run(bin, args, opts); need(!result.error && result.status === 0, `${bin} ${args[0]} failed; inspect command evidence (credential values suppressed)`); return result.stdout }
+  const commandSecrets = ['NPM_TOKEN', 'NODE_AUTH_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN', 'RELEASE_PRIVATE_KEY', 'RELEASE_QA_PRIVATE_KEY', 'ACTIONS_ID_TOKEN_REQUEST_TOKEN'].map(name => env[name])
+  const safeText = value => sanitizeNpmText(value, commandSecrets)
+  const commandEvidence = result => {
+    // Sanitize before truncation, so a credential crossing the boundary stays hidden.
+    const bounded = (value, limit = 512) => { const text = safeText(value); return text.length > limit ? '[truncated] ' + text.slice(-limit) : text }
+    return JSON.stringify({ exit: result.status ?? null, signal: result.signal ? bounded(result.signal, 64) : null, error: result.error ? { code: bounded(result.error.code, 64), message: bounded(result.error.message, 256) } : null, stdout: bounded(result.stdout), stderr: bounded(result.stderr) })
+  }
+  const successful = (bin, args, opts) => {
+    const result = run(bin, args, opts)
+    if (result.error || result.status !== 0) throw new Error(bin === 'npm' ? `${bin} ${args[0]} failed; command evidence ${commandEvidence(result)}` : `${bin} ${args[0]} failed; inspect command evidence (credential values suppressed)`)
+    return result.stdout
+  }
   const json = (bin, args, opts) => { try { return JSON.parse(successful(bin, args, opts)) } catch (error) { throw new Error(`invalid/failed ${bin} JSON response: ${error.message}`) } }
   const gh = (endpoint, { method = 'GET', body } = {}) => {
     need(env.GH_TOKEN || env.GITHUB_TOKEN, 'GH_TOKEN/GITHUB_TOKEN missing')
@@ -324,7 +335,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     }
     throw new Error('registry version missing')
   }
-  const safeSmokeDetail = err => String(err?.message || '').replace(/(?<![A-Za-z0-9_])(?:npm_[A-Za-z0-9_=-]+|gh[pousr]_[A-Za-z0-9_]+)/g, '[REDACTED]').replace(/\s+/g, ' ').trim().slice(0, 200)
+  const safeSmokeDetail = err => safeText(err?.message).replace(/\s+/g, ' ').trim().slice(0, 3000)
   function smoke(version, integrity, { waitAfterPublish = false } = {}) {
     need(process.platform === 'win32', 'real Windows install smoke required')
     const meta = waitAfterPublish ? waitForRegistry(version) : registry(version)
