@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-I281：取包失败必须保留脱敏进程证据，随后成功不能解释历史失败
+- **Seen**：1（2026-12-12 #281；`scripts/release-candidate-cli.mjs`、`scripts/release-candidate.mjs`、`scripts/test-release-safety.mjs`）
+- **现象**：Release run `48850581241/attempt1` 在 public npm pack 阶段失败，共享封装仅抛泛化错误，未保留退出码、signal、进程错误或 stdout/stderr；后续门禁摘要还截断到 200 字符。独立用户目录和临时缓存下，Windows / Node `22.23.5` / npm `10.9.9` 同一公开命令成功取到 `1119063` 字节且 SHA-512 匹配，只证明当次下载成功，不能还原此前 Actions 失败原因，也不覆盖 install/JS/PDF 验收。
+- **规避做法**：失败的 npm 命令在共享封装中保留有界进程字段；先按已有规则和明确凭据名脱敏，再截取输出尾部，后续门禁摘要保留足够空间。回归覆盖真实打包调用路径中的退出码、超时/signal、两条输出流、凭据与长度边界，并验证 12 次失败后的门禁消息和 unhealthy 签名事件。保留原有公开环境白名单、重试次数、失败阻断与发布权限；缺少历史底层证据时只补观测，不猜测或改动产品行为。
+
 ### L-I126B：会话选中新来源后，独立偏好缓存也必须服从该来源
 - **Seen**：1（2026-12-11 #126 B；`assets/app/app.js`、`scripts/test-reader-bridge.mjs`）
 - **现象**：启动已选中较新服务端论文，但旧 localStorage 独立键仍遮蔽其阅读模式、布局、目录展开和深色；启动自动保存又把旧值赋上新时间写回服务端。

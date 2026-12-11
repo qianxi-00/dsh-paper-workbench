@@ -355,9 +355,9 @@ export function comparePayloads(stable, canary) {
   return { equal: true, businessDigest: digest(a), fileCount: Object.keys(a).length, allowedMetadata: ['package.json.version'] }
 }
 
-function sanitizeNpmText(text, token) {
+export function sanitizeNpmText(text, tokens) {
   let s = String(text || '')
-  if (typeof token === 'string' && token.length >= 6) s = s.replaceAll(token, '[REDACTED]')
+  for (const token of (Array.isArray(tokens) ? tokens : [tokens]).filter(t => typeof t === 'string' && t).sort((a, b) => b.length - a.length)) s = s.replaceAll(token, '[REDACTED]')
   return s
     .replace(/(?<![A-Za-z0-9_])npm_[A-Za-z0-9_=-]+/g, '[REDACTED]')
     .replace(/(?<![A-Za-z0-9_])gh[pousr]_[A-Za-z0-9_]+/g, '[REDACTED]')

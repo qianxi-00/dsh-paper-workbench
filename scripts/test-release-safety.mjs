@@ -829,6 +829,44 @@ try {
         assert.throws(() => client.smoke(version, integrity), /Python|PDF|self-test/)
       }
     })
+    check('CLI npm 失败: 保留脱敏 exit/signal/error/stdout/stderr 且限制输出', () => {
+      const f = fixture('npm-command-evidence'), snapshot = path.join(f.dir, 'src/package')
+      for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(run('git', args, snapshot).status, 0)
+      const identity = { prodSha: run('git', ['rev-parse', 'HEAD'], snapshot).stdout.trim(), testedTree: run('git', ['rev-parse', 'HEAD^{tree}'], snapshot).stdout.trim() }
+      const credentials = { NPM_TOKEN: 'publisher-credential-281', GH_TOKEN: 'github-credential-281', RELEASE_PRIVATE_KEY: 'signer-credential-281' }
+      const sensitive = `${Object.values(credentials).join(' ')} https://user:proxy-value@registry.npmjs.org Authorization: Bearer bearer-value; _authToken=config-value npm_synthetic281 ghp_synthetic281`
+      const failures = [
+        { status: 1, signal: null, stdout: 'public stdout', stderr: `npm error code E404\n${sensitive}` },
+        { status: 1, signal: null, stdout: JSON.stringify({ error: { code: 'E403', summary: sensitive } }), stderr: '' },
+        { status: null, signal: 'SIGTERM', error: { code: 'ETIMEDOUT', message: `spawn timed out ${sensitive}` }, stdout: '', stderr: '' },
+        { status: 1, signal: null, stdout: 'x'.repeat(5000) + ' stdout-tail', stderr: 'x'.repeat(5000) + ` ${sensitive} stderr-tail` },
+      ]
+      failures.forEach((failure, i) => {
+        const build = path.join(f.dir, `build-${i}`); mkdirSync(build)
+        const client = createReleaseClient({ env: { ...process.env, ...credentials }, run: (bin, args, options) => {
+          if (bin !== 'npm') return commandRun(bin, args, options)
+          for (const name of Object.keys(credentials)) assert.equal(options.env[name], undefined)
+          assert.equal(args[0], 'pack')
+          return failure
+        } })
+        assert.throws(() => client.packSnapshot(snapshot, identity, '1.2.3-canary.1', build), err => {
+          assert.match(err.message, /npm pack failed/)
+          const match = /command evidence (\{.*\})$/.exec(err.message)
+          assert.ok(match, 'failed command must expose sanitized process evidence')
+          const evidence = JSON.parse(match[1])
+          assert.equal(evidence.exit, failure.status)
+          assert.equal(evidence.signal, failure.signal)
+          assert.equal(evidence.error?.code, failure.error?.code)
+          if (failure.error) assert.match(evidence.error.message, /spawn timed out/)
+          if (i === 0) { assert.equal(evidence.stdout, 'public stdout'); assert.match(evidence.stderr, /E404/) }
+          if (i === 1) assert.match(evidence.stdout, /E403/)
+          if (i === 3) { assert.match(evidence.stdout, /stdout-tail$/); assert.match(evidence.stderr, /stderr-tail$/); assert.match(evidence.stdout, /truncated/) }
+          for (const value of [...Object.values(credentials), 'user:proxy-value', 'bearer-value', 'config-value', 'npm_synthetic281', 'ghp_synthetic281']) assert.equal(err.message.includes(value), false, `must redact ${value}`)
+          assert.ok(err.message.length <= 3000)
+          return true
+        })
+      })
+    })
     check('staged canary: 临时真实 Git snapshot 打包，prod formal version/业务树保持不变', () => {
       const f = fixture('stage-snapshot'), snapshot = path.join(f.dir, 'src/package')
       for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(run('git', args, snapshot).status, 0)
@@ -1280,7 +1318,7 @@ try {
             }
             if (args[0] === 'publish') { published = true; registry.set(canary, { name: 'dsh-paper-workbench', version: canary, dist: { integrity: pack.packageIntegrity.canary } }); return ok('') }
             if (args[0] === 'pack' && args[1]?.startsWith('dsh-paper-workbench@')) {
-              if (++packPostPublish <= packMisses) return { status: 1, stdout: '', stderr: 'npm ERR! 404 Not Found' }
+              if (++packPostPublish <= packMisses) return { status: 1, signal: null, stdout: 'public-pack-stdout', stderr: 'context '.repeat(90) + `npm ERR! code E404 Not Found token=${env.NPM_TOKEN}` }
               const dest = args[args.indexOf('--pack-destination') + 1]
               writeFileSync(path.join(dest, path.basename(pack.files.canary)), readFileSync(pack.files.canary))
               return ok([{ filename: path.basename(pack.files.canary) }])
@@ -1300,6 +1338,22 @@ try {
           assert.throws(runWorkflow, expected)
           return
         }
+        if (process.platform === 'win32' && packMisses >= 12) {
+          assert.throws(runWorkflow, err => {
+            assert.match(err.message, /canary registry\/install\/Windows smoke failed; latest untouched, new canary version required/)
+            assert.match(err.message, /"exit":1/)
+            assert.match(err.message, /public-pack-stdout/)
+            assert.match(err.message, /E404 Not Found/)
+            assert.equal(err.message.includes(env.NPM_TOKEN), false)
+            return true
+          })
+          assert.equal(packPostPublish, 12)
+          assert.deepEqual(sleeps, Array(11).fill(10000))
+          const events = [...stored.values()].map(bytes => JSON.parse(bytes))
+          assert.ok(events.some(event => event.kind === 'probe' && event.payload.status === 'unhealthy'))
+          assert.equal(tags.has(`v${formal}`), false)
+          return
+        }
         if (process.platform === 'win32') {
           const res = runWorkflow()
           assert.equal(res.projection.health, 'healthy')
@@ -1310,6 +1364,7 @@ try {
       }
       runCdnLagFixture({ viewMisses: 2, packMisses: 1 })
       runCdnLagFixture({ viewMisses: 30 })
+      runCdnLagFixture({ packMisses: 12 })
     })
     check('main history: 原生受保护 controller PR 必须沿第一父链回到精确业务同步锚', () => {
       const rc = awaitableReleaseModule, repo = rc.REPO, oid = n => n.toString(16).padStart(40, '0')
