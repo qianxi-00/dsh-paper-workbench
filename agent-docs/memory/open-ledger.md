@@ -1652,3 +1652,19 @@
 - **调度结果 — DEFERRED**：三次正式在线 guard 均未通过：前两次为 `Orca session activity unknown; guard deferred`，第三次为 `Orca worker activity unknown; guard deferred`；在线 status 也曾返回 worker 活动未知。直接只读 worker-list 有30条且全为 exited，但这不能替代在线完整活动快照；未使用离线 guard 或放宽并发门禁。A/B 均未派发，无业务测试、无候选指纹、无新 Issue；未检查出的产品状态仍未知，不记为 NO_NEW_FINDING，不弹 needs_you。
 - **去重资料核对**：GitHub 全状态 Issue 107张（46 OPEN、61 CLOSED；53带 fixed-in-dev、0 needs-human），已纳入 #78 七项及 CLOSED/fixed-in-dev 的 #87；开放 PR #234 指向 dev、#240 指向 test。读取 dev 与 agent/loop-memory 的 ledger/LESSONS，两支最高 Seen 均为2；本轮没有候选可执行指纹去重。
 - **账本日更与边界**：只向固定 agent/loop-memory 追加本段并保留历史字节；最近日更 PR #173 于 `2026-12-10T02:44:21Z` 合入，收口时已满24h且有新增账本，提交一个仅含 open-ledger.md 的汇总 PR 到 dev，由后续 Close 按独立 QA、六矩阵 CI、merge-lock 门禁收口。Open132 仍归其原 Leader，本轮未释放其他轮次守卫、未改业务源码或运行完整测试。
+
+<!-- loop-open:open-20261211T0130Z -->
+
+## Open132 — open-20261211T0130Z（2026-12-11 09:30 +08:00，延后收口）
+
+- **固定基线**：`dev@da956c16ec2351894194df1b134178e4f64dd696`，tree `e0ee5a6eb3ab50273bde3510f4109eb6db7cfc49`。Leader chat `b22ef805-9a9f-47a5-a9a8-b0f12a8c3808`，事项643；后续 dev 前移不改变该快照。本段晚于 Open133 追加，按轮次而非文件位置判断先后。
+- **结论 — INCOMPLETE / DEFERRED**：首轮 A/B 因未提供专用源码工作区，在身份预检处返回 INCOMPLETE，未执行业务复现。retry1 分别使用独立 Orca 工作区 `open132-a-retry1`、`open132-b-retry1-da956c16`；模型虽为 `xingchiapi/gpt-6.1-sol`，实际 rollout `turn_context.effort` 均为 `max`，不符合要求 `xhigh`。保留证据但不宣称完成合规双路巡检；未建产品 Issue，不记为 NO_NEW_FINDING。
+- **A · INCOMPLETE**：retry1 chat `5e591791-fc32-4380-9bab-e9285c0b45d1`，核对固定 commit/tree、工作区和契约/去重资料，未完成业务复现。Zotero WAL 读取错误线索仅为静态候选，没有已验证产品结论；Leader已要求结束探索并交付边界，禁止记成无新增。
+- **B · 待合规复核候选 / P2**：retry1 chat `2c4f5e44-73db-4781-8cc7-0f1d6d621163`，fingerprint `zotero-first-missing-attachment-shadows-valid-pdf`。同一 Zotero 条目首个 PDF 附件缺失、后续附件存在时，预览/正式导入仍跳过；勾选仅题录后持久化空 srcPath，新 PID 仍不能打开后续有效 PDF。`lib/citations.js:1691,1703,1920–1924,2084,2099,2122` 的先返回非空路径、后校验流程阻止继续尝试附件。
+- **B 证据与复核入口**：`node C:/Users/15146/.orca/bots/open-b/scratch/open132-r1/probe.mjs C:/Users/15146/orca/workspaces/dsh-paper-workbench/open132-b-retry1-da956c16`；暖43 PASS/10 FAIL、独立冷读4 PASS/2 FAIL，共47 PASS/12 FAIL/0 SKIP/0 fixtureErrors，两进程exit1，同一附件选择根因的需求断言失败。完整原app的DOM/VM按钮→真实createApi/importZotero/store与合成SQLite/PDF；原citations专项8 PASS。Leader回读`probe-final.log`；B报告源码248/248 blob前后一致、工作区干净、源库/附件字节不变、外网0。
+- **B 验收及边界**：按实际可用性继续遍历附件并保留路径/PDF校验；覆盖storage/绝对路径/file URL、预览零写、正式导入、持久srcPath、resolvePdf、冷读，以及单附件/有效在前/全部缺失/删除附件/去重对照。仅实测合成库、Windows/Node24、DOM/VM；真实Zotero/DSH/用户库、WAL竞争、权限、其他平台、外置DB及完整CI未验；file URL和不可读首附件待动态验证。候选应先由显式xhigh的open-b新chat复核，不应因本地REPORTED记录而永久跳过。
+- **去重状态**：Leader刷新107个全状态Issue（46 OPEN、61 CLOSED、53 CLOSED+fixed-in-dev、0 needs-human），纳入#78七项及CLOSED/fixed-in-dev的#87；开放PR含#234、#241、账本#242。B指纹首次`v4 dedupe`为duplicate=false，条目issue=null；当前只作待复核候选，尚未成为正式Issue。#213功能交付、#222字段保真、#224导出旧回包、#235并发身份查重均非该附件选择根因。
+- **guard 与重试边界**：Leader最初误写session中的字符，已释放错误`b22ef805-9a4f-47a5-a9a8-b0f12a8c3808`，按真实ID重登，成功核验4/6。A/B工作区首终端核实仅闲置PowerShell提示符后正常关闭，未删除工作区。发现effort不符后，在线guard连续三次返回`Orca worker activity unknown; guard deferred`，未启动补核会话、未使用离线guard或放宽门禁；仅保留证据并顺延，未弹needs_you。正式补核前必须重新核验完整活动与≤6并发，显式启动codex/model/xhigh并核对实际turn_context。
+- **账本日更**：同步并保留Open133追加的远端`09ff96e3ceb3b5292a2d05ed7fb57cf3861e5870`后，仅追加本段；复用已开放日更PR #242，不另提重复PR，新的head须重新核验。业务源码、版本号和CHANGELOG未改，Leader未跑业务探针或完整测试。
+
+<!-- loop-v4-open:open-20261211T0130Z candidate:zotero-first-missing-attachment-shadows-valid-pdf status:DEFERRED -->
