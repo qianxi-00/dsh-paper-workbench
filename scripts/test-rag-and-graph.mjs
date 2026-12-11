@@ -310,6 +310,21 @@ async function main() {
     await rag.syncPaperIndex(p2.id)
   })
 
+  await check('rag: 并发 searchLibrary 与 syncPaperIndex / syncPapersIndex 无连接提前关闭报错且支持批量同步', async () => {
+    const batchRes = await rag.syncPapersIndex([p1.id, p2.id, p1.id])
+    eq(batchRes.papers, 2)
+    ok(batchRes.chunks >= 9)
+
+    const concurrent = await Promise.all([
+      rag.searchLibrary({ query: 'warp partitioning' }),
+      rag.syncPaperIndex(p1.id),
+      rag.searchLibrary({ query: '非连续虚拟物理块', scope: 'trans' }),
+      rag.syncPapersIndex([p1.id, p2.id]),
+      rag.searchLibrary({ query: 'speculative decoding', scope: 'notes' }),
+    ])
+    ok(concurrent[0].total >= 1 && concurrent[2].total >= 1 && concurrent[4].total >= 1, '并发检索与同步期间不应报错或丢结果')
+  })
+
   await check('rag: 外置数据库模式（postgres）或 JSON 降级模式自动回落到 bm25 且零报错', async () => {
     const fakePgStore = {
       ...store,

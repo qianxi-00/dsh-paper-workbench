@@ -606,6 +606,43 @@ async function main() {
     assert.ok(exportedOne.text.includes('Smith, A., & Jones, B. (2024).'))
 
     assert.equal((await exportCitations(store, { ids: [], format: 'ris' })).count, 0)
+
+    // 校验本地 PDF 路径安全边界：拒绝相对路径、.. 路径穿越、非 %PDF- 假 PDF 与符号链接
+    const fakePdf = path.join(tmpRoot, 'pdfs', 'not-a-pdf.pdf')
+    await fsp.writeFile(fakePdf, 'SECRET_KEY=top-secret-plain-text', 'utf8')
+    const secBib = `
+@misc{rel_path,
+  title = {Relative Path Paper},
+  year = {2025},
+  file = {PDF:../secret/leak.pdf:application/pdf}
+}
+@misc{fake_pdf,
+  title = {Fake Header PDF},
+  year = {2025},
+  file = {PDF:${fakePdf.replace(/\\/g, '\\\\').replace(':', '\\:')}:application/pdf}
+}
+`
+    const secRes = await importBibEntries(store, { text: secBib, format: 'bibtex' })
+    assert.equal(secRes.imported, 0)
+    assert.equal(secRes.skipped, 2)
+    assert.ok(secRes.warnings.some((w) => /路径穿越/.test(w)))
+    assert.ok(secRes.warnings.some((w) => /%PDF-/.test(w)))
+
+    const symPdf = path.join(tmpRoot, 'pdfs', 'symlink-secret.pdf')
+    let symlinkCreated = false
+    try {
+      await fsp.symlink(srcPdf.path, symPdf)
+      symlinkCreated = true
+    } catch (err) {
+      if (!err || (err.code !== 'EPERM' && err.code !== 'EACCES')) throw err
+    }
+    if (symlinkCreated) {
+      const symBib = `@misc{sym_pdf, title={Symlink PDF}, year={2025}, file={PDF:${symPdf.replace(/\\/g, '\\\\').replace(':', '\\:')}:application/pdf}}`
+      const symRes = await importBibEntries(store, { text: symBib, format: 'bibtex' })
+      assert.equal(symRes.imported, 0)
+      assert.equal(symRes.skipped, 1)
+      assert.ok(symRes.warnings.some((w) => /符号链接/.test(w)))
+    }
   })
 
   // 8. importZoteroLibrary（dryRun + 真实导入 + 缺 PDF 统计 + 与 BibTeX 去重）
