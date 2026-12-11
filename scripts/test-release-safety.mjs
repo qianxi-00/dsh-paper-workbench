@@ -533,7 +533,25 @@ try {
     }
   })
   if (existsSync(cli)) {
-    const { createReleaseClient, commandRun } = await import('./release-candidate-cli.mjs')
+    const { createReleaseClient, commandRun, extractChangelogSection, formatStableBody, isValidStableBody } = await import('./release-candidate-cli.mjs')
+    check('release notes: CHANGELOG 分段提取与不可变候选尾注校验', () => {
+      const sample = '# Changelog\n\n## [2.0.0] - 2026-12-11\n\n- **特性 A**：支持双语导出。\n- **特性 B**：支持多源检索。\n\n## [1.3.3] - 2026-12-10\n\n- **修复 C**：修复目录扫描。\n\n## [1x3x3] - 2026-01-01\n\n- 干扰项\n'
+      assert.equal(extractChangelogSection(sample, '2.0.0'), '- **特性 A**：支持双语导出。\n- **特性 B**：支持多源检索。')
+      assert.equal(extractChangelogSection(sample.replace(/\n/g, '\r\n'), '1.3.3'), '- **修复 C**：修复目录扫描。')
+      assert.equal(extractChangelogSection(sample, '9.9.9'), '')
+      assert.equal(extractChangelogSection('# Changelog\n\n## [1x3x3]\n\n- wrong\n', '1.3.3'), '')
+      const p = { id: 'a'.repeat(64) }
+      const bare = formatStableBody(p)
+      const rich = formatStableBody(p, '- **特性 A**：支持双语导出。')
+      assert.equal(isValidStableBody(p, bare), true)
+      assert.equal(isValidStableBody(p, rich), true)
+      assert.equal(isValidStableBody(p, rich, '- **特性 A**：支持双语导出。'), true)
+      assert.equal(isValidStableBody(p, 'untrusted ' + rich), false)
+      assert.equal(isValidStableBody(p, rich, '- 篡改内容'), false)
+      assert.match(rich, /^## 更新内容\n\n- \*\*特性 A\*\*/)
+      assert.equal(isValidStableBody({ id: 'b'.repeat(64) }, rich), false)
+      assert.equal(isValidStableBody(p, 'forged body without separator'), false)
+    })
     const awaitableReleaseModule = await import('./release-candidate.mjs')
     function promotionFixture(mutate = () => {}) {
       const rc = awaitableReleaseModule, heads = ['a', 'b', 'c', 'd'].map(s => s.repeat(40)), tree = 'e'.repeat(40)

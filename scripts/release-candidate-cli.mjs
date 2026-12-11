@@ -29,6 +29,51 @@ function syncSleep(ms) {
   if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
+const MAX_RELEASE_NOTES_CHARS = 60000
+
+export function extractChangelogSection(markdown, version) {
+  if (typeof markdown !== 'string' || !markdown.trim()) return ''
+  const v = String(version || '').replace(/^v/i, '').trim()
+  if (!v) return ''
+  const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n')
+  const headingRe = new RegExp(`^##\\s+\\[?v?${escaped}\\]?(?:\\s|$|\\s*-\\s*)`)
+  const start = lines.findIndex(line => headingRe.test(line.trim()))
+  if (start < 0) return ''
+  const body = []
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^##\s+/.test(lines[i])) break
+    body.push(lines[i])
+  }
+  const text = body.join('\n').trim()
+  if (!text) return ''
+  return text.length > MAX_RELEASE_NOTES_CHARS ? `${text.slice(0, MAX_RELEASE_NOTES_CHARS).trimEnd()}\n\n…（完整变更请查看 CHANGELOG.md）` : text
+}
+
+export function stableFooter(p) {
+  return `Stable from immutable candidate ${p.id}.\n\nInstall: see scripts/install.ps1, scripts/install.sh, scripts/install-agent.mjs and skills/install-dsh-paper-workbench/SKILL.md.\n\nOnly package.json.version differs from the canary payload.`
+}
+
+export function formatStableBody(p, notes = '') {
+  const footer = stableFooter(p)
+  const clean = typeof notes === 'string' ? notes.trim() : ''
+  return clean ? `## 更新内容\n\n${clean}\n\n---\n\n${footer}` : footer
+}
+
+export function isValidStableBody(p, body, expectedNotes) {
+  if (typeof body !== 'string') return false
+  if (expectedNotes !== undefined) return body === formatStableBody(p, expectedNotes)
+  const footer = stableFooter(p)
+  return body === footer || (body.startsWith('## 更新内容\n\n') && body.endsWith(`\n\n---\n\n${footer}`))
+}
+
+function readSnapshotChangelogNotes(snapshot, version) {
+  if (!snapshot) return ''
+  const changelogPath = path.join(snapshot, 'CHANGELOG.md')
+  if (!existsSync(changelogPath)) return ''
+  return extractChangelogSection(readFileSync(changelogPath, 'utf8'), version)
+}
+
 export function createReleaseClient({ run = commandRun, env = process.env, clock = Date.now, sleep = syncSleep } = {}) {
   const keys = () => { let value; try { value = JSON.parse(env.RELEASE_TRUSTED_KEYS || '') } catch {}; need(value && Object.keys(value).length, 'RELEASE_TRUSTED_KEYS missing (independent pinned trust required)'); return value }
   const successful = (bin, args, opts) => { const result = run(bin, args, opts); need(!result.error && result.status === 0, `${bin} ${args[0]} failed; inspect command evidence (credential values suppressed)`); return result.stdout }
@@ -414,24 +459,24 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
       if (!projection.closeReady && !['unhealthy', 'gap'].includes(projection.health) && !(projection.health === 'unknown' && state.events.length)) need(p.canaryVersion === desired && p.prodSha === identity.prodSha, 'another pending candidate; test/prod promotion must queue')
     }
   }
-  const stableBody = p => `Stable from immutable candidate ${p.id}.\n\nInstall: see scripts/install.ps1, scripts/install.sh, scripts/install-agent.mjs and skills/install-dsh-paper-workbench/SKILL.md.\n\nOnly package.json.version differs from the canary payload.`
-  function stableIdentity(p, release) {
-    need(Number.isSafeInteger(release?.id) && release.id > 0 && release.tag_name === `v${p.formalVersion}` && typeof release.draft === 'boolean' && release.prerelease === false && release.body === stableBody(p), 'GitHub stable release identity conflict')
+  const stableBody = (p, notes = '') => formatStableBody(p, notes)
+  function stableIdentity(p, release, expectedNotes) {
+    need(Number.isSafeInteger(release?.id) && release.id > 0 && release.tag_name === `v${p.formalVersion}` && typeof release.draft === 'boolean' && release.prerelease === false && isValidStableBody(p, release.body, expectedNotes), 'GitHub stable release identity conflict')
     // Existing tags make target_commitish advisory. The immutable tag resolver
     // proves prod identity; neither a matching tag name nor body alone does.
     return release
   }
-  function stableRelease(p, created) {
+  function stableRelease(p, created, expectedNotes) {
     const tagged = optional(`repos/${REPO}/releases/tags/v${p.formalVersion}`)
     // GitHub's tag endpoint hides drafts. Inspect the complete authenticated
     // inventory, even on a tag hit, so a second candidate cannot be overlooked.
     const found = releases().filter(r => r.tag_name === `v${p.formalVersion}`)
     need(found.length <= 1, 'ambiguous GitHub stable release identity')
-    for (const value of [tagged, ...found, created].filter(Boolean)) stableIdentity(p, value)
+    for (const value of [tagged, ...found, created].filter(Boolean)) stableIdentity(p, value, expectedNotes)
     const release = found[0] || tagged || created
     if (!release) return null
     need([tagged, created].filter(Boolean).every(r => r.id === release.id), 'GitHub stable release id conflict')
-    const actual = stableIdentity(p, gh(`repos/${REPO}/releases/${release.id}`))
+    const actual = stableIdentity(p, gh(`repos/${REPO}/releases/${release.id}`), expectedNotes)
     need(actual.id === release.id, 'GitHub stable release id conflict')
     return actual
   }
@@ -454,13 +499,13 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     }
     return release
   }
-  function verifyRegistryAndRelease(p) {
+  function verifyRegistryAndRelease(p, expectedNotes) {
     const meta = registry(p.formalVersion)
     need(meta.dist.integrity === p.packageIntegrity.stable, 'stable registry integrity mismatch')
     const tags = json('npm', ['view', 'dsh-paper-workbench', 'dist-tags', '--json', '--prefer-online', '--registry', 'https://registry.npmjs.org'], { env })
     need(tags.latest === p.formalVersion, 'stable latest dist-tag mismatch')
     tag(p.formalVersion, p.prodSha)
-    const release = stableRelease(p)
+    const release = stableRelease(p, undefined, expectedNotes)
     need(release?.draft === false, 'stable GitHub release missing/mismatched')
     return verifyAssets(p, release)
   }
@@ -600,11 +645,12 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
       if (phase === 'probe') return { state, projection: p }
     }
     if (phase === 'stable' && !p.stable) {
+      const expectedNotes = snapshot && existsSync(snapshot) ? readSnapshotChangelogNotes(snapshot, p.formalVersion) : undefined
       let githubEffect = false
       const checkStableTag = (registryAbsent = false) => {
         const existing = optional(`repos/${REPO}/git/ref/tags/v${p.formalVersion}`)
         if (existing) resolveTag(existing, p.formalVersion, ref)
-        const published = stableRelease(p)
+        const published = stableRelease(p, undefined, expectedNotes)
         need(!published || (existing && p.stableIntent), 'stable GitHub tag/release conflict before npm latest')
         // A later absent read must not erase already verified side effects.
         githubEffect ||= !!existing || !!published
@@ -661,17 +707,17 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
         const probe = smoke(p.formalVersion, p.packageIntegrity.stable, { waitAfterPublish: true })
         tag(p.formalVersion, ref, true)
         const stableTag = `v${p.formalVersion}`
-        let published = stableRelease(p)
+        let published = stableRelease(p, undefined, expectedNotes)
         if (!published) {
           let created
-          try { created = gh(`repos/${REPO}/releases`, { method: 'POST', body: { tag_name: stableTag, target_commitish: ref, name: `dsh-paper-workbench ${stableTag}`, body: stableBody(p), draft: true, prerelease: false } }) } catch { /* reconcile an uncertain POST; never blindly create again */ }
-          if (created) stableIdentity(p, created)
-          published = stableRelease(p, created)
+          try { created = gh(`repos/${REPO}/releases`, { method: 'POST', body: { tag_name: stableTag, target_commitish: ref, name: `dsh-paper-workbench ${stableTag}`, body: stableBody(p, expectedNotes || ''), draft: true, prerelease: false } }) } catch { /* reconcile an uncertain POST; never blindly create again */ }
+          if (created) stableIdentity(p, created, expectedNotes)
+          published = stableRelease(p, created, expectedNotes)
         }
         // GitHub ignores target_commitish when the tag already exists. The exact
         // immutable Git ref/final commit is authoritative, including on recovery.
         tag(p.formalVersion, ref)
-        stableIdentity(p, published)
+        stableIdentity(p, published, expectedNotes)
         verifyAssets(p, published, { allowMissing: published.draft, files })
         for (const file of files) {
           const existing = pages(`repos/${REPO}/releases/${published.id}/assets`).find(a => a.name === path.basename(file))
@@ -684,7 +730,7 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
         if (published.draft) {
           try { gh(`repos/${REPO}/releases/${published.id}`, { method: 'PATCH', body: { draft: false, prerelease: false } }) } catch {}
         }
-        verifyRegistryAndRelease(p)
+        verifyRegistryAndRelease(p, expectedNotes)
         state = persistEvent(release, state, 'stable', { ...probe, businessDigest: p.businessDigest, tagSha: ref, githubRelease: true, intentDigest: p.stableIntent.envelopeDigest }, identity, signer)
       } finally { rmSync(temp, { recursive: true, force: true }) }
     }
