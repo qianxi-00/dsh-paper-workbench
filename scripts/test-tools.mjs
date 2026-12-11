@@ -8,6 +8,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import fs, { promises as fsp } from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -191,9 +192,88 @@ async function checkNotesRequiredText() {
   }
 }
 
+async function checkNetworkProxyPassthrough() {
+  const store = await import('../lib/store.js')
+  const netMod = await import('../lib/net.js')
+  const prevDisableSys = process.env.PB_DISABLE_SYSTEM_PROXY
+  process.env.PB_DISABLE_SYSTEM_PROXY = '1'
+  const prevConfig = await store.getConfig()
+
+  const httpRequests = []
+  const connectTargets = []
+  const synthPdf = Buffer.from('%PDF-1.4\n% proxy-test-pdf\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n', 'latin1')
+  const proxyServer = http.createServer((req, res) => {
+    httpRequests.push(req.url)
+    if (String(req.url || '').includes('proxy-pass-test.invalid/paper.pdf')) {
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': String(synthPdf.length) })
+      res.end(synthPdf)
+      return
+    }
+    res.writeHead(404)
+    res.end('not found')
+  })
+  proxyServer.on('connect', (req, clientSocket) => {
+    connectTargets.push(req.url)
+    clientSocket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n')
+  })
+  await new Promise((resolve) => proxyServer.listen(0, '127.0.0.1', resolve))
+
+  try {
+    const proxyPort = proxyServer.address().port
+    await store.setConfig({
+      network: { mode: 'custom', proxyUrl: `http://127.0.0.1:${proxyPort}` },
+    })
+    // 强制默认 getter 返回 direct：若 search.import 或 paper_import 未显式传 networkConfig，则不会走自定义代理
+    netMod.setDefaultNetworkConfigGetter(() => ({ mode: 'direct' }))
+
+    const imported = await api['search.import']({
+      item: {
+        title: 'Proxied Download Paper',
+        pdfUrl: 'http://proxy-pass-test.invalid/paper.pdf',
+        year: '2026',
+      },
+      topic: '代理回归测试',
+    })
+    check(
+      'search.import 显式透传 networkConfig 走自定义代理下载 PDF',
+      Boolean(imported && imported.meta && imported.meta.id) &&
+        httpRequests.some((u) => String(u).includes('proxy-pass-test.invalid/paper.pdf')),
+      JSON.stringify(httpRequests),
+    )
+
+    const byArxiv = await call('paper_import', { arxivId: '2307.08691', topic: '代理回归测试' })
+    check(
+      'paper_import(arxivId) 显式透传 networkConfig 经自定义代理访问 arXiv',
+      byArxiv.isError === true && connectTargets.some((t) => String(t).startsWith('export.arxiv.org:')),
+      JSON.stringify(connectTargets),
+    )
+
+    const byDoi = await call('paper_import', { doi: '10.48550/arXiv.2307.08691', topic: '代理回归测试' })
+    check(
+      'paper_import(doi) 显式透传 networkConfig 经自定义代理访问 OpenAlex',
+      byDoi.isError === true && connectTargets.some((t) => String(t).startsWith('api.openalex.org:')),
+      JSON.stringify(connectTargets),
+    )
+  } finally {
+    netMod.setDefaultNetworkConfigGetter(async () => {
+      try {
+        const cfg = await store.getConfig()
+        return cfg && cfg.network ? cfg.network : null
+      } catch {
+        return null
+      }
+    })
+    await store.setConfig({ network: prevConfig && prevConfig.network ? prevConfig.network : { mode: 'auto', proxyUrl: '' } }).catch(() => {})
+    if (prevDisableSys === undefined) delete process.env.PB_DISABLE_SYSTEM_PROXY
+    else process.env.PB_DISABLE_SYSTEM_PROXY = prevDisableSys
+    await new Promise((resolve) => proxyServer.close(resolve))
+  }
+}
+
 async function main() {
   await checkNotesRequiredText()
   await checkDocPageLimit()
+  await checkNetworkProxyPassthrough()
   const sampleInfo = await resolveSamplePdf()
   const SAMPLE = sampleInfo.path
   check(

@@ -135,6 +135,23 @@ async function main() {
     eq(adhocSimple.user, 'A sentence.')
     ok(adhocSimple.system.startsWith('你是资深学术论文翻译专家。'))
 
+    const adhocCtx = 'In FlashAttention-2, online softmax delays rescaling.'
+    const adhocWithContextText = prompts.composeAdhocPrompt({
+      text: 'delays rescaling',
+      contextText: adhocCtx,
+      paperTitle: 'FlashAttention-2',
+      prompts: { adhoc: { userTemplate: '上下文：{{contextText}}\n目标：{{text}}' } },
+    })
+    const adhocWithContextAlias = prompts.composeAdhocPrompt({
+      text: 'delays rescaling',
+      contextText: adhocCtx,
+      paperTitle: 'FlashAttention-2',
+      prompts: { adhoc: { userTemplate: '上下文：{{context}}\n目标：{{text}}' } },
+    })
+    ok(adhocWithContextText.user.includes(adhocCtx), '{{contextText}} 应注入清洗后的上下文')
+    ok(adhocWithContextAlias.user.includes(adhocCtx), '{{context}} 应与 {{contextText}} 等价注入上下文')
+    eq(adhocWithContextAlias.user, adhocWithContextText.user)
+
     const chatP = prompts.composeChatPrompt()
     ok(chatP.system.includes('你是论文阅读助手，用中文回答。'))
 

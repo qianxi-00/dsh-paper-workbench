@@ -10,6 +10,7 @@
  */
 import assert from 'node:assert/strict'
 import { promises as fsp } from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -21,6 +22,7 @@ const store = await import('../lib/store.js')
 const prompts = await import('../lib/prompts.js')
 const classify = await import('../lib/classify.js')
 const { createApi } = await import('../lib/index.js')
+const { createHandler } = await import('../lib/server.js')
 const { createTools } = await import('../lib/tools.js')
 
 let passed = 0
@@ -209,6 +211,91 @@ try {
     assert.equal(res.items[0].suggestedTopic, '检索增强生成 (RAG)')
   })
 
+  await check('多分类论文未命中 AI/规则建议时不静默丢弃第 2+ 个分类且 changed 为 false', async () => {
+    const papers = [
+      {
+        id: 'p-multi',
+        title: 'Generic Archival Note 2026',
+        abstract: 'A completely neutral summary with no domain hints.',
+        topics: ['方向甲', '方向乙'],
+        tags: ['keep-tag'],
+      },
+    ]
+    const fakeStore = {
+      listPapers: async () => papers,
+      getConfig: async () => ({}),
+      updateMeta: async (id, patch) => ({ id, ...patch }),
+    }
+    const classifier = classify.createClassifier({
+      store: fakeStore,
+      getServices: () => ({}),
+    })
+    for (const mode of ['rules', 'hybrid']) {
+      const res = await classifier.suggest({ scope: 'all', mode })
+      assert.equal(res.items.length, 1)
+      const item = res.items[0]
+      assert.equal(item.source, 'none')
+      assert.deepEqual(item.currentTopics, ['方向甲', '方向乙'])
+      assert.deepEqual(item.suggestedTags, ['keep-tag'])
+      assert.equal(item.changed, false, `mode=${mode} 未命中建议时多分类论文 changed 必须为 false`)
+    }
+  })
+
+  await check('server.js 为 library.classify.suggest 透传 AbortSignal，客户端断连可中止后端任务', async () => {
+    let seenSignal = null
+    let abortedResolve = null
+    const abortedPromise = new Promise((resolve) => { abortedResolve = resolve })
+    const handler = createHandler({
+      prefix: '',
+      appDir: tmpRoot,
+      api: {
+        'library.classify.suggest': async (_args, { signal } = {}) => {
+          seenSignal = signal
+          return await new Promise((resolve) => {
+            if (signal) {
+              signal.addEventListener('abort', () => {
+                abortedResolve(true)
+                resolve({ items: [] })
+              }, { once: true })
+            }
+            setTimeout(() => resolve({ items: [] }), 5000)
+          })
+        },
+      },
+    })
+    const server = http.createServer((req, res) => {
+      handler(req, res)
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const port = server.address().port
+      const req = http.request({
+        host: '127.0.0.1',
+        port,
+        path: '/api/library.classify.suggest',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Host: `127.0.0.1:${port}`,
+        },
+      })
+      req.on('error', () => {})
+      req.write(JSON.stringify({ scope: 'all', mode: 'hybrid' }))
+      req.end()
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      req.destroy()
+      const aborted = await Promise.race([
+        abortedPromise,
+        new Promise((resolve) => setTimeout(() => resolve(false), 1500)),
+      ])
+      assert.ok(seenSignal, 'library.classify.suggest 应收到 AbortSignal')
+      assert.equal(aborted, true, '客户端断连后应触发 signal.aborted')
+      assert.equal(seenSignal.aborted, true)
+    } finally {
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
   await check('端到端接线：入库零 Token 规则自动归类（不覆盖显式分类）、RPC suggest/apply 与 Agent 工具', async () => {
     const api = createApi()
     const pdfA = path.join(tmpRoot, 'rag-demo.pdf')
@@ -237,12 +324,19 @@ try {
     const impC = await api['library.importPath']({
       path: pdfC,
       title: 'Generic Notes 2026',
+      abstract: 'Neutral archival reference record 2026 for regression check.',
     })
     assert.deepEqual(impC.meta.topics, [])
 
     const sug = await api['library.classify.suggest']({ scope: 'unclassified', mode: 'rules' })
     assert.equal(sug.total, 1)
     assert.equal(sug.items[0].id, impC.meta.id)
+
+    const beforeClassifySearch = await api['library.search']({
+      query: 'Generic Notes',
+      topics: ['基础资料'],
+    })
+    assert.equal(beforeClassifySearch.hits.length, 0, '应用分类前不应按「基础资料」召回')
 
     const appRes = await api['library.classify.apply']({
       changes: [{ id: impC.meta.id, topics: ['基础资料'], tags: ['2026', 'Notes'] }],
@@ -251,6 +345,29 @@ try {
     const afterC = await api['library.get']({ id: impC.meta.id })
     assert.deepEqual(afterC.meta.topics, ['基础资料'])
     assert.deepEqual(afterC.meta.tags, ['2026', 'Notes'])
+
+    // 3b. classify.apply 与 library.update 后 RAG 索引已实时同步，按新专题/新标题可直接召回
+    const searchAfterClassify = await api['library.search']({
+      query: 'Generic Notes',
+      topics: ['基础资料'],
+    })
+    assert.ok(
+      searchAfterClassify.hits.some((h) => h.paperId === impC.meta.id),
+      'library.classify.apply 后按新专题检索应立即召回该论文',
+    )
+
+    await api['library.update']({
+      id: impC.meta.id,
+      patch: { title: 'RagSyncUpdatedTitle99', topics: ['更新同步专题'] },
+    })
+    const searchAfterUpdate = await api['library.search']({
+      query: 'RagSyncUpdatedTitle99',
+      topics: ['更新同步专题'],
+    })
+    assert.ok(
+      searchAfterUpdate.hits.some((h) => h.paperId === impC.meta.id),
+      'library.update 修改标题与专题后 RAG 检索应立即召回',
+    )
 
     // 4. Agent 工具 paper_library(action="classify_suggest") 可用
     const tools = createTools(api)
@@ -261,6 +378,8 @@ try {
     assert.equal(parsedTool.total, 3)
   })
 } finally {
+  const rag = await import('../lib/rag.js').catch(() => null)
+  if (rag && typeof rag.closeRagIndex === 'function') rag.closeRagIndex()
   await store.closeDb().catch(() => {})
   await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => {})
 }

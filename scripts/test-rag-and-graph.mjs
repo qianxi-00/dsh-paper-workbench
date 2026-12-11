@@ -228,6 +228,12 @@ async function main() {
     eq(built.papers, 2)
     ok(built.chunks >= 9, 'chunks 数量过少：' + built.chunks)
 
+    if (hasFts5) {
+      const filesAfterRebuild = await fsp.readdir(dataDir)
+      ok(filesAfterRebuild.includes('rag-fts.db'), 'FTS5 模式下 rebuildLibraryIndex 应生成 rag-fts.db')
+      ok(!filesAfterRebuild.includes('rag-bm25.json'), 'FTS5 模式下 rebuildLibraryIndex 不应生成多余的 rag-bm25.json')
+    }
+
     const engines = hasFts5 ? ['fts5', 'bm25'] : ['bm25']
     if (!hasFts5) {
       skip('rag: FTS5 引擎检索与双引擎对比', '当前 Node 缺少 node:sqlite FTS5')
@@ -364,12 +370,81 @@ async function main() {
       const res = await rag.searchLibrary({ query: 'UniqueDynamicToken991' }, { store: altStore })
       ok(res.hits.length === 1 && res.hits[0].paperId === 'alt-paper', '动态 data dir 检索失败')
       const files = await fsp.readdir(altDir)
-      ok(files.includes('rag-bm25.json'), '索引未写入动态 DSH_PAPER_WORKBENCH_DATA 目录')
+      if (hasFts5) {
+        ok(files.includes('rag-fts.db'), 'FTS5 索引未写入动态 DSH_PAPER_WORKBENCH_DATA 目录')
+        ok(!files.includes('rag-bm25.json'), 'FTS5 模式下 rebuildLibraryIndex 不应创建 rag-bm25.json')
+        await rag.syncPaperIndex('alt-paper', { store: altStore })
+        const filesAfterSync = await fsp.readdir(altDir)
+        ok(!filesAfterSync.includes('rag-bm25.json'), 'FTS5 模式下 syncPaperIndex 不应创建 rag-bm25.json')
+      } else {
+        ok(files.includes('rag-bm25.json'), '索引未写入动态 DSH_PAPER_WORKBENCH_DATA 目录')
+      }
     } finally {
       process.env.DSH_PAPER_WORKBENCH_DATA = dataDir
       rag.closeRagIndex()
     }
   })
+
+  if (hasFts5) {
+    await check('rag: FTS5 bm25() 10 参数权重正确，标题命中分严格高于等长正文命中分', async () => {
+      const weightDir = path.join(tmpRoot, 'weight-data')
+      // 加入若干背景论文以确保 FTS5 bm25() 的 IDF = ln((N - df + 0.5) / (df + 0.5)) > 0
+      const fillerIds = ['filler-1', 'filler-2', 'filler-3', 'filler-4', 'filler-5']
+      const weightStore = {
+        listPapers: async () => [
+          { id: 'title-hit', title: 'QuasarWeightAlpha Neural Architecture Study', topics: ['测试'] },
+          { id: 'body-hit', title: 'Generic Baseline Neural Architecture Study', topics: ['测试'] },
+          ...fillerIds.map((fid, idx) => ({ id: fid, title: `Background Paper Topic ${idx + 1} Study`, topics: ['测试'] })),
+        ],
+        getMeta: async (id) => {
+          if (id === 'title-hit') return { id, title: 'QuasarWeightAlpha Neural Architecture Study', topics: ['测试'] }
+          if (id === 'body-hit') return { id, title: 'Generic Baseline Neural Architecture Study', topics: ['测试'] }
+          return { id, title: `Background Paper Topic ${id} Study`, topics: ['测试'] }
+        },
+        readDoc: async (id) => ({
+          version: 1,
+          sections: [{ id: 's1', order: 0, title: '1 Method', level: 1, page: 1 }],
+          paragraphs: [
+            id === 'title-hit'
+              ? {
+                  id: 'p1', order: 0, page: 1, section: 's1', kind: 'body', blockId: 'b1',
+                  text: 'Standard baseline experiment evaluates throughput latency across equal tokens.',
+                }
+              : id === 'body-hit'
+                ? {
+                    id: 'p1', order: 0, page: 1, section: 's1', kind: 'body', blockId: 'b1',
+                    text: 'QuasarWeightAlpha baseline experiment evaluates throughput latency across equal tokens.',
+                  }
+                : {
+                    id: 'p1', order: 0, page: 1, section: 's1', kind: 'body', blockId: 'b1',
+                    text: 'Unrelated background paragraph discusses optimization convergence and training schedules.',
+                  },
+          ],
+        }),
+        readTrans: async () => null,
+        readStudyNotes: async () => [],
+        readAnnotations: async () => [],
+        readNotes: async () => null,
+        getConfig: async () => ({ database: { driver: 'sqlite' } }),
+      }
+      try {
+        await rag.rebuildLibraryIndex({ store: weightStore, dataDir: weightDir })
+        const res = await rag.searchLibrary({ query: 'QuasarWeightAlpha', engine: 'fts5', limit: 5 }, { store: weightStore, dataDir: weightDir })
+        eq(res.engine, 'fts5')
+        eq(res.hits.length, 2, '应同时命中标题与正文两篇论文')
+        eq(res.hits[0].paperId, 'title-hit', '标题命中应排在正文命中之前')
+        eq(res.hits[1].paperId, 'body-hit')
+        ok(
+          res.hits[0].score > res.hits[1].score,
+          `标题命中分(${res.hits[0].score}) 应严格高于正文命中分(${res.hits[1].score})`,
+        )
+      } finally {
+        rag.closeRagIndex()
+      }
+    })
+  } else {
+    skip('rag: FTS5 bm25() 10 参数权重正确，标题命中分严格高于等长正文命中分', '当前 Node 缺少 node:sqlite FTS5')
+  }
 
   // ---- 2. OpenAlex Citation Graph 离线测试
   const mockWorks = {
