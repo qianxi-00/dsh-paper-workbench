@@ -1668,3 +1668,14 @@
 - **账本日更**：同步并保留Open133追加的远端`09ff96e3ceb3b5292a2d05ed7fb57cf3861e5870`后，仅追加本段；复用已开放日更PR #242，不另提重复PR，新的head须重新核验。业务源码、版本号和CHANGELOG未改，Leader未跑业务探针或完整测试。
 
 <!-- loop-v4-open:open-20261211T0130Z candidate:zotero-first-missing-attachment-shadows-valid-pdf status:DEFERRED -->
+
+<!-- loop-open:open-20261211T033014Z -->
+
+## Open134 — open-20261211T033014Z（2026-12-11 11:30 +08:00）
+
+- **固定基线**：`origin/dev@1c15d0a127fa257c526b9104b5b856fd49cafe53`，tree `c27076adb1764ffcc7654f8245358ba77d836c58`；Leader chat `8d56bf93-06be-4a4b-ac5a-7c78c45c247f`，事项650。主仓库 fetch 成功且工作树干净。
+- **调度结果 — DEFERRED**：Leader guard 前两次返回 `Orca worker activity unknown; guard deferred`，第三次成功核验2/6；随后 open-a 派工预留 guard 三次分别返回 `Orca session activity unknown; guard deferred`、`Orca worker activity unknown; guard deferred`、`Orca worker activity unknown; guard deferred`。完整活动快照未能持续核验，A/B 均未启动，未创建实际 worker 或预留槽位；未使用 offline guard 或放宽门禁，未触发 needs_you。
+- **诊断边界**：直接只读 worker-list 返回30条且均exited；一次同参数spawnSync诊断exit0、stdout10356字节、4257ms。这些局部成功不能代替派工时的完整在线守卫，也不足以判定故障根因。业务巡检与测试均未执行、无候选指纹、无新Issue，不记为NO_NEW_FINDING；Open132 Zotero附件候选继续保留DEFERRED待合规复核。
+- **去重资料**：刷新107张全状态Issue（46 OPEN、61 CLOSED、53 CLOSED+fixed-in-dev、0 needs-human），核对#78七项、CLOSED/fixed-in-dev的#87及开放PR #234/#242；读取dev与agent/loop-memory的ledger/LESSONS，两支最高Seen均2，无晋升项。本轮无候选，不作产品去重完成或已修复声明。
+- **滚动账本与日更**：仅追加本段并保留历史字节前缀；上次日更PR #173于`2026-12-10T02:44:21Z`合入，已超过24h，复用现有每日汇总PR #242，不重复建PR。追加前head `6ce0a9746bf54a984755404b5387cd535d31620d`的CI `48702880649`六矩阵全绿；追加后必须绑定新head重新验收，不沿用旧QA/CI。已通知正在续核的Leader chat `100fe19e-cf8f-4b0f-a604-25069e541bb7`刷新head；正式合入仍需独立close-qa、6/6 CI与merge-lock。
+- **未测边界**：无业务复现、完整npm/CI、真实DSH/浏览器、Zotero/用户文库或其他外部能力验收；未改业务源码、版本号或CHANGELOG，未释放其他轮次守卫。
