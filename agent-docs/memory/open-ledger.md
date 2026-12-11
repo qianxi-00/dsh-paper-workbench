@@ -1717,3 +1717,18 @@
 - **去重资料**：完整分页刷新109张业务Issue（47 OPEN、62 CLOSED，其中54 CLOSED+fixed-in-dev、0 needs-human）及138张全状态PR；纳入#78/#87。快照开放PR为每日账本#242与晋升#247。读取dev/agent/loop-memory两支完整ledger及LESSONS，最高Seen均2；仅完成资料刷新，无产品候选，不宣称产品去重或验收完成。
 - **滚动账本与日更**：追加本段并保留最新远端历史前缀；上次日更#173于`2026-12-10T02:44:21Z`合入，已超过24h，复用开放PR#242。当前独立QA续核Leader `604d3eb5-bed3-4816-8bb5-0daa4ee12f0b`已获知撤回预留；追加后将事项648记录新head/tree/base，旧head的6/6 CI不沿用于新head。
 - **未测边界**：未执行业务复现、完整npm/CI、真实DSH/浏览器或外部能力验收；本轮产品巡检顺延至后续容量允许的Open轮次。
+
+## Open137 · 2026-12-11T06:30:15Z · 双路固定基线巡检
+
+- **固定测试基线**：`dev@9db5b9e91a5871c4b4b4b321ff2617a49e4f7345`，tree `2d9a8130638621128db47d86ad94846d6ff6a7e7`。收口时 dev 已推进 `31bc1a182ead078507929920b21a8e7d2871595d`；该段新增提交未改两候选的 citations/arxiv/store/app 源文件，但本轮动态证据仅绑定固定测试 SHA。
+- **派工与守卫**：专属 open-a chat `005635a4-603d-4fc6-bf00-b3b7815a4d54`、open-b chat `6c11d662-3df7-4564-a803-079f593d9a13`；显式 `codex/xingchiapi/gpt-6.1-sol/xhigh`，初始化和正式回合原生 turn_context 均已核。两实际 chat guard 通过，最终总并发 6/6；禁止嵌套 agent。初始活动快照/终端身份错误重试，确认 QA 自动空终端屏幕仅 PS 提示符后正常关闭，保留工作区；未放宽守卫。
+- **A · NEW_FINDING / P2**：fingerprint `zotero-wal-stat-error-imports-checkpointed-stale-metadata` → [#250 / A](https://github.com/qianxi-00/dsh-paper-workbench/issues/250)。`lib/citations.js:1728/1730` 将 WAL lstat 的 EIO/EACCES 转 null，缺 WAL 临时副本成功导入旧题名且遗漏已提交新记录；解除故障重试补第二条但 DOI 去重保留首条旧题名，独立冷读一致。原 createApi+真实合成 SQLite/WAL；249/249 Git blob 一致。warm51P/8F+cold7P/2F=58P/10F/0SKIP/0fixtureErrors，原 citations 专项8P/0F另计；重复执行一致只计最终一次，业务网络0。
+- **A 对照与验收**：正常 WAL/无 WAL、预览零写、重复导入、邻篇/源 DB-WAL-SHM 字节与 mtime、WAL copyFile 同错显式拒绝及19副本清理通过。须在写入前传播非 ENOENT 的 WAL 检查错误，保留 SHM 兼容和只读副本/路径校验；覆盖恢复、两条当前记录、同/新进程及零写。不证明原 Zotero/PDF 丢失；区别 #243/A目标索引、#243/B附件回退、#235/A并发去重、#222字段映射。Open132 仅未完成静态 WAL 线索，本轮为首次动态确认并建单。
+- **B · NEW_FINDING / P2**：fingerprint `search-exact-doi-overrides-selected-provider-and-all-source-fallback` → [#250 / B](https://github.com/qianxi-00/dsh-paper-workbench/issues/250)。`lib/arxiv.js:1089/1090` DOI 优先分支使仅 PubMed/Semantic Scholar 请求都改为 OpenAlex，绕过 all 来源集合；合成 OpenAlex404/Crossref同 DOI 有记录时，全源 DOI/DOI URL 零命中，Crossref单源可命中。完整原app+DOM/VM→原API/searchOnlinePage/proxyFetch，仅 https.request 合成响应；8关键blob一致。两冷进程各34P/7F/0fixtureErrors，原 search-sources6P/0F另计；网络0、导入0，原来源错误提示完整。
+- **B 对照与验收**：单源关键词、Crossref DOI/重试、UI参数、OpenAlex404诊断通过。须尊重显式来源或明确能力限制，全源 DOI/URL 覆盖可用 Crossref，保留旧 both、分页限额/去重及来源错误契约。区别 #21旧双源分页与 #193工具层丢诊断；早期探针语法错误在产品执行前，修正后不计产品失败。
+- **最终去重与建单**：Leader `2026-12-11T07:40:24Z` 全页读取109业务Issue（47OPEN/62CLOSED/54CLOSED+fixed-in-dev/0needs-human）、138全状态PR、111评论及两支ledger/LESSONS，核对 #78七项、closed/fixed #87和相关 #21/#193/#213/#222/#235/#243，精确两指纹在Issue/PR/评论/账本无命中；建单前再次全页核对，仅创建 [#250](https://github.com/qianxi-00/dsh-paper-workbench/issues/250)，读回OPEN+bug和两独立验收。A本地同轮预登记仍为REPORTED/issue=null，不把它当其他Issue重复；最终关联以本账本及GitHub为准。B本地dedupe已关联250。
+- **日更与同步**：上次日更PR#173于`2026-12-10T02:44:21Z`合入，已超24h；复用现有 [PR#242](https://github.com/qianxi-00/dsh-paper-workbench/pull/242)，不新增日更PR。用独立Git索引只追加本段，保留远端全部既有字节、普通快进push并读回；不改主checkout或其用户未提交源码。新head的CI/QA须重新绑定；结果记入每日汇总648，并正式答复其负责Leader，不跨chat等待前序PR。
+- **教训及边界**：双支LESSONS共50条、最高Seen=2，无晋升项。贡献668/A与669/B均Done、各自guard已释放；Leader收口后释放本轮guard。未验真实DSH/浏览器/Zotero、真实DOI公网、权限/磁盘、WAL竞争、断电、外置DB、其他OS/Node及并发取消；未跑完整npm/CI、未改业务代码/版本/CHANGELOG。红断言表示复现发现，不表示修复通过。
+- **轻量证据**：`C:/Users/15146/loop/dsh-paper-workbench/open-20261211T063015Z`；A `probe-wal.mjs/probe.log/REPORT.txt`，B `probe.mjs/probe.log/results.json/baseline.log/SUMMARY.txt` 位于各角色子目录；Leader `final-dedupe.json/created-issue.json/ledger-result.json`，未打包或生成批量审计文件。
+
+<!-- loop-v4-open:open-20261211T063015Z fingerprint:zotero-wal-stat-error-imports-checkpointed-stale-metadata fingerprint:search-exact-doi-overrides-selected-provider-and-all-source-fallback issue:250 -->
