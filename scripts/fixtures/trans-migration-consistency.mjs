@@ -7,6 +7,10 @@ import { fileURLToPath } from 'node:url'
 
 const self = fileURLToPath(import.meta.url)
 const cases = ['normal', 'rename-failure', 'retirement-failure', 'commit-interrupt', 'marker-failure']
+const plans = cases.flatMap(scenario => ['all', 'keys', 'direct-all', 'direct-keys', 'snapshot', 'import-empty', 'import-omitted'].map(action => [scenario, action]))
+plans.push(['first-import', 'import-empty'], ['first-import', 'import-merge'], ['first-import', 'import-empty-merge'],
+  ['first-import', 'import-rollback'], ['first-import', 'import-validation'],
+  ['commit-interrupt', 'import-rollback'], ['commit-interrupt', 'import-marker-failure'], ['commit-interrupt', 'import-queue'])
 
 export async function checkTransMigrationConsistency(test) {
   let sqliteAvailable = false
@@ -14,8 +18,8 @@ export async function checkTransMigrationConsistency(test) {
   catch { /* Node 20 exercises the JSON fallback. */ }
   for (const engine of ['sqlite', 'json']) {
     if (engine === 'sqlite' && !sqliteAvailable) { console.log('SKIP trans migration SQLite: node:sqlite unavailable'); continue }
-    for (const scenario of cases) for (const action of ['all', 'keys', 'direct-all', 'direct-keys', 'snapshot']) {
-      await test(`${engine} trans migration ${scenario}/${action}: clear and cold reads stay empty`, async () => {
+    for (const [scenario, action] of plans) {
+      await test(`${engine} trans migration ${scenario}/${action}: mutation and cold reads stay consistent`, async () => {
         const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pb-trans-migration-'))
         try {
           for (const phase of ['seed', 'clear', 'cold', 'cold']) {
@@ -43,6 +47,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === self) {
   const legacyFile = store.paperFile(id, 'trans.json')
   const marker = store.paperFile(id, 'trans-db.json')
   const legacy = { version: 1, target: 'zh', entries: { a: { zh: '旧甲' }, b: { zh: '旧乙' } } }
+  const snapshot = data => ({ format: 'dsh-paper-workbench-db', version: 1, papers: { [id]: data } })
+  const preserved = ['import-rollback', 'import-validation', 'import-marker-failure', 'import-empty-merge', 'import-merge'].includes(action)
+  const expected = action === 'import-queue' ? { c: '新丙' }
+    : preserved ? { a: '旧甲', b: '旧乙', ...(action === 'import-merge' ? { c: '新丙' } : {}) } : {}
+  const texts = value => Object.fromEntries(Object.entries(value.entries).map(([key, entry]) => [key, entry.zh]))
   const originalRename = fs.rename, originalWrite = fs.writeFile
   try {
     assert.equal((await import('../../lib/db.js')).dbInfo().engine, engine)
@@ -51,6 +60,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === self) {
       await store.addPaper({ id: neighbor, title: 'neighbor fixture' })
       await store.writeTrans(neighbor, { entries: { n: { zh: '邻篇' } } })
       await store.writeJsonAtomic(legacyFile, legacy)
+      await db.studyNoteUpsert(id, { id: 'original-note', markdown: '保留原笔记' })
       fs.rename = async (from, to, ...args) => {
         if (to === legacyFile + '.migrated' && ['rename-failure', 'retirement-failure'].includes(scenario)) throw new Error('fixture retirement rename')
         return originalRename(from, to, ...args)
@@ -69,9 +79,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === self) {
         await assert.rejects(store.clearTrans(id), /fixture marker write/)
         await assert.rejects(store.deleteTransKeys(id, ['a', 'b']), /fixture marker write/)
         await assert.rejects(store.writeTrans(id, { entries: {} }), /fixture marker write/)
+        await assert.rejects(api['db.import']({ snapshot: snapshot({ translations: { entries: {} } }), mode: 'replace' }), /fixture marker write/)
         assert.deepEqual(JSON.parse(await fs.readFile(legacyFile, 'utf8')), legacy)
         assert.deepEqual(Object.keys((await db.transAll(id)).entries).sort(), ['a', 'b'])
-      } else {
+      } else if (scenario !== 'first-import') {
         assert.deepEqual(Object.keys((await api['trans.get']({ id })).entries).sort(), ['a', 'b'])
         if (scenario === 'retirement-failure') assert.deepEqual(JSON.parse(await fs.readFile(legacyFile, 'utf8')), legacy)
         if (scenario === 'normal') await fs.stat(legacyFile + '.migrated')
@@ -79,18 +90,79 @@ if (process.argv[1] && path.resolve(process.argv[1]) === self) {
       }
     } else if (phase === 'clear') {
       // No store read before these operations: interrupted commits must also recover here.
-      if (action === 'snapshot') await store.writeTrans(id, { entries: {} })
+      if (action.startsWith('import-')) {
+        const beforeNeighbor = (await db.exportSnapshot([neighbor])).papers[neighbor]
+        if (action === 'import-validation') {
+          const before = (await db.exportSnapshot([id])).papers[id]
+          await assert.rejects(api['db.import']({ snapshot: { ...snapshot({}), papers: { [id]: {}, [neighbor]: { translations: [] } } }, mode: 'replace' }), /translations/)
+          assert.deepEqual((await db.exportSnapshot([id])).papers[id], before)
+          await assert.rejects(fs.access(marker), { code: 'ENOENT' })
+          assert.deepEqual(JSON.parse(await fs.readFile(legacyFile, 'utf8')), legacy)
+        } else if (action === 'import-rollback') {
+          await assert.rejects(api['db.import']({ snapshot: { ...snapshot({}), papers: {
+            [id]: { translations: { entries: { candidate: '必须回滚' } } },
+            [neighbor]: { studyNotes: [{ id: 'invalid', markdown: '' }] },
+          } }, mode: 'replace' }), /markdown/)
+          assert.deepEqual((await db.transAll(id)).entries, { a: '旧甲', b: '旧乙' })
+          assert.equal((await db.studyNoteList(id))[0].markdown, '保留原笔记')
+        } else if (action === 'import-marker-failure') {
+          const before = (await db.exportSnapshot([id])).papers[id]
+          fs.writeFile = async (file, ...args) => {
+            if (String(file).startsWith(marker + '.tmp-')) throw new Error('fixture import marker write')
+            return originalWrite(file, ...args)
+          }
+          await assert.rejects(api['db.import']({ snapshot: snapshot({}), mode: 'replace' }), /fixture import marker write/)
+          fs.writeFile = originalWrite
+          assert.deepEqual((await db.exportSnapshot([id])).papers[id], before)
+          assert.deepEqual(JSON.parse(await fs.readFile(legacyFile, 'utf8')), legacy)
+        } else if (action === 'import-queue') {
+          let reached, release
+          const pendingMarker = new Promise(resolve => { reached = resolve })
+          const resumeMarker = new Promise(resolve => { release = resolve })
+          fs.rename = async (from, to, ...args) => {
+            if (to === marker) { reached(); await resumeMarker }
+            return originalRename(from, to, ...args)
+          }
+          const importing = api['db.import']({ snapshot: snapshot({}), mode: 'replace' })
+          await pendingMarker
+          let readDone = false, mergeDone = false
+          const reading = api['trans.get']({ id }).then(value => { readDone = true; return value })
+          const merging = store.mergeTrans(id, { entries: { c: { zh: '新丙' } } }).then(value => { mergeDone = true; return value })
+          try {
+            await new Promise(resolve => setImmediate(resolve))
+            assert.equal(readDone, false)
+            assert.equal(mergeDone, false)
+          } finally { release() }
+          await importing
+          assert.deepEqual((await reading).entries, {})
+          await merging
+          fs.rename = originalRename
+        } else {
+          const merge = action === 'import-merge' || action === 'import-empty-merge'
+          const entries = action === 'import-merge' ? { c: '新丙' } : {}
+          const data = action === 'import-omitted' ? {} : { translations: { entries } }
+          const result = await api['db.import']({ snapshot: snapshot(data), mode: merge ? 'merge' : 'replace' })
+          assert.equal(result.papers, 1)
+          assert.equal(result.translations, Object.keys(entries).length)
+          if (action !== 'import-empty-merge') {
+            await fs.access(marker)
+            assert.deepEqual((await db.transAll(id)).entries, expected)
+          }
+        }
+        assert.deepEqual((await db.exportSnapshot([neighbor])).papers[neighbor], beforeNeighbor)
+      } else if (action === 'snapshot') await store.writeTrans(id, { entries: {} })
       else if (action === 'direct-all') assert.equal(await store.clearTrans(id), 2)
       else if (action === 'direct-keys') assert.equal(await store.deleteTransKeys(id, ['a', 'b']), 2)
       else {
         const result = await api['trans.clear'](action === 'keys' ? { id, keys: ['a', 'b'] } : { id })
         assert.equal(result.removed, 2)
       }
-      assert.deepEqual((await db.transAll(id)).entries, {})
-      for (let i = 0; i < 2; i++) assert.deepEqual((await api['trans.get']({ id })).entries, {})
+      if (!action.startsWith('import-')) assert.deepEqual((await db.transAll(id)).entries, {})
+      for (let i = 0; i < 2; i++) assert.deepEqual(texts(await api['trans.get']({ id })), expected)
+      assert.deepEqual((await db.transAll(id)).entries, expected)
     } else {
-      assert.deepEqual((await store.readTrans(id)).entries, {})
-      assert.deepEqual((await api['trans.get']({ id })).entries, {})
+      assert.deepEqual(texts(await store.readTrans(id)), expected)
+      assert.deepEqual(texts(await api['trans.get']({ id })), expected)
     }
     assert.equal((await store.readTrans(neighbor)).entries.n.zh, '邻篇')
   } finally {
