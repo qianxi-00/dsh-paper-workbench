@@ -1818,3 +1818,16 @@
 - **去重资料**：刷新114张全状态业务 Issue：50 OPEN、64 CLOSED，其中56 CLOSED+fixed-in-dev、0 needs-human；读取 #78 七项与已关闭 fixed-in-dev #87。开放 PR 为 #261（dev）与 #270（main）。读取 dev/agent/loop-memory 两支完整 open-ledger.md 和 LESSONS.md，Seen 最高均为2。无业务候选，仅完成资料刷新，不宣称产品验收或候选去重完成。
 - **滚动账本与日更**：仅追加本段并逐字节保留远端历史前缀。最近日更 PR #242 于 2026-12-11T11:17:41Z 合入 dev，距今不足24小时，本轮不新提账本 PR；滚动分支更新后核对远端内容与单次 marker。仅释放本轮 Leader 守卫，本轮未启动 worker。
 - **未测边界**：未运行产品复现、完整 npm/CI、真实 DSH/浏览器或外部能力验收；产品巡检顺延至后续有容量的 Open 轮次。没有修改业务代码、版本号或 CHANGELOG，没有触发 needs_you。
+
+
+## Open148 — open-20261211T173218Z（2026-12-12 01:30 +08:00）
+
+- **固定基线与调度**：dev `04307c818a3b992dfd1c1c41f0a60b7950b986d2`，tree `b8fe87dfff3dc785c93e643f9d4f8c26d0d53893`；Leader chat bde4aac1-8c17-41e0-adc7-95a39669f6d1，事项724。在线守卫入场2/6、峰值6/6；仅专属Bot新chat，codex / xingchiapi/gpt-6.1-sol / xhigh，实际turn_context核验，无裸worker或嵌套agent。后续dev更新至8ea31c45不改变复现基线。
+- **A 初轮 INCOMPLETE → 新会话R1收口**：490b2cf1/贡献725因Windows源码搜索路径错误退回；原错误日志保留，已有专项48P/0F与原test-conv69P/0F仅作继承证据。新chat04565df1/贡献729重新核定位，并在新隔离库复跑原warm/cold分支34P+14P=48P/0F/0SKIP/0fixtureErrors，两业务进程exit0；仅会话附件并发、共享队列、移除上传交错、删除后迟到上传及EIO/ENOSPC/EACCES后重试范围 **NO_NEW_FINDING**，无指纹。不重复累计相同测试项，不推论已登记残留问题已修复；双支已覆盖记录及#78/#87/#109/#115/#176/#187继续保留。
+- **B 新发现/P2**：19d9579a/贡献726发现 `global-search-empty-submit-does-not-invalidate-pending-request`：全库检索发起后清空并Enter，空分支先return、globalSearchSeq未更新，旧成功恢复命中卡片/总数/跳转，旧失败显示旧查询错误。app.js:11881-11904；原Enter handler→真实library.search→RAG→原UI，完整未改app及两篇合成数据，仅延迟真实API已读取结果的交付。SQLite暖26P/4F冷5P/0F、JSON暖26P/4F冷5P/0F，共62P/8F/0SKIP/0fixtureErrors；8红均属该根因、两暖进程exit1，两冷exit0，采集wrapper0不作通过声明。原test-v2-ui另30P/0F。source254/254 blob前后一致，业务网络0；相近#121/B属独立文内search.doc而非全库分支。
+- **Leader去重与建单**：2026-12-11T17:57:34Z刷新114业务Issue（50OPEN/64CLOSED/56CLOSED+fixed-in-dev/0needs-human）、163全状态PR、113评论，包含#78七项与closed/fixed#87；读取current dev与agent/loop-memory完整ledger/LESSONS，本地/远端均无同根指纹。仅创建 [#278](https://github.com/qianxi-00/dsh-paper-workbench/issues/278)，正文逐字回读一致；验收覆盖空提交/范围切换、旧成功失败finally、清空后新查询/重复清空/关闭重开/ABA、四范围和两引擎。Seen最高2，无晋升项。本轮没有修复产品代码。
+- **运行与守卫**：发布工作区创建附带的空闲PS首终端曾使guard报Orca terminal identity unknown；由其close-release协调会话核屏后正常关闭首终端，工作区及真实发布保留，在线guard恢复。A原轮、A-R1与B交付均仅释放各自精确guard、贡献事项done；Leader收口释放本轮身份，保留其他轮次记录。
+- **滚动同步与日更**：只向固定agent/loop-memory追加本段，使用独立Git索引和hash-object --no-filters保留全部历史原始字节，普通快进push并远端读回核验。最近日更PR242于2026-12-11T11:17:41Z合入，下一24h门槛为2026-12-12T11:17:41Z，未满故不新提账本PR。不改主checkout索引、业务源码、版本号或CHANGELOG。
+- **未测边界**：Windows/Node24/合成隔离库与DOM/VM；未验真实DSH/浏览器/键盘/视觉、实际PDF跳转、关闭重开/ABA动态、真实文库/物理满盘权限断电/跨进程同时写/附件unlink与40MB边界、外置DB、其他OS/Node、真实模型/OCR及完整npm/CI。A不重新证明已知附件补偿残留，B冷读仅证明API/源文件，不代替UI重启竞态。
+
+<!-- loop-v4-open:open-20261211T173218Z fingerprint:global-search-empty-submit-does-not-invalidate-pending-request issue:278 -->
