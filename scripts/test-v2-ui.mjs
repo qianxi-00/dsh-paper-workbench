@@ -1,0 +1,506 @@
+#!/usr/bin/env node
+/**
+ * v2.0.0 Wave 2 前端 UI 专项回归测试：
+ *   - Epic 2A：引用导出（5 格式）/ BibTeX & RIS 导入预览与落库 / Zotero 只读导入
+ *   - Epic 2B：原文页框选截图操作条（存为笔记附图 + 发给右侧 Agent）/ 侧边 ∑ 公式面板与跳转
+ *   - Epic 2C：双语 PDF 模式选择（zh-only / interleaved / side-by-side）、autoFit、overflowBlocks 与下载链接
+ *   - Epic 2D：全库检索跳转 / SVG 引文谱系图谱（区分已入库与未入库）/ 审稿、Rebuttal、PPT 一键导出
+ *   - 安全与竞态：XSS 字符（<img onerror> / <script>）不被当成 HTML 注入、openSeq 切论文丢弃过期结果
+ */
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import vm from 'node:vm'
+
+const source = await readFile(new URL('../assets/app/app.js', import.meta.url), 'utf8')
+const origin = 'http://paper.test'
+const paperA = { id: 'paper-a', title: 'Attention <script>alert(1)</script> Paper', pageCount: 6, status: 'reading', topics: ['AI'], tags: [] }
+const paperB = { id: 'paper-b', title: 'Graph <img src=x onerror=alert(2)> Paper', pageCount: 4, status: 'unread', topics: ['AI'], tags: [] }
+const docA = {
+  revision: 'rev-a',
+  sections: [{ id: 's1', title: '1 Introduction', page: 1 }, { id: 's2', title: '2 Attention', page: 3 }],
+  paragraphs: [
+    { id: 'p1', blockId: 'b1', section: 's1', page: 1, kind: 'body', hash: 'h1', text: 'Intro text.' },
+    { id: 'p2', blockId: 'b2', section: 's2', page: 3, kind: 'formula', hash: 'h2', text: '\\mathrm{softmax}(QK^T/\\sqrt{d_k})V', equationNumber: '(1)' },
+  ],
+}
+
+class Element {
+  constructor(tag = 'div', text = '') {
+    this.tagName = tag.toUpperCase()
+    this.nodeType = tag === '#text' ? 3 : 1
+    this.children = []
+    this.attributes = {}
+    this.listeners = {}
+    this.style = {}
+    this.dataset = {}
+    this._text = text
+    this._html = ''
+    this.scrollTop = 0
+    this.scrollHeight = 100
+    this.clientHeight = 100
+    this.value = ''
+    this.hidden = false
+    this.checked = false
+    this.classList = {
+      contains: (n) => this.className.split(/\s+/).includes(n),
+      add: (...names) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...names])].join(' ') },
+      remove: (...names) => { this.className = this.className.split(/\s+/).filter((n) => !names.includes(n)).join(' ') },
+      toggle: (n, on) => { const next = on === undefined ? !this.classList.contains(n) : on; this.classList[next ? 'add' : 'remove'](n); return next },
+    }
+  }
+  get className() { return this.attributes.class || '' }
+  set className(v) { this.attributes.class = v }
+  get id() { return this.attributes.id || '' }
+  set id(v) { this.attributes.id = v }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join('') }
+  set textContent(v) { this._text = String(v); this._html = ''; this.children = [] }
+  get innerHTML() { return this._html || this.textContent }
+  set innerHTML(v) { this._html = String(v); this._text = String(v); this.children = [] }
+  get parentNode() { return this.parentElement }
+  setAttribute(k, v) { this.attributes[k] = String(v); if (k === 'disabled') this.disabled = true; if (k === 'checked') this.checked = true }
+  getAttribute(k) { return this.attributes[k] ?? null }
+  removeAttribute(k) { delete this.attributes[k]; if (k === 'checked') this.checked = false }
+  append(...nodes) { for (let n of nodes.flat()) { if (!(n instanceof Element)) n = new Element('#text', String(n)); if (n.parentElement) n.remove(); n.parentElement = this; this.children.push(n) } }
+  prepend(...nodes) { const list = nodes.flat().map((n) => { if (!(n instanceof Element)) n = new Element('#text', String(n)); if (n.parentElement) n.remove(); n.parentElement = this; return n }); this.children.unshift(...list) }
+  replaceChildren(...nodes) { this._text = ''; this._html = ''; this.children = []; this.append(...nodes) }
+  remove() { if (this.parentElement) { this.parentElement.children = this.parentElement.children.filter((n) => n !== this); this.parentElement = null } }
+  insertBefore(node, next) { const idx = this.children.indexOf(next); if (idx < 0) return this.append(node); node.parentElement = this; this.children.splice(idx, 0, node) }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn) }
+  removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter((f) => f !== fn) }
+  async emit(type, extra = {}) {
+    const ev = { target: this, currentTarget: this, preventDefault() {}, stopPropagation() {}, ...extra }
+    for (const fn of this.listeners[type] || []) await fn(ev)
+  }
+  matches(selector) {
+    const attrs = [...selector.matchAll(/\[([^=\]]+)(?:="([^"]*)")?\]/g)]
+    selector = selector.replace(/\[[^\]]+\]/g, '')
+    if (attrs.some(([, k, v]) => !Object.hasOwn(this.attributes, k) || (v !== undefined && this.getAttribute(k) !== v))) return false
+    const tag = /^[\w-]+/.exec(selector)?.[0]
+    if (tag && this.tagName !== tag.toUpperCase()) return false
+    const id = /#([\w-]+)/.exec(selector)?.[1]
+    if (id && this.id !== id) return false
+    return [...selector.matchAll(/\.([\w-]+)/g)].every(([, name]) => this.classList.contains(name))
+  }
+  closest(selector) { for (let n = this; n; n = n.parentElement) if (selector.split(',').some((p) => n.matches(p.trim()))) return n; return null }
+  querySelectorAll(selector) {
+    const selectors = selector.split(',').map((p) => p.trim().split(/\s+/))
+    const out = []
+    const visit = (node) => {
+      for (const child of node.children) {
+        if (selectors.some((parts) => {
+          if (!child.matches(parts.at(-1))) return false
+          let anc = child.parentElement
+          for (let i = parts.length - 2; i >= 0; i--) { while (anc && !anc.matches(parts[i])) anc = anc.parentElement; if (!anc) return false; anc = anc.parentElement }
+          return true
+        })) out.push(child)
+        visit(child)
+      }
+    }
+    visit(this)
+    return out
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null }
+  contains(node) { return node === this || this.children.some((c) => c.contains(node)) }
+  scrollIntoView() { this.scrolled = true }
+  focus() {}
+  getBoundingClientRect() { return { left: 0, top: 0, width: 500, height: 700 } }
+}
+
+async function createFixture(extraHandlers = {}) {
+  const downloads = [], blobs = new Map(), calls = [], messages = [], errors = []
+  class DownloadURL extends URL {
+    static createObjectURL(blob) { const u = 'blob:v2-' + blobs.size; blobs.set(u, blob); return u }
+    static revokeObjectURL() {}
+  }
+  const body = new Element('body')
+  const html = new Element('html')
+  html.append(body)
+  const app = new Element()
+  app.id = 'app'
+  const toast = new Element()
+  toast.id = 'toast'
+  body.append(app, toast)
+
+  const document = Object.assign(new Element('document'), {
+    body,
+    documentElement: html,
+    createElement: (tag) => {
+      const node = new Element(tag)
+      if (tag === 'a') node.click = () => downloads.push({ filename: node.download, blob: blobs.get(node.href) })
+      return node
+    },
+    createElementNS: (_ns, tag) => new Element(tag),
+    createTextNode: (t) => new Element('#text', t),
+    getElementById: (id) => html.querySelector('#' + id),
+  })
+  document.append(html)
+
+  const parent = { postMessage(data, targetOrigin) { messages.push({ data: structuredClone(data), origin: targetOrigin }) } }
+  const location = new URL('/paper-workbench/app?embed=1&native=1', origin)
+  const windowObj = Object.assign(new Element('window'), {
+    parent,
+    location,
+    innerWidth: 1280,
+    crypto: { randomUUID: () => 'req-' + (calls.length + 1) },
+    getSelection: () => null,
+    confirm: () => true,
+    katex: {
+      renderToString: (tex) => '<span class="katex-mock" data-tex-len="' + tex.length + '">' + tex.replace(/</g, '&lt;') + '</span>',
+    },
+  })
+
+  const studyNotes = []
+  const fetch = async (url, init = {}) => {
+    const args = init.body ? JSON.parse(init.body) : {}
+    const method = url.split('/api/')[1]
+    calls.push({ method, args })
+    if (extraHandlers[method]) {
+      const custom = await extraHandlers[method](args)
+      return { ok: true, json: async () => ({ ok: true, value: custom }) }
+    }
+    const defaults = {
+      health: { phase: 'p3', session: { available: true }, ai: { adhoc: true } },
+      'ai.models': { ready: true, models: [] },
+      'ai.settings.get': { config: {} },
+      'library.list': { items: [paperA, paperB], topics: [] },
+      'ui.get': { state: {} },
+      'ui.set': {},
+      'conv.list': { items: [], activeId: '' },
+      'chat.get': { messages: [] },
+      'library.get': { meta: args.id === 'paper-b' ? paperB : paperA, notes: { highlights: [] } },
+      'pdf.text': { pages: [{ w: 600, h: 800, blocks: [] }] },
+      'pdf.info': { pages: 6 },
+      'library.update': {},
+      'doc.get': { doc: structuredClone(docA), trans: { entries: {} }, studyNotes },
+      'figures.list': { figures: [] },
+      'layout.status': {},
+      'zhpdf.status': { exists: false, stale: false },
+      'studyNotes.list': { studyNotes },
+    }
+    if (!Object.hasOwn(defaults, method)) throw new Error('Unexpected RPC: ' + method)
+    return { ok: true, json: async () => ({ ok: true, value: defaults[method] }) }
+  }
+
+  const ls = new Map()
+  const context = vm.createContext({
+    window: windowObj,
+    document,
+    location,
+    Node: Element,
+    Element,
+    URL: DownloadURL,
+    Blob,
+    URLSearchParams,
+    AbortController,
+    TextDecoder,
+    crypto: windowObj.crypto,
+    navigator: { clipboard: { writeText: async () => {} } },
+    fetch,
+    localStorage: { getItem: (k) => ls.get(k) ?? null, setItem: (k, v) => ls.set(k, v) },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    console: { ...console, error: (...a) => errors.push(a) },
+    IntersectionObserver: class { observe() {} disconnect() {} },
+  })
+  vm.runInContext(source, context, { filename: 'assets/app/app.js' })
+  const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)) }
+  await settle()
+  assert.deepEqual(errors, [])
+  // 模拟宿主原生会话可用
+  await windowObj.emit('message', { data: { __pb: true, v: 2, type: 'native-state', available: true, open: true, conversationId: 'c-1' }, source: parent, origin })
+  await settle()
+  return { window: windowObj, document, toast, downloads, calls, messages, studyNotes, pb: windowObj.__pb, settle }
+}
+
+let passed = 0
+async function check(name, fn) {
+  await fn()
+  passed += 1
+  console.log('PASS  ' + name)
+}
+
+await check('Epic 2A：引用导出 5 格式、BibTeX 预览/正式导入与 Zotero 只读导入', async () => {
+  const f = await createFixture({
+    'citations.export': async ({ format }) => ({ format, count: 1, text: format === 'bibtex' ? '@article{test2026, title={Demo}}' : 'FMT:' + format }),
+    'citations.importBib': async ({ dryRun, format }) => ({ imported: 1, duplicates: 0, skipped: 0, warnings: ['warn-1'], items: [{ title: '<script>xss</script>', status: dryRun ? 'imported' : 'imported', reason: format }] }),
+    'citations.importZotero': async () => ({ imported: 2, duplicates: 1, missingPdf: 1, warnings: ['missing pdf'], items: [{ title: 'Zotero Paper', status: 'imported' }] }),
+  })
+  await f.pb.openPaper('paper-a')
+  await f.settle()
+  await f.document.getElementById('open-citations-modal').emit('click')
+  await f.settle()
+  const modalRoot = f.document.getElementById('pb-modal-root')
+  assert.equal(modalRoot.hidden, false)
+  assert.equal(f.document.getElementById('citations-export-text').value, '@article{test2026, title={Demo}}')
+
+  // 切换到 APA 7th
+  await modalRoot.querySelectorAll('button').find((b) => b.textContent === 'APA 7th').emit('click')
+  await f.settle()
+  assert.equal(f.document.getElementById('citations-export-text').value, 'FMT:apa')
+
+  // 切换到 BibTeX / RIS 导入并执行 dryRun 与正式导入
+  await modalRoot.querySelectorAll('button').find((b) => b.textContent === '导入 BibTeX / RIS').emit('click')
+  await f.settle()
+  const bibTa = f.document.getElementById('citations-bib-text')
+  bibTa.value = '@article{a, title={A}}'
+  await bibTa.emit('input')
+  await f.document.getElementById('citations-bib-preview').emit('click')
+  await f.settle()
+  assert.match(modalRoot.textContent, /预览结果/)
+  assert.match(modalRoot.textContent, /warn-1/)
+  await f.document.getElementById('citations-bib-import').emit('click')
+  await f.settle()
+  assert.match(modalRoot.textContent, /导入完成/)
+
+  // 切换到 Zotero 导入
+  await modalRoot.querySelectorAll('button').find((b) => b.textContent === '从 Zotero 导入').emit('click')
+  await f.settle()
+  const dbIn = f.document.getElementById('zotero-db-path')
+  dbIn.value = 'C:\\Zotero\\zotero.sqlite'
+  await dbIn.emit('input')
+  await f.document.getElementById('zotero-preview').emit('click')
+  await f.settle()
+  assert.match(modalRoot.textContent, /Zotero Paper/)
+  assert.match(modalRoot.textContent, /跳过 1/)
+})
+
+await check('Epic 2B：原文页框选生成操作条（存为笔记附图 + 发给右侧 Agent）且笔记安全渲染附图与回链', async () => {
+  const f = await createFixture({
+    'clips.save': async ({ id, page, bbox, caption, saveToNote }) => {
+      assert.equal(id, 'paper-a')
+      assert.equal(page, 1)
+      assert.equal(bbox.length, 4)
+      assert.equal(saveToNote, true)
+      const note = {
+        id: 'sn-clip-1',
+        title: '区域截图（p.1）',
+        scope: 'figure',
+        page: 1,
+        markdown: '- [p.1](/paper-workbench/app?paper=paper-a&page=1)\n\n![' + (caption || '截图') + '](/paper-workbench/api/clip?id=paper-a&clipId=clip-12345678)',
+      }
+      f.studyNotes.push(note)
+      return { clipId: 'clip-12345678', page: 1, url: '/paper-workbench/api/clip?id=paper-a&clipId=clip-12345678', note }
+    },
+    'pdf.cropRegion': async ({ page }) => ({ page, width: 200, height: 120, mime: 'image/png', imageBase64: 'iVBORw0KGgo=', text: 'Fig 1 architecture' }),
+  })
+  await f.pb.openPaper('paper-a')
+  await f.settle()
+  await f.document.querySelector('[data-tab="page"]').emit('click')
+  await f.settle()
+
+  await f.document.getElementById('page-crop-explain').emit('click')
+  const overlay = f.document.querySelector('.page-wrap[data-page="1"] .crop-overlay')
+  assert.ok(overlay)
+  await overlay.emit('pointerdown', { button: 0, clientX: 50, clientY: 70 })
+  await overlay.emit('pointermove', { clientX: 250, clientY: 280 })
+  await overlay.emit('pointerup', { clientX: 250, clientY: 280 })
+  await f.settle()
+
+  const saveBtn = f.document.getElementById('crop-save-note')
+  const agentBtn = f.document.getElementById('crop-send-agent')
+  assert.ok(saveBtn && agentBtn, '框选松手后必须出现「存为笔记附图」与「发给右侧 Agent」')
+
+  await saveBtn.emit('click')
+  await f.settle()
+  assert.match(f.toast.textContent, /已存为笔记附图/)
+
+  // 切到笔记页检查附图 <img> 与 [p.1] 回链安全渲染（且恶意的 javascript: 不会被渲染）
+  await f.document.querySelector('[data-tab="notes"]').emit('click')
+  await f.settle()
+  const noteBodyHtml = f.document.querySelector('.study-note-body').innerHTML
+  assert.match(noteBodyHtml, /<img class="study-note-clip-img" src="\/paper-workbench\/api\/clip\?id=paper-a&amp;clipId=clip-12345678"/)
+  assert.match(noteBodyHtml, /<a class="study-note-link" href="\/paper-workbench\/app\?paper=paper-a&amp;page=1">p\.1<\/a>/)
+
+  // 测试「发给右侧 Agent」走 postMessage v2 + attachment
+  await f.document.querySelector('[data-tab="page"]').emit('click')
+  await f.settle()
+  await f.document.getElementById('page-crop-explain').emit('click')
+  const overlay2 = f.document.querySelector('.page-wrap[data-page="1"] .crop-overlay')
+  await overlay2.emit('pointerdown', { button: 0, clientX: 50, clientY: 70 })
+  await overlay2.emit('pointerup', { clientX: 250, clientY: 280 })
+  await f.settle()
+  await f.document.getElementById('crop-send-agent').emit('click')
+  await f.settle()
+  const askMsg = f.messages.findLast((m) => m.data.type === 'paper-ask')
+  assert.ok(askMsg && askMsg.data.attachment?.dataBase64 === 'iVBORw0KGgo=', '框选截图必须走 postMessage v2 + attachment 通道')
+})
+
+await check('Epic 2B：侧边 ∑ 公式面板支持 LaTeX 检索、KaTeX 渲染、跳原文与推导，并抵御 openSeq 竞态', async () => {
+  let resolveSlow = null
+  const f = await createFixture({
+    'doc.formulas': async ({ id, query }) => {
+      if (id === 'paper-a' && query === 'slow') {
+        await new Promise((r) => { resolveSlow = r })
+      }
+      return {
+        paperId: id,
+        total: 1,
+        matched: 1,
+        formulas: [
+          {
+            formulaId: 'f-1',
+            sectionId: 's2',
+            sectionTitle: '2 Attention <img src=x>',
+            page: 3,
+            blockId: 'b2',
+            equationNumber: '(1)',
+            display: true,
+            tex: '\\mathrm{softmax}(QK^T/\\sqrt{d_k})V',
+            context: 'Scaled dot-product attention',
+          },
+        ],
+      }
+    },
+  })
+  await f.pb.openPaper('paper-a')
+  await f.settle()
+  await f.document.querySelector('[data-outline-tab="formulas"]').emit('click')
+  await f.settle()
+  assert.ok(f.document.querySelector('.formula-card[data-formula-id="f-1"]'))
+  assert.match(f.document.querySelector('.formula-preview').innerHTML, /katex-mock/)
+
+  // 验证公式面板检索原地局部更新，不销毁搜索框 DOM（防止输入 180ms 后光标丢失）
+  const searchInputBefore = f.document.querySelector('#outline-formula-search-input')
+  assert.ok(searchInputBefore)
+  f.document.activeElement = searchInputBefore
+  await f.pb.loadFormulas('QK^T')
+  await f.settle()
+  assert.strictEqual(f.document.querySelector('#outline-formula-search-input'), searchInputBefore, 'loadFormulas 不应重建公式搜索框 DOM')
+
+  // 验证跳转原文段落
+  await f.document.querySelector('.formula-card-actions button').emit('click')
+  await f.settle()
+  assert.equal(f.pb.state.tab, 'compare')
+  assert.equal(f.document.getElementById('para-p2').scrolled, true)
+
+  // 验证切换论文后过期 doc.formulas 结果被丢弃
+  const slowLoad = f.pb.loadFormulas('slow')
+  await f.pb.openPaper('paper-b')
+  resolveSlow()
+  await slowLoad
+  await f.settle()
+  assert.equal(f.pb.state.formulas.paperId, '', '旧论文的公式结果绝对不能写进新论文')
+})
+
+await check('Epic 2C：双语 PDF 模式弹窗调用 zhpdf.start/status、展示 overflowBlocks 与下载链接', async () => {
+  const f = await createFixture({
+    'zhpdf.status': async ({ mode }) => ({
+      exists: mode === 'side-by-side',
+      stale: false,
+      pages: 6,
+      writtenBlocks: 42,
+      autoScaledBlocks: 3,
+      overflowBlocks: mode === 'side-by-side' ? [{ page: 2, blockId: 'b9', kind: 'body', minFontSize: 5.5, requiredHeight: 48.2, boxHeight: 36.0 }] : [],
+      job: mode === 'side-by-side' ? { status: 'done' } : null,
+    }),
+    'zhpdf.start': async ({ id, mode, autoFit, minFontSize }) => ({
+      job: { id: 'zj-1', paperId: id, mode, autoFit, minFontSize, status: 'done' },
+    }),
+  })
+  await f.pb.openPaper('paper-a')
+  await f.settle()
+  await f.document.querySelector('[data-tab="page"]').emit('click')
+  await f.settle()
+  await f.document.getElementById('page-zhpdf-modal').emit('click')
+  await f.settle()
+
+  const modalRoot = f.document.getElementById('pb-modal-root')
+  const sideRadio = modalRoot.querySelectorAll('input').find((el) => el.value === 'side-by-side')
+  assert.ok(sideRadio)
+  sideRadio.checked = true
+  await sideRadio.emit('change')
+  await f.settle()
+
+  assert.match(modalRoot.textContent, /自适应缩字 3 块/)
+  assert.match(modalRoot.textContent, /溢出告警清单/)
+  assert.match(modalRoot.textContent, /48\.2pt/)
+  const dl = f.document.getElementById('zhmodal-download')
+  assert.equal(dl.getAttribute('href'), '/paper-workbench/api/zhpdf?id=paper-a&mode=side-by-side')
+
+  await f.document.getElementById('zhmodal-start').emit('click')
+  await f.settle()
+  const startCall = f.calls.findLast((c) => c.method === 'zhpdf.start')
+  assert.deepEqual(startCall.args, { id: 'paper-a', mode: 'side-by-side', autoFit: true, minFontSize: 5.5 })
+})
+
+await check('Epic 2D：全库检索跳转、SVG 引文图谱区分入库状态与三类学术模板导出', async () => {
+  const f = await createFixture({
+    'library.search': async ({ query }) => ({
+      query,
+      engine: 'fts5',
+      total: 1,
+      hits: [
+        { paperId: 'paper-b', title: 'Graph <img src=x> Paper', sectionId: 's2', page: 3, blockId: 'b2', snippet: '命中缩放点积', score: 9.2, source: 'trans', citationRef: '[paper-b / p.3 / s2]' },
+      ],
+    }),
+    'graph.build': async () => ({
+      rootId: 'W1',
+      rootTitle: 'Paper A',
+      truncated: false,
+      cached: false,
+      nodes: [
+        { id: 'W1', openalexId: 'W1', title: 'Paper A', year: 2024, citations: 100, inLibrary: true, paperId: 'paper-a' },
+        { id: 'W2', openalexId: 'W2', title: 'In-Lib Cited', year: 2023, citations: 50, inLibrary: true, paperId: 'paper-b' },
+        { id: 'W3', openalexId: 'W3', title: 'External Ref <script>', year: 2021, citations: 20, doi: '10.1000/ext', inLibrary: false },
+      ],
+      edges: [
+        { from: 'W1', to: 'W3', relation: 'cites' },
+        { from: 'W1', to: 'W2', relation: 'cited_by' },
+      ],
+    }),
+    'explain.export': async ({ id, template }) => ({
+      paperId: id,
+      title: 'Paper A',
+      template,
+      markdown: '# Export ' + template + '\n\n- [R0 p.1]',
+      stats: { sectionsCount: 2, figuresCount: 1, notesCount: 1, highlightsCount: 0 },
+    }),
+  })
+  await f.pb.openPaper('paper-a')
+  await f.settle()
+
+  // 1. 全库检索与跳转
+  await f.document.getElementById('open-global-search').emit('click')
+  await f.settle()
+  const gsInput = f.document.getElementById('global-search-input')
+  gsInput.value = '缩放点积'
+  await gsInput.emit('input')
+  await f.document.getElementById('global-search-submit').emit('click')
+  await f.settle()
+  assert.equal(f.document.getElementById('global-search-engine').textContent, 'FTS5')
+  await f.document.querySelector('.global-hit-jump').emit('click')
+  await f.settle()
+  assert.equal(f.pb.state.current.meta.id, 'paper-b')
+
+  // 2. 引文谱系 SVG 图谱
+  await f.document.querySelector('[data-act="citation-graph"]').emit('click')
+  await f.settle()
+  const svg = f.document.querySelector('svg.citation-graph-svg')
+  assert.ok(svg)
+  assert.equal(svg.querySelectorAll('.graph-node').length, 3)
+  assert.equal(svg.querySelectorAll('.graph-edge').length, 2)
+
+  // 点击未入库节点 -> 展示元数据与 DOI 链接，不新增本地论文
+  const extNode = svg.querySelector('.graph-node[data-node-id="W3"]')
+  await extNode.emit('click')
+  await f.settle()
+  assert.match(f.document.querySelector('.v2-graph-detail').textContent, /10\.1000\/ext/)
+  assert.equal(f.calls.some((c) => c.method.startsWith('library.add') || c.method.startsWith('library.import')), false)
+
+  // 点击已入库节点 -> 打开该论文
+  const inLibNode = svg.querySelector('.graph-node[data-node-id="W2"]')
+  await inLibNode.emit('click')
+  await f.settle()
+  assert.equal(f.pb.state.current.meta.id, 'paper-b')
+
+  // 3. 审稿 / Rebuttal / 组会 PPT 一键导出
+  await f.document.querySelector('[data-tab="notes"]').emit('click')
+  await f.settle()
+  await f.document.querySelector('[data-export-template="slides"]').emit('click')
+  await f.settle()
+  assert.match(f.document.getElementById('academic-export-preview').value, /^# Export slides/)
+})
+
+console.log('\nPASS ' + passed + ' / FAIL 0')

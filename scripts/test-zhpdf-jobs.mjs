@@ -272,3 +272,65 @@ test('进程重启后接续已持久化生成阶段', async () => {
   assert.equal(done.id, 'zj-restart')
   assert.equal(await fs.readFile(store.paperFile('restart', 'paper-zh.pdf'), 'utf8'), 'complete-pdf')
 })
+
+test('jobs.clear 同步清除产物、zhpdf*.job.json 与内存记录，运行及终态写盘中拒绝清理', { timeout: 10000 }, async () => {
+  await paper('clear-job', { body1: { zh: '一段正文。' }, 't:title1': { zh: '引言' } })
+  let enteredDone, releaseDone
+  const writingDone = new Promise(resolve => { enteredDone = resolve })
+  const heldDone = new Promise(resolve => { releaseDone = resolve })
+  const { zhpdf, translation } = manager()
+  const jobs = createZhPdfJobManager({ store: {
+    ...store,
+    async writeJsonAtomic(file, value) {
+      if (file === store.paperFile('clear-job', 'zhpdf.job.json') && value.status === 'done') {
+        enteredDone()
+        await heldDone
+      }
+      return store.writeJsonAtomic(file, value)
+    },
+  }, doc, zhpdf, translateJobs: translation })
+  await jobs.prepare('clear-job')
+  await writingDone
+  const done = await waitFor(jobs, 'clear-job', value => value.status === 'done')
+  assert.equal(done.status, 'done')
+  assert.equal((await zhpdf.status('clear-job')).exists, true)
+
+  try {
+    await assert.rejects(() => jobs.clear('clear-job'), /正在运行/)
+    assert.equal(JSON.parse(await fs.readFile(store.paperFile('clear-job', 'zhpdf.job.json'), 'utf8')).status, 'running')
+    assert.equal(await fs.readFile(store.paperFile('clear-job', 'paper-zh.pdf'), 'utf8'), 'complete-pdf')
+  } finally {
+    releaseDone()
+  }
+  const idleDeadline = Date.now() + 5000
+  while (true) {
+    try {
+      await jobs.withIdle('clear-job', async () => {})
+      break
+    } catch (error) {
+      if (!/正在运行/.test(error.message) || Date.now() >= idleDeadline) throw error
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+  }
+  assert.equal(JSON.parse(await fs.readFile(store.paperFile('clear-job', 'zhpdf.job.json'), 'utf8')).status, 'done')
+  await jobs.clear('clear-job')
+  assert.equal((await zhpdf.status('clear-job')).exists, false)
+  assert.equal(await jobs.status('clear-job'), null)
+  await assert.rejects(fs.stat(store.paperFile('clear-job', 'zhpdf.job.json')), { code: 'ENOENT' })
+  // 新建管理器实例也不应读到残留任务记录
+  assert.equal(await manager().jobs.status('clear-job'), null)
+
+  // 运行中任务调用 clear 应被 withIdle 拒绝
+  await paper('clear-busy')
+  let releaseBusy
+  const gateBusy = new Promise(resolve => { releaseBusy = resolve })
+  const busyMgr = manager(makeAi({ gate: gateBusy }))
+  try {
+    await busyMgr.jobs.prepare('clear-busy')
+    await waitFor(busyMgr.jobs, 'clear-busy', value => value.phase === 'translating')
+    await assert.rejects(() => busyMgr.jobs.clear('clear-busy'), /正在运行/)
+  } finally {
+    releaseBusy()
+    await busyMgr.jobs.pause('clear-busy').catch(() => {})
+  }
+})
