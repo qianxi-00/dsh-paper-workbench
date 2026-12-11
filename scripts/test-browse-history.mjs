@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 import test, { after } from 'node:test'
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pb-history-'))
@@ -56,6 +57,58 @@ test('历史最多200条，删除清空保留其它界面状态', async () => {
   assert.deepEqual((await createApi()['history.list']({})).items, [])
   assert.equal((await api['ui.get']()).state.page, 7)
 })
+
+// A write must never normalize an unreadable previous state into an empty library.
+for (const fault of ['EIO', 'invalid JSON']) {
+  for (const method of ['ui.set', 'history.record', 'history.remove', 'history.clear']) {
+    test(method + ' rejects ' + fault + ' before replacing UI bytes and can retry', async (t) => {
+      const file = path.join(root, 'ui.json')
+      await api['history.clear']()
+      await api['history.record']({ item: paper })
+      await api['history.record']({ item: { title: 'Second', doi: '10.1234/second' } })
+      await api['ui.set']({ state: { page: 7, readerAi: { onlyZh: true }, dark: 2, nativeChat: { activeConv: 'c-history-demo' } } })
+      const original = await fs.readFile(file)
+      const before = (await api['ui.get']()).state
+      const args = method === 'ui.set' ? { state: { page: 9 } }
+        : method === 'history.record' ? { item: { title: 'Third', doi: '10.1234/third' } }
+          : { id: before.browseHistory[0].id }
+      const readFile = fs.readFile
+      const broken = Buffer.from('{"page":')
+      if (fault === 'invalid JSON') await fs.writeFile(file, broken)
+      else t.mock.method(fs, 'readFile', async (target, ...options) => {
+        if (String(target) === file) throw Object.assign(new Error('synthetic UI read unavailable'), { code: 'EIO' })
+        return readFile(target, ...options)
+      })
+      try {
+        // Read-only startup still degrades, while every mutation must reject.
+        assert.deepEqual((await api['history.list']()).items, [])
+        assert.equal((await api['ui.get']()).state.nativeChat.activeConv, null)
+        await assert.rejects(createApi()[method](args), fault === 'EIO' ? { code: 'EIO' } : SyntaxError)
+        assert.deepEqual(await readFile(file), fault === 'EIO' ? original : broken, 'failed mutation preserves exact bytes')
+      } finally {
+        t.mock.restoreAll()
+        if (fault === 'invalid JSON') await fs.writeFile(file, original)
+      }
+      assert.deepEqual((await api['ui.get']()).state, before, 'same process reads old state after fault clears')
+      const coldRead = () => {
+        const child = spawnSync(process.execPath, ['--input-type=module', '-e',
+          `import {createApi} from ${JSON.stringify(new URL('../lib/index.js', import.meta.url).href)};console.log(JSON.stringify((await createApi()['ui.get']()).state))`],
+        { env: { ...process.env, DSH_PAPER_WORKBENCH_DATA: root }, encoding: 'utf8', windowsHide: true, timeout: 15000 })
+        assert.equal(child.status, 0, child.stderr || child.error?.message)
+        return JSON.parse(child.stdout)
+      }
+      assert.deepEqual(coldRead(), before, 'new process reads old history, session and preferences')
+      await api[method](args)
+      const afterRetry = (await api['ui.get']()).state
+      assert.equal(afterRetry.page, method === 'ui.set' ? 9 : 7)
+      assert.equal(afterRetry.browseHistory.length, { 'ui.set': 2, 'history.record': 3, 'history.remove': 1, 'history.clear': 0 }[method])
+      assert.deepEqual(afterRetry.readerAi, { onlyZh: true })
+      assert.equal(afterRetry.dark, 2)
+      assert.equal(afterRetry.nativeChat.activeConv, 'c-history-demo')
+      assert.deepEqual(coldRead(), afterRetry, 'retry is durable in another process')
+    })
+  }
+}
 
 test('历史按任一可信标识合并，补全书目字段并保留最近访问时间', () => {
   const newest = '2026-11-19T10:00:00.000Z'

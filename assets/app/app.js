@@ -11786,7 +11786,9 @@ async function bootInner() {
   render()
   // 面板关掉再打开等于重开页面：把上次看到哪儿、停在哪个页签还原回去。
   // 本地一份（同端口刷新快）+ 服务端一份（桌面端重启换端口也不丢），取较新的。
-  const session = pickSession(loadSession(), await loadSessionRemote())
+  const remoteSession = await loadSessionRemote()
+  const session = pickSession(loadSession(), remoteSession)
+  const useRemotePrefs = session === remoteSession
   if (session && typeof session === 'object') {
     state.onlineNavCollapsed = session.onlineNavCollapsed === true
     let localHasLayout = false
@@ -11802,7 +11804,7 @@ async function bootInner() {
       /* 隐私模式下忽略 */
     }
     let appliedRemotePrefs = false
-    if (!localHasLayout && session.layout && typeof session.layout === 'object') {
+    if ((useRemotePrefs || !localHasLayout) && session.layout && typeof session.layout === 'object') {
       state.layout = {
         side: clampNumber(session.layout.side, LAYOUT_LIMITS.side.min, LAYOUT_LIMITS.side.max, state.layout.side),
         outline: clampNumber(session.layout.outline, LAYOUT_LIMITS.outline.min, LAYOUT_LIMITS.outline.max, state.layout.outline),
@@ -11813,11 +11815,11 @@ async function bootInner() {
       }
       appliedRemotePrefs = true
     }
-    if (!localHasTree && Array.isArray(session.expanded)) {
+    if ((useRemotePrefs || !localHasTree) && Array.isArray(session.expanded)) {
       state.expanded = new Set(session.expanded.filter((item) => typeof item === 'string'))
       appliedRemotePrefs = true
     }
-    if (!localHasAi && session.readerAi && typeof session.readerAi === 'object') {
+    if ((useRemotePrefs || !localHasAi) && session.readerAi && typeof session.readerAi === 'object') {
       state.ai = {
         translateOn: session.readerAi.translateOn === true,
         onlyZh: session.readerAi.onlyZh === true,
@@ -11826,12 +11828,23 @@ async function bootInner() {
       }
       appliedRemotePrefs = true
     }
-    if (!localHasDark && [0, 1, 2].includes(session.dark)) {
+    if ((useRemotePrefs || !localHasDark) && [0, 1, 2].includes(session.dark)) {
       state.dark = session.dark
       applyDark()
       appliedRemotePrefs = true
     }
-    if (appliedRemotePrefs) render()
+    if (appliedRemotePrefs) {
+      // The selected session also owns the dedicated caches used on the next boot.
+      try {
+        localStorage.setItem(LAYOUT_KEY, JSON.stringify(state.layout))
+        localStorage.setItem(TREE_KEY, JSON.stringify([...state.expanded]))
+        localStorage.setItem(AI_KEY, JSON.stringify(state.ai))
+        localStorage.setItem(DARK_KEY, String(state.dark))
+      } catch {
+        /* 隐私模式下忽略 */
+      }
+      render()
+    }
   }
   if (session && session.paperId && state.papers.some((paper) => paper.id === session.paperId)) {
     sessionRestoring = true
