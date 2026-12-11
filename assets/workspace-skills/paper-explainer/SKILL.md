@@ -36,7 +36,11 @@ description: Deeply explain any selected passage, section, equation, algorithm, 
 4. **联动周边 `Fig. / Table / Algorithm` 交叉印证与边界剖析**
    - 将文字机制与 `surroundingFigures` 中的架构图、伪代码行或实验主表一一对齐印证，并点明该设计在何种分布、规模或硬件前提下会退化或失效。
 
-5. **同源精确引用与研读笔记沉淀**
+5. **同源精确引用、证据分级与研读笔记沉淀**
+   - 关键论断必须显式标注证据等级：
+     - **`[R0 p.N]`**：论文原文直接证据（正文段落、公式、图表或实验表数值，附同源可点击链接 `[R0 p.N](/paper-workbench/app?paper=...)`）；
+     - **`[R1]`**：基于原文多段/跨章节内容进行的综合归纳、因果对比或补充跳步推导；
+     - **`[R2]`**：外部领域背景知识、合理工程外推或尚待验证的假设。
    - 回答与笔记中所有页码、段落、公式与图表引用一律保留同源可点击链接 `[p.N](/paper-workbench/app?paper=...)`（完整保留 `block`、`revision`、`section` 参数）。
    - 实质性章节/方法/选段讲解完成后，调用 `paper_notes(action="save_study_note", ...)` 参照 `studyNoteTemplate` 保存或合并更新结构化中文研读笔记（避免重复水贴）。
 
@@ -45,5 +49,5 @@ description: Deeply explain any selected passage, section, equation, algorithm, 
 - 全篇上下游坐标与设计直觉清晰；
 - 按焦点命中的公式 / 算法 / 实验 / 概念维度完成全要素深度拆解，无浮泛套话；
 - 至少结合并核实 1 项相关的 `Fig./Table/Algorithm` 或跨节公式上下文；
-- 所有页码与图表引用使用同源 `[p.N](/paper-workbench/app?paper=...)` 可点击链接；
+- 关键论断均已显式标注 `[R0 p.N]` / `[R1]` / `[R2]` 证据等级，所有页码与图表引用使用同源 `[p.N](/paper-workbench/app?paper=...)` 可点击链接；
 - 已将结构化中文研读笔记持久化写入工作台（用户明确要求仅简短口头追问时除外）。

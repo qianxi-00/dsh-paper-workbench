@@ -2,6 +2,22 @@
 
 本文件是并行开发的唯一接口约定。**谁写哪个文件**见 §7，越界改动一律回退。
 
+## 目录批量导入的扫描范围
+
+`library.importDir({ dir, recursive = true, topic?, storage? })` 保留目录校验、隐藏项和符号链接排除、路径/内容去重及每次最多 500 份 PDF 的保护。起点为第 0 层，递归最多进入 4 层子目录；`recursive: false` 只处理起点的普通 PDF 文件。
+
+返回 `{ dir, scanned, imported, skipped, scan }`。原有统计含义不变；`scan` 为 `{ recursive, maxDepth: 4, maxFiles: 500, complete, unscanned }`。`complete` 只表示请求范围内的扫描已完成，不表示每份 PDF 都入库；递归关闭时不因未访问子目录而置为 false，正常策略排除的隐藏项和符号链接也不算截断。
+
+`unscanned` 是 `{ path, reason }` 数组：`path` 相对于起点，`.` 表示起点；`reason` 为 `max-depth`（整个子树未访问）、`max-files`（该目录剩余文件/子树未处理）或 `read-error`（目录读取失败）。路径可能重叠，不是未扫描 PDF 清单，不提供未知的遗漏文件数。读取失败仍保留原有 `skipped` 诊断；达到 500 份但没有剩余扫描候选时，`complete` 仍为 true。原按钮以此显示扫描不完整和补导办法。
+
+## 数据库备份导入
+
+`db.import({ snapshot, mode = 'merge' })` 接收 `db.export` 的 `format: 'dsh-paper-workbench-db'`、`version: 1` 和按论文 ID 索引的 `papers`。整批论文及存在的内容字段在任何写入或清空前校验，错误包含论文 ID 和字段名；任一论文类型错误均拒绝整批导入。
+
+每篇论文必须是非 null、非数组对象；可省略内容字段。存在的 `translations` 及其存在的 `entries` 必须是非 null、非数组对象，`annotations`、`studyNotes` 必须是数组，`review` 必须是对象或 null（不接受数组）。条目自身继续遵守数据库记录校验和事务回滚。
+
+合法部分备份维持现行语义：`merge` 只合入提供的记录，省略字段、空集合及 null review 不删除旧内容；`replace` 替换该论文的四类内容，省略字段按空内容处理。因此显式 `{}`、`{ translations: {} }` 或全部空集合加 null review 均可清空目标论文；未列入 `papers` 的论文保持原状。
+
 ## 0. 共同约定
 
 - 纯 ESM，`import ... from './x.js'`；不新增任何 npm 依赖；不联网（测试除外）。
