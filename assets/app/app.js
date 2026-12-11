@@ -40,6 +40,20 @@ const state = {
   filter: '',
   picked: new Set(),
   categoryEditor: null,
+  classifyModal: {
+    open: false,
+    scope: 'unclassified',
+    mode: 'hybrid',
+    preferredText: '',
+    loading: false,
+    applying: false,
+    error: '',
+    llmError: '',
+    engine: '',
+    model: '',
+    existingTopics: [],
+    items: [],
+  },
   importDirReport: null,
   expanded: loadTree(), // 已展开的专题（默认空 = 全部收起）
   tempCollapsed: new Set(), // 搜索期间的临时收起，不写 localStorage
@@ -2516,6 +2530,7 @@ function renderModals() {
   if (state.convPicker.open) overlays.push(renderConvPicker())
   if (state.layoutReport) overlays.push(renderLayoutReport())
   if (state.categoryEditor) overlays.push(renderCategoryEditor())
+  if (state.classifyModal.open) overlays.push(renderClassifyModal())
   if (state.importDirReport) overlays.push(renderImportDirReport())
   if (state.citationsModal.open) overlays.push(renderCitationsModal())
   if (state.zhModal.open) overlays.push(renderZhPdfModal())
@@ -2594,6 +2609,7 @@ function renderSide() {
         h('button', { onclick: importFromDir, title: '批量导入本地 PDF；子目录最多扫描 4 层、每次最多 500 份，未扫描范围会在结果中说明' }, '批量导入目录'),
         h('button', { id: 'open-citations-modal', onclick: () => openCitationsModal('export'), title: '多格式引用导出与 BibTeX / RIS / Zotero 批量导入' }, '引用 / 导入导出'),
         h('button', { id: 'open-global-search', onclick: () => openGlobalSearch(), title: '跨论文检索全文、译文与研读笔记（FTS5 / BM25）' }, '全库检索'),
+        h('button', { id: 'open-auto-classify', onclick: () => openClassifyModal(), title: '规则 + AI 双层智能分类与标签整理（预览勾选后应用）' }, '✨ 智能分类'),
         h('button', { onclick: () => toggleOnline() }, state.tab === 'online' ? '返回阅读' : '在线检索'),
         state.picked.size > 0
           ? h('button', { class: 'primary', onclick: comparePicked, title: '让 agent 对比这些论文并写一篇方向综述' }, '对比综述 (' + state.picked.size + ')')
@@ -2756,6 +2772,324 @@ function renderCategoryEditor() {
       editor.error ? h('div', { class: 'error', role: 'alert' }, editor.error) : null,
       h('div', { class: 'row' }, h('button', { id: 'paper-category-save', class: 'primary', disabled: editor.busy, onclick: () => save(editor.value) }, editor.busy ? '保存中…' : '保存分类'),
         h('button', { id: 'paper-category-clear', disabled: editor.busy, onclick: () => save('') }, '移至未分类'))))
+}
+
+function openClassifyModal() {
+  const cm = state.classifyModal
+  const unclassifiedCount = state.papers.filter((p) => !Array.isArray(p.topics) || p.topics.length === 0).length
+  cm.open = true
+  cm.scope = state.picked.size > 0 ? 'selected' : unclassifiedCount > 0 ? 'unclassified' : 'all'
+  cm.mode = 'hybrid'
+  cm.error = ''
+  cm.llmError = ''
+  cm.engine = ''
+  cm.model = ''
+  cm.items = []
+  cm.loading = false
+  cm.applying = false
+  renderModals()
+  if (state.papers.length > 0) void runAutoClassify()
+}
+
+async function runAutoClassify() {
+  const cm = state.classifyModal
+  if (cm.loading || cm.applying) return
+  cm.loading = true
+  cm.error = ''
+  cm.llmError = ''
+  renderModals()
+  try {
+    const preferredTopics = String(cm.preferredText || '')
+      .split(/[,，;；\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const res = await rpc('library.classify.suggest', {
+      scope: cm.scope,
+      mode: cm.mode,
+      paperIds: cm.scope === 'selected' ? [...state.picked] : [],
+      preferredTopics,
+    })
+    cm.engine = String((res && res.engine) || cm.mode)
+    cm.model = String((res && res.model) || '')
+    cm.llmError = String((res && res.llmError) || '')
+    cm.existingTopics = Array.isArray(res && res.existingTopics) ? res.existingTopics : []
+    cm.items = (Array.isArray(res && res.items) ? res.items : []).map((it) => ({
+      id: it.id,
+      title: it.title || it.id,
+      currentTopic: (it.currentTopics && it.currentTopics[0]) || '',
+      topic: it.suggestedTopic || '',
+      tagsText: Array.isArray(it.suggestedTags) ? it.suggestedTags.join(', ') : '',
+      source: it.source || 'none',
+      confidence: it.confidence || 'none',
+      reason: it.reason || '',
+      selected: Boolean(it.suggestedTopic && it.changed),
+    }))
+  } catch (error) {
+    cm.error = error && error.message ? error.message : String(error)
+  } finally {
+    cm.loading = false
+    renderModals()
+  }
+}
+
+async function applyAutoClassify() {
+  const cm = state.classifyModal
+  if (cm.loading || cm.applying) return
+  const chosen = cm.items.filter((it) => it.selected)
+  if (chosen.length === 0) {
+    cm.error = '请至少勾选一篇要应用的论文'
+    renderModals()
+    return
+  }
+  cm.applying = true
+  cm.error = ''
+  renderModals()
+  let appliedOk = false
+  try {
+    const changes = chosen.map((it) => {
+      const topic = String(it.topic || '').trim()
+      const tags = String(it.tagsText || '')
+        .split(/[,，;；、]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+      return {
+        id: it.id,
+        topics: topic ? [topic] : [],
+        tags,
+      }
+    })
+    const res = await rpc('library.classify.apply', { changes })
+    for (const row of (res && res.updated) || []) {
+      const t = (row.topics && row.topics[0]) || '未分类'
+      state.expanded.add(t)
+    }
+    saveTree()
+    await loadLibrary()
+    cm.open = false
+    appliedOk = true
+    const count = Number(res && res.updatedCount) || changes.length
+    toast('已完成 ' + count + ' 篇论文的分类与标签更新')
+  } catch (error) {
+    cm.error = error && error.message ? error.message : String(error)
+  } finally {
+    cm.applying = false
+    if (appliedOk) render()
+    else renderModals()
+  }
+}
+
+function renderClassifyModal() {
+  const cm = state.classifyModal
+  const close = () => {
+    if (cm.applying) return
+    cm.open = false
+    renderModals()
+  }
+  const unclassifiedCount = state.papers.filter((p) => !Array.isArray(p.topics) || p.topics.length === 0).length
+  const pickedCount = state.picked.size
+  const selectedCount = cm.items.filter((it) => it.selected).length
+  const allSelected = cm.items.length > 0 && selectedCount === cm.items.length
+  const topicOptions = [
+    ...new Set([
+      ...state.papers.flatMap((p) => p.topics || []),
+      ...cm.items.map((it) => it.topic).filter(Boolean),
+    ]),
+  ].sort()
+  const engineLabel =
+    cm.engine === 'ai'
+      ? 'AI 智能' + (cm.model ? '（' + cm.model + '）' : '')
+      : cm.engine === 'hybrid'
+        ? 'AI + 规则混合'
+        : cm.engine === 'rule-fallback'
+          ? '规则兜底'
+          : cm.engine === 'rules'
+            ? '本地规则（零 Token）'
+            : ''
+
+  return h(
+    'div',
+    { class: 'overlay', onclick: (event) => { if (event.target === event.currentTarget) close() } },
+    h(
+      'div',
+      { class: 'modal classify-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '论文自动分类管理' },
+      h(
+        'div',
+        { class: 'modal-head' },
+        h('strong', {}, '✨ 论文自动分类管理'),
+        engineLabel ? h('span', { class: 'classify-engine-tag' }, engineLabel) : null,
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', onclick: close, disabled: cm.applying }, '关闭'),
+      ),
+      h(
+        'div',
+        { class: 'classify-controls' },
+        h(
+          'div',
+          { class: 'row' },
+          h('label', { for: 'classify-scope' }, '范围'),
+          h(
+            'select',
+            {
+              id: 'classify-scope',
+              disabled: cm.loading || cm.applying,
+              onchange: (e) => {
+                cm.scope = e.target.value
+                renderModals()
+              },
+            },
+            h('option', { value: 'unclassified', selected: cm.scope === 'unclassified' }, '仅未分类论文（' + unclassifiedCount + ' 篇）'),
+            pickedCount > 0 ? h('option', { value: 'selected', selected: cm.scope === 'selected' }, '已勾选论文（' + pickedCount + ' 篇）') : null,
+            h('option', { value: 'all', selected: cm.scope === 'all' }, '全库论文（' + state.papers.length + ' 篇）'),
+          ),
+          h('label', { for: 'classify-mode' }, '方式'),
+          h(
+            'select',
+            {
+              id: 'classify-mode',
+              disabled: cm.loading || cm.applying,
+              onchange: (e) => {
+                cm.mode = e.target.value
+                renderModals()
+              },
+            },
+            h('option', { value: 'hybrid', selected: cm.mode === 'hybrid' }, '规则 + AI 混合（推荐）'),
+            h('option', { value: 'rules', selected: cm.mode === 'rules' }, '仅本地规则（零 Token）'),
+          ),
+          h(
+            'button',
+            { id: 'classify-run-btn', type: 'button', class: 'primary', disabled: cm.loading || cm.applying, onclick: runAutoClassify },
+            cm.loading ? '分析中…' : '重新分析',
+          ),
+        ),
+        h(
+          'div',
+          { class: 'field' },
+          h('input', {
+            id: 'classify-preferred-input',
+            type: 'text',
+            placeholder: '可选：自定义期望分类目录（逗号分隔，如：LLM Agent, RAG, 多模态）；留空则优先复用现有分类',
+            value: cm.preferredText,
+            disabled: cm.loading || cm.applying,
+            oninput: (e) => {
+              cm.preferredText = e.target.value
+            },
+          }),
+        ),
+      ),
+      cm.llmError ? h('div', { class: 'hint classify-warn' }, '提示：' + cm.llmError) : null,
+      cm.error ? h('div', { class: 'error', role: 'alert' }, cm.error) : null,
+      h('datalist', { id: 'classify-topic-options' }, topicOptions.map((name) => h('option', { value: name }, name))),
+      cm.loading
+        ? h('div', { class: 'hint', style: { padding: '16px 4px' } }, '正在分析论文标题、摘要与已有分类体系…')
+        : cm.items.length === 0
+          ? h('div', { class: 'hint', style: { padding: '16px 4px' } }, cm.scope === 'unclassified' ? '当前没有未分类论文，可切换为「全库论文」重新整理。' : '没有符合范围的论文。')
+          : h(
+              'div',
+              { class: 'classify-list-wrap' },
+              h(
+                'div',
+                { class: 'classify-list-bar' },
+                h(
+                  'label',
+                  { class: 'row' },
+                  h('input', {
+                    id: 'classify-select-all',
+                    type: 'checkbox',
+                    checked: allSelected,
+                    onchange: (e) => {
+                      const next = Boolean(e.target.checked)
+                      for (const it of cm.items) it.selected = next
+                      renderModals()
+                    },
+                  }),
+                  h('span', {}, '全选（已选 ' + selectedCount + ' / ' + cm.items.length + ' 篇）'),
+                ),
+                h('span', { class: 'hint' }, '可直接修改每篇的建议分类或标签，确认后才会写库'),
+              ),
+              h(
+                'div',
+                { class: 'classify-list' },
+                cm.items.map((it) =>
+                  h(
+                    'div',
+                    { class: 'classify-item' + (it.selected ? ' is-selected' : ''), 'data-classify-row': it.id },
+                    h('input', {
+                      type: 'checkbox',
+                      checked: it.selected,
+                      disabled: cm.applying,
+                      onchange: (e) => {
+                        it.selected = Boolean(e.target.checked)
+                        renderModals()
+                      },
+                    }),
+                    h(
+                      'div',
+                      { class: 'classify-item-body' },
+                      h(
+                        'div',
+                        { class: 'classify-item-head' },
+                        h('span', { class: 'classify-item-title', title: it.title }, it.title),
+                        h(
+                          'span',
+                          { class: 'classify-badge ' + (it.source === 'ai' ? 'is-ai' : it.source === 'rule' ? 'is-rule' : 'is-none') },
+                          it.source === 'ai' ? 'AI' : it.source === 'rule' ? '规则' : '待定',
+                        ),
+                      ),
+                      h(
+                        'div',
+                        { class: 'classify-item-fields' },
+                        h('span', { class: 'classify-old' }, (it.currentTopic || '未分类') + ' →'),
+                        h('input', {
+                          type: 'text',
+                          class: 'classify-topic-input',
+                          'data-classify-topic': it.id,
+                          list: 'classify-topic-options',
+                          placeholder: '输入或选择分类',
+                          value: it.topic,
+                          disabled: cm.applying,
+                          oninput: (e) => {
+                            it.topic = e.target.value
+                            if (it.topic.trim()) it.selected = true
+                          },
+                        }),
+                        h('input', {
+                          type: 'text',
+                          class: 'classify-tags-input',
+                          'data-classify-tags': it.id,
+                          placeholder: '标签（逗号分隔）',
+                          value: it.tagsText,
+                          disabled: cm.applying,
+                          oninput: (e) => {
+                            it.tagsText = e.target.value
+                          },
+                        }),
+                      ),
+                      it.reason ? h('div', { class: 'classify-item-reason' }, it.reason) : null,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+      h(
+        'div',
+        { class: 'row classify-foot' },
+        h('span', { class: 'hint' }, '提示：可在「⚙ 设置 → 提示词与学科预设」中自定义 AI 自动分类规则。'),
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', onclick: close, disabled: cm.applying }, '取消'),
+        h(
+          'button',
+          {
+            id: 'classify-apply-btn',
+            type: 'button',
+            class: 'primary',
+            disabled: cm.loading || cm.applying || selectedCount === 0,
+            onclick: applyAutoClassify,
+          },
+          cm.applying ? '应用中…' : '应用已选（' + selectedCount + ' 篇）',
+        ),
+      ),
+    ),
+  )
 }
 
 function renderImportDirReport() {
@@ -5678,6 +6012,16 @@ const TRANSLATE_REVIEW_SLOTS = [
     ],
   },
   {
+    id: 'classify',
+    label: '论文自动分类（classify）',
+    protocolLocked: true,
+    fields: [
+      { key: 'system', label: '分类角色定位（system）', rows: 2, placeholder: '留空继承当前预设' },
+      { key: 'rules', label: '分类与打标签规则（rules）', rows: 3, placeholder: '留空继承当前预设' },
+      { key: 'appendInstructions', label: '补充指令（appendInstructions，可写个人固定分类体系）', rows: 2, placeholder: '例如：优先分成 Agent / RAG / 多模态 / 推理加速 四类' },
+    ],
+  },
+  {
     id: 'adhoc',
     label: '划词即时翻译（adhoc）',
     protocolLocked: false,
@@ -5731,6 +6075,7 @@ function emptyPromptsConfig() {
     translate: { system: '', rules: '', appendInstructions: '' },
     title: { system: '', rules: '', appendInstructions: '' },
     review: { system: '', rules: '', appendInstructions: '' },
+    classify: { system: '', rules: '', appendInstructions: '' },
     adhoc: { system: '', userTemplate: '', appendInstructions: '' },
     chat: { system: '', appendInstructions: '' },
     explain: { general: '', formula: '', algorithm: '', experiment: '', concept: '', noteTemplate: '', appendInstructions: '' },
@@ -5753,7 +6098,7 @@ function clonePromptsConfig(raw) {
           note: String(it.note || ''),
         }))
     : []
-  for (const group of ['translate', 'title', 'review', 'adhoc', 'chat', 'explain', 'quick']) {
+  for (const group of ['translate', 'title', 'review', 'classify', 'adhoc', 'chat', 'explain', 'quick']) {
     const g = src[group] && typeof src[group] === 'object' ? src[group] : {}
     for (const k of Object.keys(base[group])) {
       base[group][k] = typeof g[k] === 'string' ? g[k] : ''
