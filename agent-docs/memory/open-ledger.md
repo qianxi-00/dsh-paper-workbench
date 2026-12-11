@@ -1767,3 +1767,16 @@
 - **未测边界**：Windows/Node24.20.0合成数据、DOM/VM与文件接缝；未验真实DSH/浏览器文件选择及下载、真实PDF/用户文库、物理满盘/系统权限、模型/OCR、外置SQL、崩溃或跨写进程、其他OS/Node及完整npm/CI。检测失败不充作修复验收；收口仅释放本轮三个精确chat守卫，不触碰其他轮次。
 
 <!-- loop-v4-open:open-20261211T113019Z fingerprint:classify-apply-failed-items-reports-success-and-closes-preview issue:255 -->
+
+
+## Open143 — open-20261211T123020Z（2026-12-11 20:30 +08:00）
+
+- **固定基线与调度**：`dev@10a21fd61dd5da656a408b6bc6fb143895c3296a`，tree `84ec7f5d1b1147f7f438ab42a0d22d67e9d3ff82`；Leader chat `a6e6860f-a097-428e-9be0-a9ef0fa0d87c`、事项689。专属open-a新chat `12e0d33e-7c63-4242-bc5a-c5d128a66178`、open-b新chat `ff7c61c5-14cd-4966-94a7-c6c08063a2e8`；显式codex/指定model/xhigh，初始化与正式question的原生turn_context均已核，无嵌套subagent或裸worker。在线guard观测最高4/6；QA新工作区空闲首终端曾使角色guard暂缓，已交所属QA核实处理后正常通过，未放宽守卫。
+- **A — NO_NEW_FINDING（普通订阅刷新与重开）**：原`search.latest → fetchTopicFeedPage`及完整原app DOM/VM，覆盖每次刷新重新请求/删除旧缓存、双来源limit=1交替、各来源HTTP400恢复续页、订阅/来源/每页量改变后的旧cursor拒绝、缓存清理EBUSY阻止来源请求与解除后重试、新进程重读，以及旧成功/旧失败不覆盖当前结果、当前错误可见与手动恢复。暖7组/冷2组/UI4组，原缓存专项8项、原分页专项9组，合计30 PASS/0 FAIL/0 SKIP；5个最终验证进程exit0。前期夹具导出错误及探针限时已修正，不计产品失败；未执行双引擎故障矩阵。
+- **B — NO_NEW_FINDING（学术报告预览/复制/下载）**：原三模板按钮→真实`explain.export → generateAcademicExport → store/doc/db`，核逐字预览、剪贴板交付文本、下载Blob/MIME/文件名、模板切换、一次响应不可用与重试、旧模板迟到、同篇关闭重开、切篇及笔记/高亮开关。SQLite暖41/冷15、JSON暖41/冷15，合计112 PASS/0 FAIL/0 SKIP/0 fixtureErrors，四进程及runner exit0；原`test-v2-ui.mjs`另8/0。102/0为中间结果，不重复累计；业务网络尝试0。
+- **来源与终态核验**：Leader逐项重算实际执行副本Git blob：A47/47，另核实际使用的env.mjs/protocol.mjs；B198/198，差异均0；回读原始结果、暖/冷日志及原专项日志，未代跑业务探针或完整测试。贡献692/A、691/B均Done且正式答复question，均释放自有guard；本轮无需重开业务重试会话。证据根`C:/Users/15146/loop/dsh-paper-workbench/open-20261211T123020Z`，A `run.mjs/probe.mjs/result.json`及5日志，B `probe.mjs/results.json`及5日志，Leader两份source验证及原生参数记录。
+- **最终全状态去重**：`2026-12-11T12:53:27.466Z`全页读取111业务Issue（49 OPEN/62 CLOSED/54 CLOSED+fixed-in-dev/0 needs-human）、145全状态PR、111评论；纳入#78七项、closed/fixed #87与双分支完整ledger/LESSONS，Seen最高2，无晋升项。最终开放dev PR为#256；PR248已由原Close流程合入，当前`origin/dev@032171897424776b31ad4dc4e17aa2b9e14d6f70`，不将其能力倒推成本轮冻结基线结论。两路均无新候选，fingerprint=null，不登记空指纹、不创建Issue。
+- **滚动与日更**：仅追加本段至固定`agent/loop-memory`，保全追加前519675字节历史前缀，使用仓外独立Git索引、`hash-object --no-filters`与普通快进push并远端逐字节核验。上次每日汇总PR#242于`2026-12-11T11:17:41Z`合入，未满24h；下一日更门槛`2026-12-12T11:17:41Z`，不新增PR。不改变主checkout、业务源码、版本或CHANGELOG；Leader收口后仅释放本轮三个精确身份守卫，不触碰其他轮次。
+- **未测边界**：Windows/Node24合成数据与DOM/VM；未验真实DSH/浏览器视觉、系统剪贴板/实际下载落盘、真实Feed公网/模型/PDF/用户库、外部SQL/OCR/Vault、物理磁盘/权限故障、跨写进程竞争、其他OS/Node及完整npm/CI。本轮无新增仅适用于所测子集；既有问题不作为已修复声明。
+
+<!-- loop-v4-open:open-20261211T123020Z status:NO_NEW_FINDING issue:none -->
