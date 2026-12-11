@@ -132,6 +132,7 @@ async function worker(root, engine, scenario, phase) {
             let completed = false
             queued.push(reload.addPaper({ id: 'restore-parallel', title: 'queued add' }).then(value => { completed = true; return value }))
             queued.push(reload.listPapers())
+            queued.push(reload.listTrash())
             await new Promise(resolve => setImmediate(resolve))
             assert.equal(completed, false, 'module reload shares the serial index queue')
           }
@@ -181,10 +182,11 @@ async function worker(root, engine, scenario, phase) {
         }
       } finally { Object.assign(fs, originals) }
       if (scenario === 'normal') {
-        const [added, listed] = await Promise.all(queued)
+        const [added, listed, trash] = await Promise.all(queued)
         assert.equal(added.meta.id, 'restore-parallel')
         assert.ok(listed.some(item => item.id === id))
         assert.ok(listed.some(item => item.id === 'restore-parallel'))
+        assert.equal(trash.some(item => item.name === saved.name), false)
         // A rejected same-ID restore leaves an independent trash directory. Purging it
         // must not delete the successfully restored paper's translations or study notes.
         await api['trash.purge']({ name: path.basename(conflict.trashed) })
