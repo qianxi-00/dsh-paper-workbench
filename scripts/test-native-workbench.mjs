@@ -283,6 +283,7 @@ await check('registered Workbench mounts the exact retained native SessionProvid
     assert.ok(provider)
     assert.equal(provider.props.session, f.references[0].reference)
     assert.equal(f.references[0].options.source, 'controllerOperation')
+    assert.equal(f.references[0].options.facets?.conversation, true)
     assert.equal(f.calls.some(call => /session\.ask|chat\./.test(call.method)), false)
   })
 })
