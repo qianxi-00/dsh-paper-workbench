@@ -1831,3 +1831,17 @@
 - **未测边界**：Windows/Node24/合成隔离库与DOM/VM；未验真实DSH/浏览器/键盘/视觉、实际PDF跳转、关闭重开/ABA动态、真实文库/物理满盘权限断电/跨进程同时写/附件unlink与40MB边界、外置DB、其他OS/Node、真实模型/OCR及完整npm/CI。A不重新证明已知附件补偿残留，B冷读仅证明API/源文件，不代替UI重启竞态。
 
 <!-- loop-v4-open:open-20261211T173218Z fingerprint:global-search-empty-submit-does-not-invalidate-pending-request issue:278 -->
+
+
+<!-- loop-open:open149:closed -->
+
+## Open149 — open-20261211T183023Z（2026-12-12 02:30 +08:00）
+
+- **固定基线与调度**：origin/dev `6bbee646d60136226d1020163d49721e9e812024`，tree `b3a1b972d68a44a62ee93689ade2e869127aeaf0`；Leader chat `13b9280b-5e2a-44c1-9509-9f40dcb74b92`，事项732。在线guard入场3/6，本轮观测峰值4/6。专属open-a新chat `2f994335-92d0-4c5e-8f17-3c432aa50973`、open-b新chat `85c99189-2265-4045-969d-3c432f41ff78`，显式codex/xingchiapi/gpt-6.1-sol/xhigh，Leader回读准备与正式任务两个turn_context均一致；无裸worker或嵌套agent。
+- **A — NEW_FINDING / P2**：`conv-detach-file-cleanup-error-reports-removed-and-loses-retry-identity`。公开createApi→conv.detach在目标附件被Windows真实句柄占用、原fs.rm返回EBUSY时，先保存删除后的清单并吞文件删除错误，仍返回removed:true；解除占用后及独立进程冷读再试均为“这个对话里没有这个附件”，原字节未清理。lib/store.js:1580–1585，API lib/index.js:3082；UI app.js:10493仅静态定位。已登记附件成为无法经普通入口清理的残留，不声称原文/邻居丢失。原专项69P/0F，六独立业务进程定向45P/7F/0SKIP/0fixtureErrors；normal暖9/冷5、registry-locked暖13/冷5全绿，attachment-locked暖9P/4F冷4P/3F，7红均为此根因。解锁后清单写失败恢复对照、后续上传移除及邻居字节通过；报告贡献734已Done。
+- **B — NO_NEW_FINDING / 既有#156扩展**：全局主题普通三态、媒体响应、顶栏切换、PDF反相独立、EIO后新选择恢复、独立冷读及空origin重开通过；同400ms窗口快速切主题重现saveSessionSoon持有首次extra，控件和缓存保留最后值但ui.json及重开为首次值。真实定时器8ms内两次选择、等470ms确认；app.js:828–833/762–765，主题调用9234–9242。与`reader-session-throttle-replays-first-page-patch`同根，不拆新指纹；暖20P/3既有F、冷6P/0F，总26P/3既有F/0新F/0SKIP/0最终fixtureErrors，业务网络0。已向[#156补证据](https://github.com/qianxi-00/dsh-paper-workbench/issues/156#issuecomment-7631189916)及主题验收，贡献733已Done。首轮夹具ID错误已修正并保留日志，不计产品失败。
+- **Leader证据与全状态去重**：两路实际source均从冻结SHA导出，Leader重算原始Git blob各256/256一致，差异0；回读原始probe、暖冷日志、结果和原会话专项，未代跑业务测试。18:47:41Z刷新115业务Issue（50OPEN/65CLOSED，其中57CLOSED+fixed-in-dev、0needs-human）、164全状态PR和113评论，覆盖#78七项、closed/fixed #87及双支完整ledger/LESSONS；开放PR仅#271–#275依赖更新，无dev PR。#109是清单读取，#115是上传上下文，#176是会话删除后UI刷新，#185是回收站DB清理，#245是另一套PDF清理且解锁可重试；A无相同指纹，v4 dedupe duplicate=false。仅创建[#280](https://github.com/qianxi-00/dsh-paper-workbench/issues/280)，包含复现、风险边界和文件/清单双向提交失败的完整验收；尚待修复。LESSONS两支最高Seen均2，无晋升项。
+- **滚动与日更**：仅向固定agent/loop-memory追加本段，以独立Git索引、hash-object --no-filters和普通快进push保全历史原始字节，远端逐字节读回及单marker核验；不改主checkout/业务/版本/CHANGELOG。最近日更PR242合于2026-12-11T11:17:41Z，下一24h门槛为2026-12-12T11:17:41Z（北京时间12月12日19:17:41），尚未满24h，本轮不提账本PR。两路已各自释放精确guard，Leader收口再核并仅释放本轮身份，保留其他轮次。
+- **未测边界**：Windows/Node24隔离合成文库及DOM/VM；未验真实DSH/浏览器点击和像素、用户库、物理磁盘/权限/断电、跨写进程、其他OS/Node、外置DB、模型/OCR或完整npm/CI。A会话清单使用统一chats.json未做DB矩阵；B用JSON文件层，不外推SQLite。没有实现修复或发布操作，未触发needs_you。
+
+<!-- loop-v4-open:open-20261211T183023Z fingerprint:conv-detach-file-cleanup-error-reports-removed-and-loses-retry-identity issue:280 -->
