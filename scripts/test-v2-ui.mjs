@@ -550,4 +550,60 @@ await check('对照页与原文页来回切换保留各自上次滚动位置，�
   assert.equal(f.pb.state.pageScrollTop, 0)
 })
 
+await check('智能分类弹窗：生成规则+AI建议、支持逐篇编辑与勾选后批量落库并刷新侧栏', async () => {
+  const appliedBatches = []
+  let papersState = [
+    { id: 'paper-a', title: 'Attention Paper', pageCount: 6, status: 'reading', topics: [], tags: [] },
+    { id: 'paper-b', title: 'Graph RAG Paper', pageCount: 4, status: 'unread', topics: [], tags: [] },
+  ]
+  const f = await createFixture({
+    'library.list': async () => ({ items: structuredClone(papersState), topics: [] }),
+    'library.classify.suggest': async ({ scope, mode }) => ({
+      scope,
+      mode,
+      engine: 'hybrid',
+      model: 'mock/test',
+      llmError: '',
+      total: 2,
+      matched: 2,
+      existingTopics: [],
+      items: [
+        { id: 'paper-a', title: 'Attention Paper', currentTopics: [], currentTags: [], suggestedTopic: 'LLM 与智能体', suggestedTags: ['Transformer'], source: 'ai', confidence: 'high', reason: '核心架构论文', changed: true },
+        { id: 'paper-b', title: 'Graph RAG Paper', currentTopics: [], currentTags: [], suggestedTopic: '检索增强生成 (RAG)', suggestedTags: ['GraphRAG'], source: 'rule', confidence: 'high', reason: '命中 GraphRAG', changed: true },
+      ],
+    }),
+    'library.classify.apply': async ({ changes }) => {
+      appliedBatches.push(changes)
+      for (const ch of changes) {
+        const p = papersState.find((x) => x.id === ch.id)
+        if (p) {
+          p.topics = ch.topics || []
+          p.tags = ch.tags || []
+        }
+      }
+      return { updatedCount: changes.length, updated: changes.map((c) => ({ id: c.id, topics: c.topics, tags: c.tags })), skipped: [], failed: [], topics: [] }
+    },
+  })
+  await f.document.getElementById('open-auto-classify').emit('click')
+  await f.settle()
+  const modalRoot = f.document.getElementById('pb-modal-root')
+  assert.equal(modalRoot.hidden, false)
+  assert.match(modalRoot.textContent, /论文自动分类管理/)
+  assert.match(modalRoot.textContent, /AI \+ 规则混合/)
+  // 手动改第一篇的建议分类，并取消勾选第二篇
+  const topicInputA = modalRoot.querySelector('[data-classify-topic="paper-a"]')
+  assert.ok(topicInputA)
+  topicInputA.value = '自定义大模型架构'
+  await topicInputA.emit('input')
+  const rowBCheck = modalRoot.querySelector('[data-classify-row="paper-b"] input[type="checkbox"]')
+  assert.ok(rowBCheck)
+  rowBCheck.checked = false
+  await rowBCheck.emit('change')
+  await f.document.getElementById('classify-apply-btn').emit('click')
+  await f.settle()
+  assert.equal(appliedBatches.length, 1)
+  assert.deepEqual(appliedBatches[0], [{ id: 'paper-a', topics: ['自定义大模型架构'], tags: ['Transformer'] }])
+  assert.match(f.document.querySelector('.tree').textContent, /自定义大模型架构/)
+})
+
 console.log('\nPASS ' + passed + ' / FAIL 0')
