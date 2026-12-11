@@ -1780,3 +1780,15 @@
 - **未测边界**：Windows/Node24合成数据与DOM/VM；未验真实DSH/浏览器视觉、系统剪贴板/实际下载落盘、真实Feed公网/模型/PDF/用户库、外部SQL/OCR/Vault、物理磁盘/权限故障、跨写进程竞争、其他OS/Node及完整npm/CI。本轮无新增仅适用于所测子集；既有问题不作为已修复声明。
 
 <!-- loop-v4-open:open-20261211T123020Z status:NO_NEW_FINDING issue:none -->
+
+## Open144 — open-20261211T133000Z（2026-12-11 21:30 +08:00）
+
+- **固定基线与专属调度**：`dev@f79525f2678b503efc790bab63a2116b1b057c65`，tree `9eae353749ebf4659a067df188b28f7f7da912b0`；Leader chat `902c702e-0d5c-4fd2-9be9-5bfebdc54d9b`、事项695。open-a新chat `4c8d08f8-0c22-42cb-8146-25409ce3c730`、open-b新chat `c15f0472-02da-4777-b189-9f7c4293b30b`；显式codex/指定model/xhigh，正式回合原生turn_context均核为xingchiapi/gpt-6.1-sol/xhigh，无嵌套代理或裸worker。在线guard观测最高5/6；临时预留已释放。
+- **A — NEW_FINDING / P2**：fingerprint `store-catalog-recovery-meta-read-error-publishes-incomplete-index`。文库index缺失的显式恢复前置下，既有A的meta一次EIO/EACCES被降为null，正常更新B成功却将仅B的目录落盘，暖/独立冷进程持续遗漏A；A的meta摘要、详情及辅助哨兵保持。原API专项77P/8F/0SKIP/0fixtureErrors，15业务进程；EIO/EACCES各13P/4F且一次读取错误，三个正常/拒绝对照共51P/0F；原citations专项另9P/0F。区别#103写失败分叉、#243新入库孤立身份、#233派生RAG索引及#109/#126消费者。不推断读取错误造成index缺失，也未证明源PDF或真实笔记删除。
+- **B — NEW_FINDING / P2**：fingerprint `citation-graph-modal-reopen-reuses-data-from-previous-depth`。完整原app将深度改2跳后请求中关闭，成功回包在关闭态丢弃，重开只按paperId复用旧1跳data；控件2跳/图2节点/error空，反复重开不请求，手动刷新恢复3节点。真实API独立冷读在UI恢复前已取完整3节点缓存，来源调用0。warm10P/5F、cold2P/0F，共12P/5F/0SKIP/0fixtureErrors；普通1跳、正常2跳、切回及手动恢复对照通过。区别#235后端失败缓存缺边及#223/#229身份错配；节点上限同根路径未动态验。
+- **证据与交付核验**：Leader逐项重算执行副本raw Git blob：A43/43、B252/252一致，0差异；回读探针接缝、源行、暖/冷JSON、原始日志，未代跑业务测试。两路贡献事项698/A、696/B均Done并正式reply，精确自有guard已释放。证据根`C:/Users/15146/loop/dsh-paper-workbench/open-20261211T133000Z`；A为open-a/probe.mjs、results.json、probe.log、baseline-citations.log，B为open-b/probe.mjs、final.json、cold.json、probe.log；Leader另存来源核验、原生参数和最终去重JSON。13红断言仅表示缺陷检出；B两次早期等待夹具偏差单列，未计产品失败。
+- **全状态去重与唯一建单**：`2026-12-11T13:48:44.040Z`全页111业务Issue（49OPEN/62CLOSED/54CLOSED+fixed-in-dev/0needs-human）、145全状态PR、111评论，开放PR0；核#78七项、closed/fixed #87及双支完整ledger/LESSONS，Seen最高2，无晋升项。两枚指纹GitHub/双支记录/本地状态均无同根登记；仅创建合并Issue [#257](https://github.com/qianxi-00/dsh-paper-workbench/issues/257)，正文逐字回读一致，v4两指纹均duplicate=false并指向257。本轮未进入修复，既有单不改判。
+- **滚动与日更**：仅向固定`agent/loop-memory`追加本段，独立Git索引与`hash-object --no-filters`保全历史原始字节，普通快进push并远端逐字核验。上次每日汇总PR#242于`2026-12-11T11:17:41Z`合入，下一门槛`2026-12-12T11:17:41Z`，未满24h不建日更PR。不改变主checkout、业务源码、版本或CHANGELOG；Leader收口释放本轮精确身份守卫，不触碰其他轮次。
+- **未测边界**：Windows/Node24合成数据、DOM/VM及临时库；未验真实DSH/浏览器视觉、实时OpenAlex、用户PDF/真实笔记/文库、物理磁盘/权限错误、跨进程并发、外置数据库、其他OS/Node或完整npm/CI。业务网络尝试0；报告中的来源请求使用离线夹具。
+
+<!-- loop-v4-open:open-20261211T133000Z fingerprint:store-catalog-recovery-meta-read-error-publishes-incomplete-index fingerprint:citation-graph-modal-reopen-reuses-data-from-previous-depth issue:257 -->
