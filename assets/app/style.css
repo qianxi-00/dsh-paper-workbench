@@ -536,6 +536,14 @@ button.ai-chip:hover:not(:disabled) {
   contain-intrinsic-size: auto 96px;
   transition: background 0.14s ease, box-shadow 0.14s ease;
 }
+/* 悬停或聚焦时解除 content-visibility: auto 隐含的 paint containment，避免负偏移的 .para-tools 胶囊被裁切 */
+.para:hover,
+.para:focus-within,
+.para-row:hover,
+.para-row:focus-within {
+  content-visibility: visible;
+  z-index: 4;
+}
 .para:hover { background: color-mix(in srgb, var(--bg-soft) 72%, transparent); }
 .para-orig {
   font-family: var(--serif-en);
@@ -560,13 +568,13 @@ button.ai-chip:hover:not(:disabled) {
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.14s ease;
   z-index: 2;
 }
 .para:hover .para-tools,
 .para:focus-within .para-tools {
   opacity: 1;
   pointer-events: auto;
+  transition: opacity 0.12s ease;
 }
 .para-tool-btn {
   border: 0;
@@ -2526,4 +2534,153 @@ body.pdf-dark .ann-insert-chip { background: rgba(91, 33, 182, 0.32); color: #dd
   font-size: 10.5px;
   pointer-events: none;
   user-select: none;
+}
+
+/* ---------------- 论文自动分类管理弹窗 ---------------- */
+.classify-modal {
+  width: min(820px, 94vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.classify-engine-tag {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft, rgba(59, 130, 246, 0.12));
+  color: var(--accent, #2563eb);
+}
+.classify-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.classify-controls .row {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.classify-controls select {
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-raised);
+  color: var(--text);
+  font-size: 12px;
+}
+.classify-warn {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--text);
+  font-size: 12px;
+}
+.classify-list-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.classify-list-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.classify-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  max-height: 46vh;
+  padding-right: 4px;
+}
+.classify-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+}
+.classify-item.is-selected {
+  border-color: var(--accent, #2563eb);
+}
+.classify-item-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.classify-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.classify-item-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+.classify-badge {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.classify-badge.is-ai {
+  background: rgba(37, 99, 235, 0.14);
+  color: #2563eb;
+}
+.classify-badge.is-rule {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+.classify-badge.is-none {
+  background: var(--border);
+  color: var(--muted);
+}
+.classify-item-fields {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.classify-old {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.classify-topic-input {
+  width: 180px;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+}
+.classify-tags-input {
+  flex: 1 1 180px;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+}
+.classify-item-reason {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.classify-foot {
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
 }

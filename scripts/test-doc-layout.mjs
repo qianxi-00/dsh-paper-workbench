@@ -162,7 +162,7 @@ try {
     assert.equal((await docModule.getDoc(id)).built, false)
   })
   await check('figures use published layout instead of a prior PDF cache', async () => {
-    await store.writeJsonAtomic(store.paperFile(id, 'figures.json'), { version: 1, source, figures: [{ index: 9, page: 1 }] })
+    await store.writeJsonAtomic(store.paperFile(id, 'figures.json'), { version: figuresModule.FIGURES_VERSION, source, figures: [{ index: 9, page: 1 }] })
     const figures = await figuresModule.listFigures(id)
     assert.deepEqual(figures.map(f => f.kind), ['figure', 'table'])
     assert.deepEqual(figures.map(f => f.attachOrder), [2, 6])
