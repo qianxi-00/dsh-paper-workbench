@@ -1754,3 +1754,16 @@
 - **最终去重与建单**：Leader刷新110张全状态Issue（48 OPEN、62 CLOSED、54 CLOSED+fixed-in-dev、0 needs-human），开放PR #242/#248；纳入#78七项、#87及dev/agent-loop-memory完整ledger/LESSONS，Seen最高2。无新候选、fingerprint=null，不登记占位指纹，不创建Issue；NO_NEW_FINDING仅适用于所测子集，既有单不作已修复声明。
 - **滚动与日更**：仅追加本段到`agent/loop-memory`，保全追加前511949字节历史前缀；上次日更PR #173于`2026-12-10T02:44:21Z`合入、已逾24h，继续复用PR #242/事项648，不重复建PR。追加前head `b400a8178832f7cbbed89ad04cce1d486c353de2`已6/6成功，但本条产生新head后必须重核精确CI、独立QA与merge-lock，旧head结果不得继承；本Open不合入dev。
 - **未测边界**：真实DSH/浏览器视觉交互、用户文库/PDF、真实外部PG/MySQL、OS物理I/O故障、崩溃与跨写进程竞争、其他OS/Node、模型/付费服务及完整npm/CI均未验。未改业务源码、版本号或CHANGELOG；两路自有guard已释放，Leader收口后仅释放本轮身份，不触碰其他轮次。
+
+## Open142 — open-20261211T113019Z（2026-12-11 19:30 +08:00）
+
+- **固定基线与调度**：`dev@10a21fd61dd5da656a408b6bc6fb143895c3296a`，tree `84ec7f5d1b1147f7f438ab42a0d22d67e9d3ff82`；Leader chat `787c5dd4-2d73-482a-8f61-28fec7861070`、事项684。专属 open-a 新chat `df405fac-698d-4fa4-b46b-4479ba48b4a2`、open-b 新chat `f8d08fe0-8413-4757-bdad-3158d8591a63`，显式 codex/xingchiapi/gpt-6.1-sol/xhigh；初始化与正式question原生turn_context均核验，无嵌套subagent/worker。在线guard观测最高3/6，临时预留已换绑精确chat。
+- **A — NEW_FINDING / P2**：fingerprint `classify-apply-failed-items-reports-success-and-closes-preview` → [#255](https://github.com/qianxi-00/dsh-paper-workbench/issues/255)。原智能分类按钮→原API/classifier/store，对两篇meta.json首次rename定向合成ENOSPC，真实恢复及冷读正确；全部失败API `updatedCount=0/failed=2`，UI仍“已完成2篇”并关闭预览；部分失败 `updatedCount=1/failed=1`，UI不披露失败且丢失重试上下文。`app.js:2861,2868,2870–2871`忽略failed，并用`Number(updatedCount)||changes.length`把0改成总数；`classify.js:791,794,811`已返回真实逐篇结果。区别#103存储分叉、#131设置、#218高亮、#179旧列表；#254为功能PR，无该失败验收。
+- **A证据与验收**：最终71 PASS/5 FAIL/0 SKIP/0 fixtureErrors；正常25/0、全失败23/3、部分失败23/2，3暖+3独立冷进程；原`test-v2-ui.mjs`另8/0。失败是当前缺陷检出，未修复。须准确显示成功/失败/跳过及0计数，披露失败ID/原因并可仅重试失败项，保留成功篇及邻篇。首轮未等boot及缺同SHA CSS的准备错误已更正、未计产品失败；无已保存数据删除证据。
+- **B — NO_NEW_FINDING（仅设置备份往返）**：原齿轮/导出/导入事件→真实db.export/import→SQLite/JSON；导出四类内容一致，`studyNotes:null`输入被拒绝且零写入，合法merge更新目标内容并保留邻篇，原按钮再下载与独立冷读一致。每引擎暖19/0、冷11/0，合计60 PASS/0 FAIL/0 SKIP/0 fixtureErrors，四进程及wrapper exit0，业务网络0。初跑file URL路径/清理名及把合法updatedAt变更当内容差异的夹具错误已更正，不计产品失败；不外推其他备份与宿主场景均安全。
+- **独立来源与回邮**：Leader对实际执行归档逐项重算Git blob：A180/180、B251/251与固定SHA相符，0差异；回读原始结果、暖/冷日志和正式回合参数证据。贡献686/A、685/B均Done且正式答复问题，均释放自有guard；Leader未代跑业务探针或完整测试。证据根`C:/Users/15146/loop/dsh-paper-workbench/open-20261211T113019Z`，A `open-a/probe.mjs/results.json/run-f4bb948e66/`，B `open-b/run.mjs/results.json/runs/verified/`，独立来源核验`leader-source-verification.json`。
+- **最终全状态去重与建单**：`2026-12-11T11:48:58Z`刷新110业务Issue（48 OPEN/62 CLOSED/54 CLOSED+fixed-in-dev/0 needs-human）、144全状态PR及111评论，开放dev PR仅#248；核#78七项、closed/fixed #87及相关单，双分支完整ledger/LESSONS。精确指纹均无命中，`v4 dedupe`首登记duplicate=false，仅创建#255并读回OPEN+bug与完整验收。建单后再次dedupe只返回同轮既有REPORTED/issue=null，不覆盖原登记；唯一Issue关联以GitHub#255及本账本为准，不再建单。两支LESSONS最高Seen=2，无晋升项。
+- **滚动与日更**：追加前远端`agent/loop-memory@10a21fd61dd5da656a408b6bc6fb143895c3296a`；以原始Buffer保留515289字节历史前缀，仅追加本段并普通快进push，再远端逐字节核验。上次每日汇总PR#242于`2026-12-11T11:17:41Z`合入dev，未满24h，本轮不提汇总PR；下一日更门槛`2026-12-12T11:17:41Z`。不改主checkout、业务源码、版本或CHANGELOG。
+- **未测边界**：Windows/Node24.20.0合成数据、DOM/VM与文件接缝；未验真实DSH/浏览器文件选择及下载、真实PDF/用户文库、物理满盘/系统权限、模型/OCR、外置SQL、崩溃或跨写进程、其他OS/Node及完整npm/CI。检测失败不充作修复验收；收口仅释放本轮三个精确chat守卫，不触碰其他轮次。
+
+<!-- loop-v4-open:open-20261211T113019Z fingerprint:classify-apply-failed-items-reports-success-and-closes-preview issue:255 -->
