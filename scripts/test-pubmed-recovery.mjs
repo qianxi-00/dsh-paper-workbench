@@ -11,9 +11,19 @@ import { mock } from 'node:test'
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pb-pubmed-recovery-'))
 process.env.DSH_PAPER_WORKBENCH_DATA = root
 const { createApi } = await import('../lib/index.js')
+const { registerTools } = await import('../lib/tools.js')
 const { setConfig } = await import('../lib/store.js')
 await setConfig({ network: { mode: 'direct' } })
 const api = createApi()
+const registered = new Map()
+registerTools({ tools: { register(tool) { registered.set(tool.name, tool); return () => registered.delete(tool.name) } } }, api)
+const tool = registered.get('paper_search_online')
+async function toolPage(request) {
+  const result = await tool.execute(request)
+  const rendered = tool.output.render(request, result)
+  assert.equal(rendered[0].text, result.text)
+  return { ...JSON.parse(rendered[0].text), isError: result.isError }
+}
 let reply
 let calls = []
 let passed = 0
@@ -172,6 +182,104 @@ try {
     assert.deepEqual(items.filter(item => item.source === 'pubmed').map(item => item.pmid), ids)
     assert.equal(last.nextCursor, null)
     assert.deepEqual(last.partialErrors, [])
+  })
+  for (const stage of ['search', 'summary']) await check('registered tool discloses complete ' + stage + ' failure, bounded retries and recovery', async () => {
+    reply = stage === 'search'
+      ? () => ({ esearchresult: { ERROR: 'tool upstream unavailable' } })
+      : url => pubmed(url, { fault: { error: 'tool upstream unavailable' } })
+    assert.equal(tool.parameters.properties.cursor.type, 'string')
+    const first = await toolPage(args)
+    recoverable(first)
+    assert.equal(first.isError, true)
+    assert.deepEqual(first.items, [])
+    assert.match(first.warnings.join(' '), /tool upstream unavailable/)
+    assert.match(first.partialErrors[0].message, /tool upstream unavailable/)
+    const again = await toolPage({ ...args, cursor: first.nextCursor })
+    assert.equal(again.isError, true)
+    assert.equal(again.nextCursor, first.nextCursor)
+    assert.equal(calls.length, stage === 'search' ? 2 : 4)
+    reply = url => pubmed(url)
+    const next = await toolPage({ ...args, cursor: again.nextCursor })
+    const last = await toolPage({ ...args, cursor: next.nextCursor })
+    assert.equal(next.isError, false)
+    assert.equal(last.isError, false)
+    assert.deepEqual([...next.items, ...last.items].map(item => item.title), ids.map(id => 'PubMed paper ' + id))
+    assert.deepEqual(last.warnings, [])
+    assert.deepEqual(last.partialErrors, [])
+    assert.equal(last.hasMore, false)
+    assert.equal(last.nextCursor, null)
+    assert.deepEqual(searchCalls(), [0, 0, 0, 2])
+  })
+  await check('registered tool keeps successful source results during persistent partial failure', async () => {
+    let broken = true
+    reply = url => {
+      if (url.hostname === 'eutils.ncbi.nlm.nih.gov') return pubmed(url, { fault: broken ? { error: 'partial tool failure' } : null })
+      if (url.hostname === 'export.arxiv.org') return '<feed xmlns="http://www.w3.org/2005/Atom"><totalResults>0</totalResults></feed>'
+      if (url.hostname === 'api.openalex.org') return { meta: { count: 0 }, results: [] }
+      if (url.hostname === 'api.crossref.org') return { message: { 'total-results': 1, items: [{ DOI: '10.1234/tool', title: ['Tool Crossref paper'] }] } }
+      if (url.hostname === 'api.semanticscholar.org') return { total: 0, data: [] }
+      throw new Error('Unexpected provider ' + url)
+    }
+    const request = { ...args, source: 'all', limit: 10 }
+    const first = await toolPage(request)
+    recoverable(first)
+    assert.equal(first.isError, false)
+    assert.deepEqual(first.items.map(item => item.title), ['Tool Crossref paper'])
+    assert.match(first.warnings.join(' '), /partial tool failure/)
+    for (const source of ['arxiv', 'openalex', 'crossref', 'semanticscholar']) assert.equal(state(first)[source].done, true)
+    const before = calls.length
+    const again = await toolPage({ ...request, cursor: first.nextCursor })
+    assert.equal(again.nextCursor, first.nextCursor)
+    assert.equal(again.partialErrors[0].source, 'pubmed')
+    assert.deepEqual(again.items, [])
+    assert.equal(calls.length - before, 2)
+    broken = false
+    const next = await toolPage({ ...request, cursor: again.nextCursor })
+    const last = await toolPage({ ...request, cursor: next.nextCursor })
+    const titles = [...first.items, ...next.items, ...last.items].map(item => item.title)
+    assert.equal(titles.length, 5)
+    assert.equal(new Set(titles).size, 5)
+    assert.equal(last.nextCursor, null)
+    assert.deepEqual(last.partialErrors, [])
+    assert.ok(calls.slice(before).every(url => url.hostname === 'eutils.ncbi.nlm.nih.gov'))
+  })
+  await check('registered tool retries later pages without reissuing successful pages', async () => {
+    reply = url => pubmed(url)
+    const first = await toolPage(args)
+    reply = url => pubmed(url, { fault: { error: 'later tool failure' }, faultId: '3' })
+    const failed = await toolPage({ ...args, cursor: first.nextCursor })
+    assert.equal(failed.isError, true)
+    assert.equal(state(failed).pubmed.position, 2)
+    assert.match(failed.warnings.join(' '), /later tool failure/)
+    reply = url => pubmed(url)
+    const last = await toolPage({ ...args, cursor: failed.nextCursor })
+    assert.deepEqual([...first.items, ...last.items].map(item => item.title), ids.map(id => 'PubMed paper ' + id))
+    assert.deepEqual(searchCalls(), [0, 2, 2])
+    assert.equal(last.nextCursor, null)
+  })
+  await check('registered tool treats legal empty and short terminal pages as success', async () => {
+    for (const total of [0, 1, 3]) {
+      reply = url => pubmed(url, { total })
+      const first = await toolPage(args)
+      const last = total > 2 ? await toolPage({ ...args, cursor: first.nextCursor }) : first
+      assert.equal(last.isError, false)
+      assert.equal(last.hasMore, false)
+      assert.equal(last.nextCursor, null)
+      assert.deepEqual(last.warnings, [])
+      assert.deepEqual(last.partialErrors, [])
+      assert.equal(first.items.length + (last === first ? 0 : last.items.length), total)
+    }
+  })
+  await check('registered tool preserves cursor validation before any request', async () => {
+    reply = () => ({ esearchresult: { ERROR: 'retry tool' } })
+    const first = await toolPage(args)
+    const before = calls.length
+    for (const patch of [{ query: 'other' }, { source: 'all' }, { limit: 3 }]) {
+      const result = await tool.execute({ ...args, ...patch, cursor: first.nextCursor })
+      assert.equal(result.isError, true)
+      assert.match(tool.output.render({}, result)[0].text, /游标/)
+    }
+    assert.equal(calls.length, before)
   })
 } finally {
   mock.restoreAll()
