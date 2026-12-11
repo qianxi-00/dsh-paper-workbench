@@ -293,3 +293,10 @@
 - **Seen**：1（2026-12-06 #46；`scripts/test-native-workbench.mjs`）
 - **现象**：main 的 children 声明成功后，合法扩展抢先占用 native single 槽位；第二次注册失败进入 catch，但 main 仍在当前 effect 内，再注册同 key 的阅读器 fallback 又抛异常。宿主 caller-owned effect 会在卸载时回收，不应据此推断卸载泄漏。
 - **规避做法**：在 catch 中幂等释放已完成的 main 注册，再注册无 children 的阅读器；缺少 SessionProvider 时也显示原始挂载失败诊断，不能被泛化能力提示覆盖。回归使用固定 SHA/哈希的官方 SlotCore，由声明订阅自然占位，并模拟官方 register/inject 的调用方 effect 所有权；覆盖正常原生装配、旧宿主拒绝 children、冲突降级以及重复卸载后的 main/native 零残留。官方核心与轻量 React/DOM 接缝通过不等于真实 DSH UI 验收。
+
+### L-PR244：两步检索以源页为恢复单元，不能把业务错误或归一化少条当末页
+- **Seen**：1（2026-12-11 PR #244 返工，独立 QA667；`scripts/test-pubmed-recovery.mjs`）
+- **现象**：PubMed ESearch HTTP 200 的 `ERROR/error` 被当合法空页；ESummary 单 UID 错误被解析器丢弃后，以可展示条数判末页，既丢失败 UID 又截断后续页。
+- **规避做法**：在检索边界识别业务错误与缺失 UID 摘要；本源整页成功才发布结果并推进，失败沿共享来源错误契约保留当前位置和告警。分页按原始 UID 数判断，合法空页/少条末页正常终止，合法无标题记录不阻断后续页。持续故障每次调用仅尝试当前页，恢复后不重发先前成功页；永久故障仍明确告警，保留调用方重试选择，不用静默跳过换取终止。
+- **验证**：经真实 `createApi → search.online → proxyFetch`，仅替换 HTTPS 传输，覆盖大小写业务错误、重复失败、后续页恢复、全量无漏无重、合法末页、游标绑定及五源独立推进。传输夹具不等于真实 NCBI 长期稳定性验证；本条与归档读取、原生槽位根因分别编号。
+- **同任务工具边界返工（不重复累计 Seen）**：API 告警与恢复游标到达工具时不能被论文数组投影丢弃；工具保留分页信封、公开 cursor 参数，并区分来源失败与合法空页。注册入口执行及 output.render 回归覆盖完整/部分/持续失败、明确重试、其他源独立推进、后续页无漏无重和合法末页；未改 QA 探针保留修前失败证据。同步 dev 时同时保留分类与 PubMed 回归入口及双方教训，不沿用旧 tuple 的 CI/QA。
