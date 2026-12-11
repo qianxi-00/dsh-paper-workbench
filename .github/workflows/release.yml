@@ -34,6 +34,10 @@ on:
         description: 'Explicit unused canary number (canary phase only)'
         required: false
         type: string
+      recovery:
+        description: 'Optional canonical proof binding one failed close receipt to this new trusted controller'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -47,6 +51,7 @@ env:
   RELEASE_CANDIDATE: ${{ inputs.candidate }}
   RELEASE_QA_RUN: ${{ inputs.qa_run }}
   RELEASE_CANARY_NUMBER: ${{ inputs.canary_number }}
+  RELEASE_RECOVERY: ${{ inputs.recovery }}
 
 concurrency:
   group: immutable-release-candidate
@@ -78,6 +83,10 @@ jobs:
           if ($env:RELEASE_CANDIDATE) { $markerArgs += @('--candidate',$env:RELEASE_CANDIDATE) }
           if ($env:RELEASE_QA_RUN) { $markerArgs += @('--qa-run',$env:RELEASE_QA_RUN) }
           if ($env:RELEASE_CANARY_NUMBER) { $markerArgs += @('--canary-number',$env:RELEASE_CANARY_NUMBER) }
+          if ($env:RELEASE_RECOVERY) {
+            [System.IO.File]::WriteAllText((Join-Path $PWD 'close-recovery.json'), $env:RELEASE_RECOVERY, [System.Text.UTF8Encoding]::new($false))
+            $markerArgs += @('--recovery','close-recovery.json')
+          }
           & node @markerArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4

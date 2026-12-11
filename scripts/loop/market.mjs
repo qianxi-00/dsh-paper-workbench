@@ -13,6 +13,124 @@ export const AWESOME_FORK = 'qianxi-00/awesome-dsh-plugin'
 export const AWESOME_YAML_PATH = 'data/plugins/qianxi-00__dsh-paper-workbench.yml'
 export const BRUCE_STAR_THRESHOLD = 5
 
+export const MARKET_DESCRIPTIONS = Object.freeze({
+  zh: '零依赖 DSH 科研论文工作台：常驻毫秒级 PDF 双语对照、1–100 并发持久翻译、120k 自适应深度精讲、规则+AI 自动分类、全局暗黑主题、可配置提示词/术语表、多源学术/知网检索、双语 PDF 与 Obsidian 同步；默认本地零遥测。',
+  en: 'Zero-dependency DSH academic paper workbench: resident millisecond PDF bilingual reader, 1–100 concurrent persistent translation, 120k-context deep explanation, rule+AI auto-classification, global dark theme, configurable prompts/glossary, multi-source academic search (arXiv/OpenAlex/Crossref/PubMed/CNKI), bilingual PDF export, and Obsidian sync. Local-first with zero telemetry.',
+})
+
+export const TARGET_MARKETS = Object.freeze([
+  Object.freeze({
+    id: 'awesome-dsh-plugin',
+    name: 'Awesome DSH Plugin',
+    site: 'https://awesome-dsh-plugin.com/p/qianxi-00/dsh-paper-workbench/',
+    indexUrl: 'https://awesome-dsh-plugin.com/index.json',
+    repo: AWESOME_UPSTREAM,
+    submission: 'yaml-pr',
+    upstream: null,
+    record: 'https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/17123',
+    notes: 'Primary community registry; updated via fork YAML PR on Minor/Major releases.',
+  }),
+  Object.freeze({
+    id: 'dshmarket',
+    name: 'DSH Market',
+    site: 'https://dshmarket.com',
+    indexUrl: 'https://dshmarket.com/index.json',
+    repo: 'dsh-market/dsh-market',
+    submission: 'mirror',
+    upstream: 'awesome-dsh-plugin',
+    record: 'https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/17123',
+    notes: 'Mirrors Awesome DSH Plugin catalog data and site builds.',
+  }),
+  Object.freeze({
+    id: 'dsh-plugin-catalog',
+    name: 'jsDelivr DSH Plugin Catalog',
+    site: 'https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/',
+    indexUrl: 'https://cdn.jsdelivr.net/npm/dsh-plugin-catalog/index.json',
+    repo: AWESOME_UPSTREAM,
+    submission: 'mirror',
+    upstream: 'awesome-dsh-plugin',
+    record: null,
+    notes: 'CDN mirror of the community Format 1 plugin catalog.',
+  }),
+  Object.freeze({
+    id: 'dshopen',
+    name: 'DSH Open Market (开放市场)',
+    site: 'https://dshopen.org',
+    indexUrl: 'https://dshopen.org/index.json',
+    repo: 'polang233/dsh-plugin-index',
+    submission: 'npm-latest',
+    upstream: 'npm',
+    record: 'https://github.com/polang233/dsh-plugin-index/issues/552',
+    notes: 'Approved source follows npm latest; maintainer-reviews bind per exact version.',
+  }),
+  Object.freeze({
+    id: 'dsh-plugin-scout',
+    name: 'DSH Plugin Scout',
+    site: 'https://fegnze.github.io/dsh-plugin-scout/',
+    indexUrl: 'https://fegnze.github.io/dsh-plugin-scout/index.json',
+    repo: 'fegnze/dsh-plugin-scout',
+    submission: 'engines-semver-scan',
+    upstream: 'npm',
+    record: 'https://github.com/fegnze/dsh-plugin-scout/issues/1',
+    notes: 'Filters by valid engines.dsh semver range (>=0.2.0-rc.2 declared in package.json).',
+  }),
+  Object.freeze({
+    id: 'bruce',
+    name: 'Awesome DSH Plugin Pro (Bruce)',
+    site: 'https://bruc3van.com/dsh-plugins/',
+    indexUrl: 'https://bruc3van.com/dsh-plugins/index.json',
+    repo: 'bruc3van/awesome-dsh-plugin-pro',
+    submission: 'packages-mapping-pr',
+    upstream: 'npm',
+    record: 'https://github.com/bruc3van/awesome-dsh-plugin-pro/issues/174',
+    notes: 'Approved in data/approved.json; packages.json mapping gated by >=5 stars and 90-day push.',
+  }),
+  Object.freeze({
+    id: 'dshget',
+    name: 'DSH Get',
+    site: 'https://dshget.com/plugins/qianxi-00/dsh-paper-workbench',
+    indexUrl: null,
+    repo: null,
+    submission: 'mirror',
+    upstream: 'awesome-dsh-plugin',
+    record: null,
+    notes: 'Auto-synced downstream directory from Awesome DSH Plugin.',
+  }),
+  Object.freeze({
+    id: 'dshhub',
+    name: 'DSH Hub',
+    site: 'https://dshhub.org/zh-CN/plugins/qianxi-00/dsh-paper-workbench/',
+    indexUrl: null,
+    repo: 'coderPerseus/dsh-hub',
+    submission: 'auto-crawl',
+    upstream: 'github',
+    record: null,
+    notes: 'Automated catalog pipeline crawling GitHub repositories and releases.',
+  }),
+  Object.freeze({
+    id: 'findharness',
+    name: 'FindHarness',
+    site: 'https://findharness.com/plugins/qianxi-00-dsh-paper-workbench',
+    indexUrl: null,
+    repo: null,
+    submission: 'auto-crawl',
+    upstream: 'github',
+    record: null,
+    notes: 'Mirrors GitHub README and links directly to GitHub install targets.',
+  }),
+  Object.freeze({
+    id: 'dpharness',
+    name: 'DPharness',
+    site: 'https://dpharness.com',
+    indexUrl: 'https://dpharness.com/api/plugins?q=dsh-paper-workbench&take=100',
+    repo: null,
+    submission: 'directory-listing',
+    upstream: 'github',
+    record: null,
+    notes: 'Community plugin directory; track listing status after formal releases.',
+  }),
+])
+
 export function parseSemver(version) {
   const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(String(version || '').replace(/^v/, ''))
   need(m, `Invalid semver version: ${version}`)
@@ -26,7 +144,56 @@ export function shouldSubmitMarketPr(version, { forcePatch = false } = {}) {
   return { eligible: true, version: v.normalized, kind: v.minor === 0 && v.patch === 0 ? 'major' : v.patch === 0 ? 'minor' : 'patch' }
 }
 
-export function patchAwesomeYaml(yamlText, { version }) {
+function patchBilingualDescription(yamlText, descriptions) {
+  if (!descriptions || (typeof descriptions.zh !== 'string' && typeof descriptions.en !== 'string')) {
+    return { text: yamlText, touched: 0 }
+  }
+  const eol = yamlText.includes('\r\n') ? '\r\n' : '\n'
+  const lines = yamlText.split(/\r?\n/)
+  let inDesc = false
+  let descIndent = -1
+  let touched = 0
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (!inDesc) {
+      const m = /^(\s*)description:\s*$/.exec(line)
+      if (m) {
+        inDesc = true
+        descIndent = m[1].length
+      }
+      continue
+    }
+    if (line.trim() === '' || /^\s*#/.test(line)) continue
+    const indent = (/^(\s*)/.exec(line)?.[1] || '').length
+    if (indent <= descIndent) {
+      inDesc = false
+      descIndent = -1
+      continue
+    }
+    const fieldMatch = /^(\s*)(zh|en):(\s*)(.*)$/.exec(line)
+    if (!fieldMatch) continue
+    const lang = fieldMatch[2]
+    const nextVal = descriptions[lang]
+    if (typeof nextVal !== 'string' || !nextVal.trim()) continue
+    const rest = fieldMatch[4].trim()
+    // If the existing value is a YAML block scalar (| or >), skip its indented continuation lines cleanly.
+    if (/^[|>][+-]?\d*$/.test(rest)) {
+      let endIdx = i + 1
+      while (endIdx < lines.length) {
+        const nextLine = lines[endIdx]
+        if (nextLine.trim() !== '' && (/^(\s*)/.exec(nextLine)?.[1] || '').length <= indent) break
+        endIdx++
+      }
+      lines.splice(i, endIdx - i, `${fieldMatch[1]}${lang}: ${JSON.stringify(nextVal.trim())}`)
+    } else {
+      lines[i] = `${fieldMatch[1]}${lang}: ${JSON.stringify(nextVal.trim())}`
+    }
+    touched++
+  }
+  return { text: lines.join(eol), touched }
+}
+
+export function patchAwesomeYaml(yamlText, { version, description = MARKET_DESCRIPTIONS, updateDescription = true }) {
   const v = parseSemver(version).normalized
   const tarballUrl = `https://github.com/${REPO}/releases/download/v${v}/dsh-paper-workbench-${v}.tgz`
   let updated = yamlText
@@ -39,8 +206,17 @@ export function patchAwesomeYaml(yamlText, { version }) {
     updated = updated.replace(/https:\/\/github\.com\/qianxi-00\/dsh-paper-workbench\/releases\/download\/v[^\s"']+\.tgz/g, tarballUrl)
     touched++
   }
+  let descriptionUpdated = false
+  if (updateDescription && description) {
+    const descResult = patchBilingualDescription(updated, description)
+    if (descResult.touched > 0) {
+      descriptionUpdated = descResult.text !== updated
+      updated = descResult.text
+      touched += descResult.touched
+    }
+  }
   need(touched > 0, 'Awesome YAML did not match expected version or tarball pattern')
-  return { updated, changed: updated !== yamlText, tarballUrl, version: v }
+  return { updated, changed: updated !== yamlText, tarballUrl, version: v, descriptionUpdated }
 }
 
 export function buildCompareUrl({ forkOwner = 'qianxi-00', branch }) {
