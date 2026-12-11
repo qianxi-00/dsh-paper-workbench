@@ -355,13 +355,15 @@ export function comparePayloads(stable, canary) {
   return { equal: true, businessDigest: digest(a), fileCount: Object.keys(a).length, allowedMetadata: ['package.json.version'] }
 }
 
-function sanitizeNpmText(text, token) {
+export function sanitizeNpmText(text, tokens) {
   let s = String(text || '')
-  if (typeof token === 'string' && token.length >= 6) s = s.replaceAll(token, '[REDACTED]')
+  for (const token of (Array.isArray(tokens) ? tokens : [tokens]).filter(t => typeof t === 'string' && t).sort((a, b) => b.length - a.length)) s = s.replaceAll(token, '[REDACTED]')
   return s
     .replace(/(?<![A-Za-z0-9_])npm_[A-Za-z0-9_=-]+/g, '[REDACTED]')
     .replace(/(?<![A-Za-z0-9_])gh[pousr]_[A-Za-z0-9_]+/g, '[REDACTED]')
-    .replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^\s/@]+@)/g, '$1[REDACTED]@')
+    // Try each scheme-character run once; unanchored retries on long plain text are quadratic.
+    // Keep a non-letter prefix so matching after digits/+.- retains the original redaction.
+    .replace(/(?<![A-Za-z0-9+.-])([0-9+.-]*[A-Za-z][A-Za-z0-9+.-]*:\/\/)([^\s/@]+@)/g, '$1[REDACTED]@')
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [REDACTED]')
     .replace(/\b(Authorization)\s*:\s*[^\r\n,;]+/gi, '$1: [REDACTED]')
     .replace(/\b(_authToken|_auth|NODE_AUTH_TOKEN|NPM_TOKEN|GH_TOKEN|GITHUB_TOKEN|authToken|access_token|password|passwd|secret|token)"?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi, '$1=[REDACTED]')
