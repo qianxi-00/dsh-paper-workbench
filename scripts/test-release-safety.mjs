@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, exist
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 
 // Native named lists declare their count; each row has a stable native ID.
 const nativeList = (field, rows) => ({ total_count: rows.length, [field]: rows.map((row, i) => ({ id: i + 1, ...row })) })
@@ -33,6 +33,36 @@ function run(bin, args, cwd, env = {}) {
   const result = spawnSync(bin, args, { cwd, env: { ...process.env, ...env }, encoding: 'utf8', timeout: 30000 })
   if (result.error) throw result.error
   return { ...result, output: result.stdout + result.stderr }
+}
+function runAsync(bin, args, cwd, env = {}) {
+  return new Promise((resolve, reject) => {
+    let stdout = ''
+    let stderr = ''
+    const child = spawn(bin, args, { cwd, env: { ...process.env, ...env }, windowsHide: true })
+    const timer = setTimeout(() => { try { child.kill() } catch {} }, 30000)
+    child.stdout?.setEncoding('utf8')
+    child.stderr?.setEncoding('utf8')
+    child.stdout?.on('data', chunk => { stdout += chunk })
+    child.stderr?.on('data', chunk => { stderr += chunk })
+    child.on('error', err => { clearTimeout(timer); reject(err) })
+    child.on('close', status => { clearTimeout(timer); resolve({ status, stdout, stderr, output: stdout + stderr }) })
+  })
+}
+async function checkAsyncPool(items, concurrency = 4) {
+  let idx = 0
+  const results = new Array(items.length)
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (idx < items.length) {
+      const i = idx++
+      const { name, fn } = items[i]
+      try { await fn(); results[i] = { ok: true, name } }
+      catch (error) { results[i] = { ok: false, name, error } }
+    }
+  }))
+  for (const r of results) {
+    if (r.ok) { passed++; console.log(`PASS ${r.name}`) }
+    else { failed++; console.error(`FAIL ${r.name}: ${r.error.message}`) }
+  }
 }
 function executable(file, text) { writeFileSync(file, text); chmodSync(file, 0o755) }
 function stub(bin, name, source) {
@@ -73,19 +103,19 @@ function unchanged(f) {
     assert.equal(readFileSync(path.join(f.home, dest, 'keep.txt'), 'utf8'), '旧版本必须保留')
   }
 }
-function install(kind, f, { version = 'v1.2.3', mode = 'ok', profile = 'desktop' } = {}) {
+async function installAsync(kind, f, { version = 'v1.2.3', mode = 'ok', profile = 'desktop' } = {}) {
   const env = { ...f.env, PB_MODE: mode }
   if (kind === 'bash') {
     const args = [path.join(root, 'scripts/install.sh'), '--dsh-home', slash(f.home), '--profile', profile, '--skip-py-install', ...(version ? ['--version', version] : [])]
-    return run(bash, ['-c', `export PATH=${quote(shellPath(f.bin))}:$PATH; [ "$(command -v curl)" = ${quote(shellPath(path.join(f.bin, 'curl')))} ] || exit 97; exec bash "$@"`, 'fixture', ...args], root, env)
+    return runAsync(bash, ['-c', `export PATH=${quote(shellPath(f.bin))}:$PATH; [ "$(command -v curl)" = ${quote(shellPath(path.join(f.bin, 'curl')))} ] || exit 97; exec bash "$@"`, 'fixture', ...args], root, env)
   }
   const wrapper = path.join(f.dir, 'invoke.ps1')
   writeFileSync(wrapper, `$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)\nfunction Invoke-RestMethod { @{tag_name='v1.2.3'} }\nfunction Invoke-WebRequest { param($Uri,$OutFile,$Headers,[switch]$UseBasicParsing,$TimeoutSec) Add-Content -LiteralPath $env:PB_LOG -Value $Uri; if ($env:PB_MODE -eq 'missing' -and $Uri -notlike '*/heads/main') { throw 'fixture download unavailable' }; Copy-Item -LiteralPath $env:PB_FIXTURE -Destination $OutFile }\nfunction dsh { Add-Content -LiteralPath $env:PB_LOG -Value 'DSH CLI SHOULD NOT RUN'; $global:LASTEXITCODE=0 }\n& ${psQuote(path.join(root, 'scripts/install.ps1'))} -DshHome ${psQuote(f.home)} -Profile ${profile} -SkipPyInstall ${version ? `-Version ${psQuote(version)}` : ''}\nexit $LASTEXITCODE\n`)
-  return run(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', wrapper], root, env)
+  return runAsync(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', wrapper], root, env)
 }
 
 // Public Bash CLI: local substitutes stop downloads and staging even on RED.
-function argumentCase(name, args, expectedStatus, expectedOutput = null) {
+async function argumentCaseAsync(name, args, expectedStatus, expectedOutput = null) {
   const dir = mkdtempSync(path.join(temp, 'arguments-'))
   const bin = path.join(dir, 'bin')
   const home = path.join(dir, 'user')
@@ -119,7 +149,7 @@ function argumentCase(name, args, expectedStatus, expectedOutput = null) {
   }
   const before = [snapshot(home), snapshot(explicitHome), snapshot(stage)]
   const argv = args.map(arg => arg.replace('<home>', explicitHome))
-  const res = run(bash, ['-c', `export PATH=${quote(shellPath(bin))}:$PATH; for command in curl wget dsh tar mktemp node python python3; do [ "$(command -v "$command")" = ${quote(shellPath(bin))}/"$command" ] || exit 97; done; exec bash ${quote(path.join(root, 'scripts/install.sh'))} "$@"`, 'installer-test', ...argv], root, {
+  const res = await runAsync(bash, ['-c', `export PATH=${quote(shellPath(bin))}:$PATH; for command in curl wget dsh tar mktemp node python python3; do [ "$(command -v "$command")" = ${quote(shellPath(bin))}/"$command" ] || exit 97; done; exec bash ${quote(path.join(root, 'scripts/install.sh'))} "$@"`, 'installer-test', ...argv], root, {
     HOME: home, USERPROFILE: home, DSH_HOME: dshHome, TMPDIR: shellPath(stage), PB_LOG: log,
   })
   const commands = existsSync(log) ? readFileSync(log, 'utf8').trim().split(/\r?\n/).filter(Boolean) : []
@@ -139,53 +169,70 @@ function argumentCase(name, args, expectedStatus, expectedOutput = null) {
 }
 
 try {
+  const installerChecks = []
   for (const option of ['--profile', '--version', '--dsh-home']) {
     for (const args of [[option], ...['--dry-run', '--skip-py-install', '--help', '-h', '--version', '--profile', '--dsh-home', '', '--unknown'].map(next => [option, next])]) {
-      check(`Bash rejects missing value: ${JSON.stringify(args)}`, () => argumentCase('missing-value', args, 2))
+      installerChecks.push({ name: `Bash rejects missing value: ${JSON.stringify(args)}`, fn: () => argumentCaseAsync('missing-value', args, 2) })
     }
   }
   for (const profile of ['auto', 'desktop', 'web']) {
-    check(`Bash valid ${profile} dry-run preserves homes`, () => argumentCase(profile, ['--profile', profile, '--dry-run', '--version', 'v1.2.3'], 0, `Target Profile : ${profile === 'auto' ? 'desktop' : profile}`))
+    installerChecks.push({ name: `Bash valid ${profile} dry-run preserves homes`, fn: () => argumentCaseAsync(profile, ['--profile', profile, '--dry-run', '--version', 'v1.2.3'], 0, `Target Profile : ${profile === 'auto' ? 'desktop' : profile}`) })
   }
-  check('Bash explicit DSH_HOME and dry-run before valued flags', () => argumentCase('explicit-home', ['--dry-run', '--dsh-home', '<home>', '--profile', 'web', '--version', 'v1.2.3', '--skip-py-install'], 0, 'explicit dsh'))
-  check('Bash equals-valued flags remain supported', () => argumentCase('equals', ['--profile=web', '--version=v1.2.3', '--dsh-home=<home>', '--dry-run'], 0, 'explicit dsh'))
-  check('Bash positional version remains supported', () => argumentCase('positional-version', ['v1.2.3', '--dry-run'], 0, '/releases/download/v1.2.3/'))
-  check('Bash default dry-run remains offline', () => argumentCase('default', ['--dry-run'], 0, 'Target Profile : desktop'))
+  installerChecks.push({ name: 'Bash explicit DSH_HOME and dry-run before valued flags', fn: () => argumentCaseAsync('explicit-home', ['--dry-run', '--dsh-home', '<home>', '--profile', 'web', '--version', 'v1.2.3', '--skip-py-install'], 0, 'explicit dsh') })
+  installerChecks.push({ name: 'Bash equals-valued flags remain supported', fn: () => argumentCaseAsync('equals', ['--profile=web', '--version=v1.2.3', '--dsh-home=<home>', '--dry-run'], 0, 'explicit dsh') })
+  installerChecks.push({ name: 'Bash positional version remains supported', fn: () => argumentCaseAsync('positional-version', ['v1.2.3', '--dry-run'], 0, '/releases/download/v1.2.3/') })
+  installerChecks.push({ name: 'Bash default dry-run remains offline', fn: () => argumentCaseAsync('default', ['--dry-run'], 0, 'Target Profile : desktop') })
   for (const kind of ['bash', ...(ps ? ['powershell'] : [])]) {
-    check(`${kind}: 显式版本下载失败不回退 main，旧安装保持不变`, () => {
-      const f = fixture(`${kind}-missing`)
-      const result = install(kind, f, { mode: 'missing' })
-      assert.notEqual(result.status, 0, result.output)
-      unchanged(f)
-      assert.doesNotMatch(readFileSync(f.log, 'utf8'), /heads\/main/, '不得请求 main')
+    installerChecks.push({
+      name: `${kind}: 显式版本下载失败不回退 main，旧安装保持不变`,
+      fn: async () => {
+        const f = fixture(`${kind}-missing`)
+        const result = await installAsync(kind, f, { mode: 'missing' })
+        assert.notEqual(result.status, 0, result.output)
+        unchanged(f)
+        assert.doesNotMatch(readFileSync(f.log, 'utf8'), /heads\/main/, '不得请求 main')
+      },
     })
-    check(`${kind}: 下载版本不匹配必须在替换文件前失败`, () => {
-      const f = fixture(`${kind}-mismatch`, '9.9.9')
-      const result = install(kind, f)
-      assert.notEqual(result.status, 0, result.output)
-      assert.match(result.output, /版本|version/i)
-      unchanged(f)
+    installerChecks.push({
+      name: `${kind}: 下载版本不匹配必须在替换文件前失败`,
+      fn: async () => {
+        const f = fixture(`${kind}-mismatch`, '9.9.9')
+        const result = await installAsync(kind, f)
+        assert.notEqual(result.status, 0, result.output)
+        assert.match(result.output, /版本|version/i)
+        unchanged(f)
+      },
     })
-    check(`${kind}: v 前缀正常化后精确版本安装成功`, () => {
-      const f = fixture(`${kind}-ok`, '1.2.3')
-      const result = install(kind, f)
-      assert.equal(result.status, 0, result.output)
-      assert.equal(JSON.parse(readFileSync(path.join(f.home, 'plugins/dsh-paper-workbench/package.json'))).version, '1.2.3')
+    installerChecks.push({
+      name: `${kind}: v 前缀正常化后精确版本安装成功`,
+      fn: async () => {
+        const f = fixture(`${kind}-ok`, '1.2.3')
+        const result = await installAsync(kind, f)
+        assert.equal(result.status, 0, result.output)
+        assert.equal(JSON.parse(readFileSync(path.join(f.home, 'plugins/dsh-paper-workbench/package.json'))).version, '1.2.3')
+      },
     })
-    check(`${kind}: 无版本自动下载仍允许回退 main`, () => {
-      const f = fixture(`${kind}-auto`, '9.9.9')
-      const result = install(kind, f, { version: '', mode: 'missing' })
-      assert.equal(result.status, 0, result.output)
-      assert.match(readFileSync(f.log, 'utf8'), /heads\/main/)
+    installerChecks.push({
+      name: `${kind}: 无版本自动下载仍允许回退 main`,
+      fn: async () => {
+        const f = fixture(`${kind}-auto`, '9.9.9')
+        const result = await installAsync(kind, f, { version: '', mode: 'missing' })
+        assert.equal(result.status, 0, result.output)
+        assert.match(readFileSync(f.log, 'utf8'), /heads\/main/)
+      },
     })
-    check(`${kind}: 显式版本 web 安装同样先校验包版本`, () => {
-      const f = fixture(`${kind}-web`, '9.9.9')
-      const result = install(kind, f, { profile: 'web' })
-      assert.notEqual(result.status, 0, result.output)
-      assert.doesNotMatch(readFileSync(f.log, 'utf8'), /DSH CLI SHOULD NOT RUN/)
-      unchanged(f)
+    installerChecks.push({
+      name: `${kind}: 显式版本 web 安装同样先校验包版本`,
+      fn: async () => {
+        const f = fixture(`${kind}-web`, '9.9.9')
+        const result = await installAsync(kind, f, { profile: 'web' })
+        assert.notEqual(result.status, 0, result.output)
+        assert.doesNotMatch(readFileSync(f.log, 'utf8'), /DSH CLI SHOULD NOT RUN/)
+        unchanged(f)
+      },
     })
   }
+  await checkAsyncPool(installerChecks, 4)
   if (!ps) console.log('SKIP PowerShell 不可用；请在 Windows CI 运行 PowerShell 安装回归')
 
   const candidateModule = path.join(root, 'scripts/release-candidate.mjs')
@@ -534,6 +581,74 @@ try {
   })
   if (existsSync(cli)) {
     const { createReleaseClient, commandRun, extractChangelogSection, formatStableBody, isValidStableBody } = await import('./release-candidate-cli.mjs')
+    let cachedHeadSnap = null
+    const cachedHeadPacks = new Map()
+    const getHeadSnap = () => {
+      if (cachedHeadSnap) return cachedHeadSnap
+      const dir = mkdtempSync(path.join(temp, 'head-snap-'))
+      const snapshot = path.join(dir, 'snapshot'), archive = path.join(dir, 'source.tar')
+      mkdirSync(snapshot)
+      assert.equal(commandRun('git', ['archive', '--format=tar', '--output', archive, 'HEAD'], { cwd: root }).status, 0)
+      assert.equal(commandRun('tar', ['-xf', archive, '-C', snapshot]).status, 0)
+      for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(commandRun('git', args, { cwd: snapshot }).status, 0)
+      const sha = commandRun('git', ['rev-parse', 'HEAD'], { cwd: snapshot }).stdout.trim()
+      const tree = commandRun('git', ['rev-parse', 'HEAD^{tree}'], { cwd: snapshot }).stdout.trim()
+      const formal = JSON.parse(readFileSync(path.join(snapshot, 'package.json'))).version
+      cachedHeadSnap = { dir, snapshot, archive, sha, tree, formal }
+      return cachedHeadSnap
+    }
+    const getHeadPack = canarySuffix => {
+      const base = getHeadSnap()
+      const canary = `${base.formal}-${canarySuffix}`
+      if (cachedHeadPacks.has(canary)) return { ...base, canary, ...cachedHeadPacks.get(canary) }
+      const build = mkdtempSync(path.join(base.dir, `pack-${canarySuffix}-`))
+      const pack = createReleaseClient().packSnapshot(base.snapshot, { prodSha: base.sha, testedTree: base.tree }, canary, build)
+      const entry = {
+        pack,
+        stableBytes: readFileSync(pack.files.stable),
+        canaryBytes: readFileSync(pack.files.canary),
+        stableName: path.basename(pack.files.stable),
+        canaryName: path.basename(pack.files.canary),
+      }
+      cachedHeadPacks.set(canary, entry)
+      return { ...base, canary, ...entry }
+    }
+    const interceptFastLocal = (bin, args, options, { sha, tree, snapshot, archive, canary, stableBytes, canaryBytes, stableName, canaryName }) => {
+      const ok = value => ({ status: 0, stdout: typeof value === 'string' ? value : JSON.stringify(value), stderr: '' })
+      if (bin === 'npm') {
+        if (args[0] === 'pack' && !args[1]?.startsWith('dsh-paper-workbench@')) {
+          const dest = args[args.indexOf('--pack-destination') + 1]
+          const stageVer = JSON.parse(readFileSync(path.join(options.cwd, 'package.json'), 'utf8')).version
+          const isCanary = stageVer === canary
+          const outName = isCanary ? canaryName : stableName
+          writeFileSync(path.join(dest, outName), isCanary ? canaryBytes : stableBytes)
+          return ok([{ filename: outName }])
+        }
+        if (args[0] === 'install') {
+          const prefix = args[args.indexOf('--prefix') + 1]
+          const ver = path.basename(args.at(-1)).replace(/^dsh-paper-workbench-/, '').replace(/\.tgz$/, '')
+          const modDir = path.join(prefix, 'node_modules', 'dsh-paper-workbench')
+          mkdirSync(modDir, { recursive: true })
+          writeFileSync(path.join(modDir, 'package.json'), JSON.stringify({ name: 'dsh-paper-workbench', version: ver }))
+          return ok('')
+        }
+      }
+      if (bin === 'git') {
+        if (args[0] === 'rev-parse' && args[1] === 'HEAD') return ok(sha + '\n')
+        if (args[0] === 'rev-parse' && args[1] === 'HEAD^{tree}') return ok(tree + '\n')
+        if (args[0] === 'status') return ok('')
+        if (args[0] === 'archive') { writeFileSync(args[args.indexOf('--output') + 1], readFileSync(archive)); return ok('') }
+      }
+      if (bin === 'tar' && args[0] === '-xf') {
+        writeFileSync(path.join(args[args.indexOf('-C') + 1], 'package.json'), readFileSync(path.join(snapshot, 'package.json')))
+        return ok('')
+      }
+      if (bin === process.execPath && args[0] === '--input-type=module') return ok('')
+      if (bin === 'python' && args.includes('--self-test')) {
+        return ok(JSON.stringify({ ok: true, checks: ['info:ok', 'text:ok', 'render:ok', 'outline:ok', 'page_lines:ok', 'zhpdf:ok'] }))
+      }
+      return null
+    }
     check('release notes: CHANGELOG 分段提取与不可变候选尾注校验', () => {
       const sample = '# Changelog\n\n## [2.0.0] - 2026-12-11\n\n- **特性 A**：支持双语导出。\n- **特性 B**：支持多源检索。\n\n## [1.3.3] - 2026-12-10\n\n- **修复 C**：修复目录扫描。\n\n## [1x3x3] - 2026-01-01\n\n- 干扰项\n'
       assert.equal(extractChangelogSection(sample, '2.0.0'), '- **特性 A**：支持双语导出。\n- **特性 B**：支持多源检索。')
@@ -729,19 +844,16 @@ try {
     })
     if (process.platform === 'win32') check('生产 CLI/native 协议: existing tag + Release target_commitish main、stable 恢复/close 与原安全门禁', () => {
       const rc = awaitableReleaseModule
-      function fixtureClient(mode, faults = {}) {
-        const dir = mkdtempSync(path.join(temp, 'workflow-')), snapshot = path.join(dir, 'snapshot'), build = path.join(dir, 'build')
-        mkdirSync(snapshot); mkdirSync(build)
-        const archive = path.join(dir, 'source.tar')
-        assert.equal(commandRun('git', ['archive', '--format=tar', '--output', archive, 'HEAD'], { cwd: root }).status, 0)
-        assert.equal(commandRun('tar', ['-xf', archive, '-C', snapshot]).status, 0)
-        for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(commandRun('git', args, { cwd: snapshot }).status, 0)
-        const sha = commandRun('git', ['rev-parse', 'HEAD'], { cwd: snapshot }).stdout.trim(), tree = commandRun('git', ['rev-parse', 'HEAD^{tree}'], { cwd: snapshot }).stdout.trim()
-        const formal = JSON.parse(readFileSync(path.join(snapshot, 'package.json'))).version, canary = `${formal}-canary.91`, start = Date.parse('2026-01-01T00:00:00Z')
+      // 预构建一份只读真实 Git 快照与 npm pack 产物，供 ~40 个状态机/故障注入夹具共享，
+      // 同时在 baseline (fresh-canary) 与 draft-hidden (stable->close) 上保持真实全链路子进程执行，
+      // 避免在 Windows 上重复 43 遍完全相同的 git init + npm pack + npm install + PyMuPDF 自检。
+      const shared = getHeadPack('canary.91')
+      function fixtureClient(mode, faults = {}, { realExec = false } = {}) {
+        const { snapshot, sha, tree, formal, canary, pack } = shared
+        const start = Date.parse('2026-01-01T00:00:00Z')
         const qa = generateKeyPairSync('ed25519'), releaseKey = generateKeyPairSync('ed25519'), issuer = { repo: 'qianxi-00/dsh-paper-workbench', workflow: '.github/workflows/release.yml', runId: 123, runAttempt: 1, sha: 'c'.repeat(40) }
         const trustedKeys = { qa: { role: 'qa', publicKey: qa.publicKey.export({ type: 'spki', format: 'pem' }) }, release: { role: 'release', publicKey: releaseKey.publicKey.export({ type: 'spki', format: 'pem' }) } }
         const checks = { repo: issuer.repo, sha, tree, runId: 456, workflowPath: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', jobs: ['ubuntu-latest', 'windows-latest', 'macos-latest'].flatMap(os => ['20', '22'].map(v => ({ name: `${os} / Node ${v}`, status: 'completed', conclusion: 'success', headSha: sha }))) }
-        const pack = createReleaseClient().packSnapshot(snapshot, { prodSha: sha, testedTree: tree }, canary, build)
         const signing = { keyId: 'release', issuer, privateKey: releaseKey.privateKey }
         const qaEvidence = rc.signEnvelope('qa', { repo: issuer.repo, prodSha: sha, testedTree: tree, verdict: 'PASS', checks, commands: [{ command: 'npm test', exitCode: 0 }], observedAt: start - 1 }, { keyId: 'qa', issuer: { ...issuer, runId: 124 }, privateKey: qa.privateKey })
         let state = rc.createCandidate({ repo: issuer.repo, prodSha: sha, testedTree: tree, formalVersion: formal, canaryVersion: canary, qaEvidence, packageIntegrity: pack.packageIntegrity, businessDigest: pack.businessDigest, lastStable: { version: '0.0.1', sha: 'e'.repeat(40), integrity: pack.packageIntegrity.stable } }, { ...signing, trustedKeys, checks, now: start })
@@ -857,13 +969,17 @@ try {
             }
             if (args[0] === 'pack' && mode === 'moved-head') currentProd = 'f'.repeat(40)
           }
+          if (!realExec) {
+            const fast = interceptFastLocal(bin, args, options, shared)
+            if (fast) return fast
+          }
           return commandRun(bin, args, options)
         } })
         return { execute: () => { selectPhase('stable'); return client.workflow({ phase: 'stable', ref: sha, candidate: canary, snapshot }) }, newCanary: () => { selectPhase('canary', { canaryNumber: '91', qaRun: '124' }); return client.workflow({ phase: 'canary', ref: sha, snapshot, canaryNumber: '91', qaRun: '124' }) }, another: () => { selectPhase('canary'); return client.workflow({ phase: 'canary', ref: sha, snapshot, canaryNumber: '92', qaRun: '123' }) }, rollback: () => { selectPhase('rollback'); return client.workflow({ phase: 'rollback', ref: sha, candidate: canary, snapshot }) }, close: () => { selectPhase('verify-close'); return client.workflow({ phase: 'verify-close', ref: sha, candidate: canary, snapshot }) }, verifyClose: (state, phase = 'close') => client.verifyState(state, phase), conflict: () => tags.set(`v${formal}`, 'f'.repeat(40)), get publishes() { return publishes }, get stableCreates() { return stableCreates }, advance: () => { now += 3 * 86400000 }, get latest() { return latest }, formal, faults, remote: { releases, tags, stored, candidate }, effects: () => ({ publishes, stableCreates, tagWrites, stableUploads, stablePatches }) }
       }
       const packageIntegrityForTest = bytes => 'sha512-' + createHash('sha512').update(bytes).digest('base64')
       if (process.platform === 'win32') {
-        const baseline = fixtureClient('fresh-canary'), first = baseline.newCanary()
+        const baseline = fixtureClient('fresh-canary', {}, { realExec: true }), first = baseline.newCanary()
         assert.equal(first.projection.health, 'healthy'); assert.equal(first.projection.eligibleAt - first.projection.canaryStartedAt, 86400000)
         assert.equal(baseline.latest, '0.0.1'); assert.equal(baseline.publishes, 1)
         assert.equal(baseline.newCanary().projection.canaryStartedAt, first.projection.canaryStartedAt, 'resume must preserve clock and immutable candidate')
@@ -884,7 +1000,7 @@ try {
         assert.equal(crash.publishes, 1, 'rollback must only restore a dist-tag')
         for (const mode of ['moved-head', 'stale-fresh', 'tag-conflict']) { const gate = fixtureClient(mode); assert.throws(() => gate.execute(), /head|fresh|新鲜|gap|expired|tag/); assert.equal(gate.publishes, 0) }
         for (const mode of ['draft-hidden', 'lightweight', 'annotated', 'release-crash']) {
-          const gate = fixtureClient(mode)
+          const gate = fixtureClient(mode, {}, { realExec: mode === 'draft-hidden' })
           if (mode === 'release-crash') { assert.throws(() => gate.execute(), /synthetic crash after stable release creation/); assert.equal(gate.publishes, 1); assert.equal(gate.stableCreates, 1); gate.advance() }
           assert.equal(gate.execute().projection.stable.githubRelease, true)
           assert.equal(gate.stableCreates, 1, 'recovery must reuse the exact existing Release, even when target_commitish is main')
@@ -1015,19 +1131,13 @@ try {
     else console.log('SKIP 生产 CLI/native installed-package end-to-end: requires Windows; pure gates and Windows rejection remain tested on this platform')
     check('native canary: POST 后 /releases 延迟可见时按次重试，普通读取不等待', () => {
       const rc = awaitableReleaseModule
+      const retryShared = getHeadPack('canary.93')
       const runRetryFixture = ({ lagReads = 0, verifyFastFail = false } = {}) => {
-        const dir = mkdtempSync(path.join(temp, 'canary-retry-')), snapshot = path.join(dir, 'snapshot'), build = path.join(dir, 'build')
-        mkdirSync(snapshot); mkdirSync(build)
-        const archive = path.join(dir, 'source.tar')
-        assert.equal(commandRun('git', ['archive', '--format=tar', '--output', archive, 'HEAD'], { cwd: root }).status, 0)
-        assert.equal(commandRun('tar', ['-xf', archive, '-C', snapshot]).status, 0)
-        for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(commandRun('git', args, { cwd: snapshot }).status, 0)
-        const sha = commandRun('git', ['rev-parse', 'HEAD'], { cwd: snapshot }).stdout.trim(), tree = commandRun('git', ['rev-parse', 'HEAD^{tree}'], { cwd: snapshot }).stdout.trim()
-        const formal = JSON.parse(readFileSync(path.join(snapshot, 'package.json'))).version, canary = `${formal}-canary.93`, start = Date.parse('2026-01-01T00:00:00Z')
+        const { snapshot, sha, tree, formal, canary, pack } = retryShared
+        const start = Date.parse('2026-01-01T00:00:00Z')
         const qa = generateKeyPairSync('ed25519'), releaseKey = generateKeyPairSync('ed25519'), issuer = { repo: rc.REPO, workflow: rc.WORKFLOW, runId: 123, runAttempt: 1, sha: 'c'.repeat(40) }
         const trustedKeys = { qa: { role: 'qa', publicKey: qa.publicKey.export({ type: 'spki', format: 'pem' }) }, release: { role: 'release', publicKey: releaseKey.publicKey.export({ type: 'spki', format: 'pem' }) } }
         const checks = { repo: issuer.repo, sha, tree, runId: 456, workflowPath: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', jobs: rc.REQUIRED_CHECKS.map(name => ({ name, status: 'completed', conclusion: 'success', headSha: sha })) }
-        const pack = createReleaseClient().packSnapshot(snapshot, { prodSha: sha, testedTree: tree }, canary, build)
         const qaEvidence = rc.signEnvelope('qa', { repo: issuer.repo, prodSha: sha, testedTree: tree, verdict: 'PASS', checks, commands: [{ command: 'npm test', exitCode: 0 }], observedAt: start - 1 }, { keyId: 'qa', issuer: { ...issuer, runId: 124 }, privateKey: qa.privateKey })
         const env = { ...process.env, GH_TOKEN: 'synthetic', NPM_TOKEN: 'synthetic', RELEASE_TRUSTED_KEYS: JSON.stringify(trustedKeys), RELEASE_KEY_ID: 'release', RELEASE_PRIVATE_KEY: releaseKey.privateKey.export({ type: 'pkcs8', format: 'pem' }), GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: issuer.repo, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', GITHUB_WORKFLOW_REF: `${issuer.repo}/.github/workflows/release.yml@refs/heads/main`, GITHUB_SHA: issuer.sha, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1' }
         const dispatchRequest = rc.dispatchIdentity({ operationId: rc.digest({ test: 'canary-retry', lagReads, verifyFastFail }), phase: 'canary', ref: sha, qaRun: '124', canaryNumber: '93' })
@@ -1080,6 +1190,8 @@ try {
               return ok([{ filename: path.basename(pack.files.canary) }])
             }
           }
+          const fast = interceptFastLocal(bin, args, options, retryShared)
+          if (fast) return fast
           return commandRun(bin, args, options)
         } })
         if (verifyFastFail) {
@@ -1113,19 +1225,13 @@ try {
     })
     check('native canary: 发布后 npm CDN 延迟可见时等待重试并通过冒烟，失败时透出原因且不泄露凭据', () => {
       const rc = awaitableReleaseModule
+      const cdnShared = getHeadPack('canary.94')
       const runCdnLagFixture = ({ viewMisses = 0, packMisses = 0 } = {}) => {
-        const dir = mkdtempSync(path.join(temp, 'cdn-lag-')), snapshot = path.join(dir, 'snapshot'), build = path.join(dir, 'build')
-        mkdirSync(snapshot); mkdirSync(build)
-        const archive = path.join(dir, 'source.tar')
-        assert.equal(commandRun('git', ['archive', '--format=tar', '--output', archive, 'HEAD'], { cwd: root }).status, 0)
-        assert.equal(commandRun('tar', ['-xf', archive, '-C', snapshot]).status, 0)
-        for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(commandRun('git', args, { cwd: snapshot }).status, 0)
-        const sha = commandRun('git', ['rev-parse', 'HEAD'], { cwd: snapshot }).stdout.trim(), tree = commandRun('git', ['rev-parse', 'HEAD^{tree}'], { cwd: snapshot }).stdout.trim()
-        const formal = JSON.parse(readFileSync(path.join(snapshot, 'package.json'))).version, canary = `${formal}-canary.94`, start = Date.parse('2026-01-01T00:00:00Z')
+        const { snapshot, sha, tree, formal, canary, pack } = cdnShared
+        const start = Date.parse('2026-01-01T00:00:00Z')
         const qa = generateKeyPairSync('ed25519'), releaseKey = generateKeyPairSync('ed25519'), issuer = { repo: rc.REPO, workflow: rc.WORKFLOW, runId: 123, runAttempt: 1, sha: 'c'.repeat(40) }
         const trustedKeys = { qa: { role: 'qa', publicKey: qa.publicKey.export({ type: 'spki', format: 'pem' }) }, release: { role: 'release', publicKey: releaseKey.publicKey.export({ type: 'spki', format: 'pem' }) } }
         const checks = { repo: issuer.repo, sha, tree, runId: 456, workflowPath: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', jobs: rc.REQUIRED_CHECKS.map(name => ({ name, status: 'completed', conclusion: 'success', headSha: sha })) }
-        const pack = createReleaseClient().packSnapshot(snapshot, { prodSha: sha, testedTree: tree }, canary, build)
         const qaEvidence = rc.signEnvelope('qa', { repo: issuer.repo, prodSha: sha, testedTree: tree, verdict: 'PASS', checks, commands: [{ command: 'npm test', exitCode: 0 }], observedAt: start - 1 }, { keyId: 'qa', issuer: { ...issuer, runId: 124 }, privateKey: qa.privateKey })
         const env = { ...process.env, GH_TOKEN: 'synthetic', NPM_TOKEN: 'synthetic', RELEASE_TRUSTED_KEYS: JSON.stringify(trustedKeys), RELEASE_KEY_ID: 'release', RELEASE_PRIVATE_KEY: releaseKey.privateKey.export({ type: 'pkcs8', format: 'pem' }), GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: issuer.repo, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', GITHUB_WORKFLOW_REF: `${issuer.repo}/.github/workflows/release.yml@refs/heads/main`, GITHUB_SHA: issuer.sha, GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1' }
         const dispatchRequest = rc.dispatchIdentity({ operationId: rc.digest({ test: 'cdn-lag', viewMisses, packMisses }), phase: 'canary', ref: sha, qaRun: '124', canaryNumber: '94' })
@@ -1347,18 +1453,12 @@ try {
       assert.throws(() => rc.validatePromotion(syncPr, { ...syncArgs, prodCommit: { sha, tree: { sha: shaOf('c') } } }), /tree mismatch/)
 
       // Canonical close envelope & CLI verify-close + verifyState reconcile trusted-main controller preservation.
-      const dir = mkdtempSync(path.join(temp, 'main-sync-close-')), snap = path.join(dir, 'snap'), build = path.join(dir, 'build')
-      mkdirSync(snap); mkdirSync(build)
-      const archive = path.join(dir, 'src.tar')
-      assert.equal(commandRun('git', ['archive', '--format=tar', '--output', archive, 'HEAD'], { cwd: root }).status, 0)
-      assert.equal(commandRun('tar', ['-xf', archive, '-C', snap]).status, 0)
-      for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(commandRun('git', args, { cwd: snap }).status, 0)
-      const realProdSha = commandRun('git', ['rev-parse', 'HEAD'], { cwd: snap }).stdout.trim(), realProdTree = commandRun('git', ['rev-parse', 'HEAD^{tree}'], { cwd: snap }).stdout.trim()
-      const formal = JSON.parse(readFileSync(path.join(snap, 'package.json'))).version, canary = `${formal}-canary.95`, start = Date.parse('2026-01-01T00:00:00Z'), stableAt = start + 86400000
+      const closeShared = getHeadPack('canary.95')
+      const snap = closeShared.snapshot, realProdSha = closeShared.sha, realProdTree = closeShared.tree, formal = closeShared.formal, canary = closeShared.canary, pack = closeShared.pack
+      const start = Date.parse('2026-01-01T00:00:00Z'), stableAt = start + 86400000
       const qaKey = generateKeyPairSync('ed25519'), relKey = generateKeyPairSync('ed25519'), issuer = { repo, workflow: rc.WORKFLOW, runId: 123, runAttempt: 1, sha: shaOf('c') }
       const trustedKeys = { qa: { role: 'qa', publicKey: qaKey.publicKey.export({ type: 'spki', format: 'pem' }) }, release: { role: 'release', publicKey: relKey.publicKey.export({ type: 'spki', format: 'pem' }) } }
       const checks = { repo, sha: realProdSha, tree: realProdTree, runId: 456, workflowPath: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', jobs: rc.REQUIRED_CHECKS.map(name => ({ name, status: 'completed', conclusion: 'success', headSha: realProdSha })) }
-      const pack = createReleaseClient().packSnapshot(snap, { prodSha: realProdSha, testedTree: realProdTree }, canary, build)
       const qaEvidence = rc.signEnvelope('qa', { repo, prodSha: realProdSha, testedTree: realProdTree, verdict: 'PASS', checks, commands: [{ command: 'npm test', exitCode: 0 }], observedAt: start - 1 }, { keyId: 'qa', issuer: { ...issuer, runId: 124 }, privateKey: qaKey.privateKey })
       let durable = rc.createCandidate({ repo, formalVersion: formal, canaryVersion: canary, prodSha: realProdSha, testedTree: realProdTree, qaEvidence, packageIntegrity: pack.packageIntegrity, businessDigest: pack.businessDigest, lastStable: { version: '0.0.1', sha: shaOf('0'), integrity: pack.packageIntegrity.stable } }, { keyId: 'release', issuer, privateKey: relKey.privateKey, trustedKeys, checks, now: start })
       const addEv = (kind, payload, at) => { durable = rc.appendEvidence(durable, rc.signEnvelope(kind, { candidateId: durable.candidate.payload.id, sequence: durable.events.length + 1, previousEventDigest: rc.envelopeDigest(durable.events.at(-1) || durable.candidate), observedAt: at, ...payload }, { keyId: 'release', issuer, privateKey: relKey.privateKey }), { phase: 'probe', repo, prodSha: realProdSha, testedTree: realProdTree, checks, trustedKeys, now: at }) }
