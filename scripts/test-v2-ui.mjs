@@ -503,4 +503,9 @@ await check('Epic 2D：全库检索跳转、SVG 引文图谱区分入库状态�
   assert.match(f.document.getElementById('academic-export-preview').value, /^# Export slides/)
 })
 
+await check('CSS: 悬停/聚焦段落解除 content-visibility paint 裁切，保证 .para-tools 完整可见', async () => {
+  const css = await readFile(new URL('../assets/app/style.css', import.meta.url), 'utf8')
+  assert.match(css, /\.para:hover,\s*\.para:focus-within,[\s\S]*?content-visibility:\s*visible;/)
+})
+
 console.log('\nPASS ' + passed + ' / FAIL 0')

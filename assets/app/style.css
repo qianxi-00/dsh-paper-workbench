@@ -536,6 +536,14 @@ button.ai-chip:hover:not(:disabled) {
   contain-intrinsic-size: auto 96px;
   transition: background 0.14s ease, box-shadow 0.14s ease;
 }
+/* 悬停或聚焦时解除 content-visibility: auto 隐含的 paint containment，避免负偏移的 .para-tools 胶囊被裁切 */
+.para:hover,
+.para:focus-within,
+.para-row:hover,
+.para-row:focus-within {
+  content-visibility: visible;
+  z-index: 4;
+}
 .para:hover { background: color-mix(in srgb, var(--bg-soft) 72%, transparent); }
 .para-orig {
   font-family: var(--serif-en);
@@ -560,13 +568,13 @@ button.ai-chip:hover:not(:disabled) {
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.14s ease;
   z-index: 2;
 }
 .para:hover .para-tools,
 .para:focus-within .para-tools {
   opacity: 1;
   pointer-events: auto;
+  transition: opacity 0.12s ease;
 }
 .para-tool-btn {
   border: 0;
