@@ -112,6 +112,25 @@ try {
     await store.writeUiState({ paperId: 'p-one', page: 1 })
     assert.deepEqual((await api['ui.get']({})).state.nativeChat, { open: true, width: 420, activeConv: null })
   })
+  await check('ui state whitelist preserves valid uiTheme and pageScrollTop while rejecting invalid values', async () => {
+    await store.writeUiState({ paperId: 'p-one', uiTheme: 'invalid', pageScrollTop: -5 })
+    const cleaned = (await api['ui.get']({})).state
+    assert.equal(cleaned.uiTheme, undefined)
+    assert.equal(cleaned.pageScrollTop, undefined)
+    await api['ui.set']({ state: { uiTheme: 'dark', pageScrollTop: 428.5 } })
+    const saved = (await api['ui.get']({})).state
+    assert.equal(saved.uiTheme, 'dark')
+    assert.equal(saved.pageScrollTop, 428.5)
+    await api['ui.set']({ state: { uiTheme: 'sepia', pageScrollTop: -10 } })
+    await api['ui.set']({ state: { uiTheme: 123, pageScrollTop: Number.POSITIVE_INFINITY } })
+    const preserved = (await api['ui.get']({})).state
+    assert.equal(preserved.uiTheme, 'dark')
+    assert.equal(preserved.pageScrollTop, 428.5)
+    await api['ui.set']({ state: { uiTheme: 'system', pageScrollTop: 0 } })
+    const updated = (await api['ui.get']({})).state
+    assert.equal(updated.uiTheme, 'system')
+    assert.equal(updated.pageScrollTop, 0)
+  })
   await check('session.prepare preserves a stored id without the paper prefix', async () => {
     const creations = []
     const raw = await api['conv.create']({ title: 'Imported history', paperIds: [] })
