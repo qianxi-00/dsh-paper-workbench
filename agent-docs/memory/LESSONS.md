@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-I61：Range 克隆的根节点必须按 DocumentFragment 契约覆盖
+- **Seen**：1（2026-12-12 #61；`assets/app/app.js`、`scripts/test-reader-bridge.mjs`）
+- **现象**：选区清理只接受 Text/Element，跳过 `cloneContents()` 返回的 nodeType 11 根，最终回退原始选区；旧夹具用 Element 冒充 Fragment，使另一语言、工具与批注混入及公式源码丢失未被发现。
+- **规避做法**：共享遍历器接收 Fragment，其子节点继续走原有过滤及 `data-tex` 逻辑。夹具使用无 Element API 的 nodeType 11 根，并通过原应用 selectionchange、双击讲解及浮窗翻译验证原文、译文、只看译文、跨段与全部排除类；保留 Text/Element、纯文本、公式内部选区及原始回退对照。旧实现 160 PASS / 6 FAIL，修复后 166 PASS / 0 FAIL；DOM/VM 调用路径与真实浏览器 Range、DSH 宿主验收分别报告。
+
 ### L-I281：取包失败必须保留脱敏进程证据，随后成功不能解释历史失败
 - **Seen**：1（2026-12-12 #281；`scripts/release-candidate-cli.mjs`、`scripts/release-candidate.mjs`、`scripts/test-release-safety.mjs`）
 - **现象**：Release run `48850581241/attempt1` 在 public npm pack 阶段失败，共享封装仅抛泛化错误，未保留退出码、signal、进程错误或 stdout/stderr；后续门禁摘要还截断到 200 字符。独立用户目录和临时缓存下，Windows / Node `22.23.5` / npm `10.9.9` 同一公开命令成功取到 `1119063` 字节且 SHA-512 匹配，只证明当次下载成功，不能还原此前 Actions 失败原因，也不覆盖 install/JS/PDF 验收。
