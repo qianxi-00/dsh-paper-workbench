@@ -1804,6 +1804,7 @@ try {
       const originalRead = fsp.readFile
       const file = store.paperFile(id, 'trans.json')
       const migrated = store.paperFile(id, 'trans.json.migrated')
+      const migrationMarker = store.paperFile(id, 'trans-db.json')
       const originalText = 'Legacy source original must survive an incomplete archive.'
       await store.writeTextCache(id, { pages: [{ page: 1, w: 600, h: 800, blocks: [{ type: 'text', text: originalText, bbox: [30, 30, 560, 60] }] }] })
       await store.clearDocCache(id)
@@ -1816,6 +1817,8 @@ try {
       await store.saveStudyNote(id, { id: 'legacy-study', markdown: '旧格式研读笔记 114' })
       const legacy = JSON.stringify({ version: 1, target: 'zh', entries: { [paragraph.hash]: { zh: '旧格式正文译文 114' } } })
       await backend.transClear(id)
+      // Rebuild a pre-migration installation, including the absence of its durable receipt.
+      await fsp.rm(migrationMarker, { force: true })
       await fsp.writeFile(file, legacy)
       const normal = await annotationApi['paper.exportMarkdown']({ id })
       for (const text of [originalText, '旧格式正文译文 114', '旧格式高亮 114', '旧格式批注 114', '旧格式研读笔记 114']) assert.ok(normal.markdown.includes(text), text)
@@ -1838,6 +1841,7 @@ try {
       assert.equal(await f.downloads[0].blob.text(), normal.markdown)
       await backend.transClear(id)
       await fsp.unlink(migrated)
+      await fsp.unlink(migrationMarker)
       const sourceBytes = failure === 'JSON' ? '{invalid legacy JSON' : legacy
       await fsp.writeFile(file, sourceBytes)
       let reads = 0
@@ -1861,6 +1865,7 @@ try {
         const failedUi = { downloads: f.downloads.length, toast: f.toast.textContent }
         assert.equal(await originalRead(file, 'utf8'), sourceBytes, 'failed reads must never clear the source')
         await assert.rejects(fsp.access(migrated), { code: 'ENOENT' }, 'failed reads must not mark migration complete')
+        await assert.rejects(fsp.access(migrationMarker), { code: 'ENOENT' }, 'failed reads must not create a migration receipt')
         assert.deepEqual((await backend.transAll(id)).entries, {}, 'no partial migration may be committed')
         assert.equal(await snapshot(), before, 'source records and other paper must remain unchanged')
         assert.equal(reads, 3, 'ordinary reader, direct API and UI must reach the actual file boundary')
