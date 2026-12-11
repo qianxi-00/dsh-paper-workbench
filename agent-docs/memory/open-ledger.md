@@ -1845,3 +1845,13 @@
 - **未测边界**：Windows/Node24隔离合成文库及DOM/VM；未验真实DSH/浏览器点击和像素、用户库、物理磁盘/权限/断电、跨写进程、其他OS/Node、外置DB、模型/OCR或完整npm/CI。A会话清单使用统一chats.json未做DB矩阵；B用JSON文件层，不外推SQLite。没有实现修复或发布操作，未触发needs_you。
 
 <!-- loop-v4-open:open-20261211T183023Z fingerprint:conv-detach-file-cleanup-error-reports-removed-and-loses-retry-identity issue:280 -->
+
+## Open150 — open-20261211T193023Z（2026-12-12 03:30 +08:00）
+
+- **固定基线与调度**：`dev@6bbee646d60136226d1020163d49721e9e812024`，tree `b3a1b972d68a44a62ee93689ade2e869127aeaf0`；CI `48848001590` success。Leader chat `c6bb06f1-4483-4b9e-9b1f-fe0f0a5d1ea3`、事项738；专属 open-a 新chat `74f16c46-ac3a-42f4-a985-1851bd5fa48c` / 贡献739，open-b 新chat `560592e0-4f3f-4caf-afc8-d00eef81980d` / 贡献740。初始化与正式question的原生 turn_context 均核实 `codex / xingchiapi/gpt-6.1-sol / xhigh`；无嵌套agent或worker，在线guard最高观测6/6，预留已换绑精确chat。
+- **A — NO_NEW_FINDING**：原 `createApi→search.online→searchOnlinePage→proxyFetch` 及注册工具 `execute/output.render`，以HTTPS传输接缝检查OpenAlex/Crossref/Semantic Scholar/PubMed首批、后续批次失败及恢复。重复失败游标稳定、来源恢复无漏无重、独立冷进程续页通过；五源聚合只重试未完成来源，query/source/limit改变拒绝旧游标。暖态141 PASS、冷态40 PASS，均0 FAIL/0 fixtureErrors；原专项 `node source/scripts/test-search-sources.mjs` 另6 PASS/0 FAIL，所有退出码0、真实业务网络尝试0。#21预算、#193工具诊断、#208订阅及#250来源选择均保留原单，不重报。
+- **B — NO_NEW_FINDING**：原单篇分类UI→真实server handler→API/store，校验已有分类回填、Unicode/去空白、新建/移动/清空、取消零写、100字符持久化及101字符本地拒绝；一次meta.json rename合成EACCES后真实回滚、保留草稿、普通重试成功，保存未决时busy限制与释放正确。暖态29 PASS、独立冷读8 PASS，均0 FAIL/0最终fixtureErrors/0 SKIP，退出码0、真实业务网络尝试0；邻篇字节与标签/页码保全。#103提交恢复、#179/B旧列表、#255智能分类及#156节流不作新增。
+- **Leader证据核验**：A归档45个执行文件及另2个实际白名单helper、B共201个执行文件，逐项原始字节Git blob对照固定基线全部一致，0差异；回读原日志、结果与独立PID。证据根 `C:/Users/15146/loop/dsh-paper-workbench/open-20261211T193023Z`，各角色少量probe/result/log/report及Leader源码核验、运行参数和账本同步摘要。未重跑全套产品测试。
+- **最终去重与建单**：刷新117张全状态Issue（52 OPEN、65 CLOSED、57 CLOSED+fixed-in-dev、0 needs-human）与7个开放PR（2个→dev：#282/#283；5个Dependabot→main），双支完整ledger/LESSONS及#78七项/#87一并纳入；Seen最高2，未达晋升阈值。两路fingerprint均null，无新增候选、不登记占位指纹，本轮创建0张Issue，不把所测子集通过外推为既有问题已修复。
+- **滚动与日更**：仅将本段追加至 `agent/loop-memory`，Git原始Buffer与 `hash-object --no-filters` 保全完整历史前缀；独立临时index构树，不切换或修改共享checkout。最近日更PR #242于 `2026-12-11T11:17:41Z` 合入，至本轮尚未满24h，故不新建汇总PR；下次门槛 `2026-12-12T11:17:41Z`。推送后远端原始字节读回与 `diff --check` 核对。
+- **未测边界与收口**：真实DSH/浏览器视觉焦点、公开来源/HTTP认证、真实用户文库/PDF、付费服务、原生会话、真实权限/磁盘故障/断电、并发写入/取消、SQL矩阵、其他OS/Node及完整npm/CI未验。A准备期ENOBUFS和资料整理语法错误已纠正；B早期传输夹具36P/1F经修正接回原server handler后37P/0F，不计产品失败。贡献739/740均Done并正式回邮、自有精确guard已释放；Leader完成远端核验后释放本轮守卫并关闭事项738，不触碰其他轮次槽位。
