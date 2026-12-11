@@ -10307,6 +10307,86 @@ async function sendCropToAgent(paperId, page, rect) {
 let formulaReqSeq = 0
 let formulaSearchTimer = 0
 
+function formulaSummaryText(f) {
+  return f.loading
+    ? '正在提取与检索公式…'
+    : f.error
+      ? '加载失败：' + f.error
+      : f.query
+        ? '匹配 ' + f.matched + ' / ' + f.total + ' 条公式'
+        : '共提取 ' + f.total + ' 条公式'
+}
+
+function buildFormulaListNodes(f, id) {
+  if (!f.loading && !f.error && f.items.length === 0) {
+    return [h('div', { class: 'hint' }, f.query ? '没有匹配的 LaTeX 公式。' : '当前文档未识别到公式（可先在「对照」或「版面解析」重建文档模型）。')]
+  }
+  const nodes = []
+  for (const item of f.items) {
+    const mathBox = h('div', { class: 'formula-preview' })
+    if (!applyKatexToElement(mathBox, item.tex, Boolean(item.display))) {
+      mathBox.textContent = item.tex
+    }
+    nodes.push(
+      h(
+        'div',
+        { class: 'formula-card', 'data-formula-id': item.formulaId || '' },
+        h(
+          'div',
+          { class: 'formula-card-head' },
+          h('span', { class: 'badge' }, 'p.' + (item.page || '?')),
+          item.equationNumber ? h('span', { class: 'formula-eqno' }, item.equationNumber) : null,
+          item.sectionTitle ? h('span', { class: 'muted formula-sec', title: item.sectionTitle }, item.sectionTitle) : null,
+          h('span', { class: 'spacer' }),
+          h('span', { class: 'muted' }, item.display ? '行间' : '行内'),
+        ),
+        mathBox,
+        item.context ? h('div', { class: 'formula-context muted' }, item.context) : null,
+        h(
+          'div',
+          { class: 'formula-card-actions' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'ghost',
+              onclick: () => void jumpToDocTarget({ paperId: id, page: item.page || 1, blockId: item.blockId || null, sectionId: item.sectionId || null }),
+            },
+            '跳转原文',
+          ),
+          h('button', { type: 'button', class: 'ghost', onclick: () => copyText(item.tex) }, '复制 LaTeX'),
+          h('button', { type: 'button', class: 'primary-soft', onclick: () => sendFormulaToAgent(item) }, '推导讲解'),
+        ),
+      ),
+    )
+  }
+  return nodes
+}
+
+function patchFormulaPanelsInPlace() {
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return false
+  const panels = document.querySelectorAll('.formula-panel')
+  if (!panels || panels.length === 0) return false
+  const f = state.formulas
+  const id = state.current?.meta?.id || ''
+  const activeEl = document.activeElement
+  for (const panel of panels) {
+    const input = panel.querySelector('.formula-search-input')
+    if (input && input !== activeEl && input.value !== f.query) {
+      input.value = f.query
+    }
+    const clearBtn = panel.querySelector('.formula-clear-btn')
+    if (clearBtn) clearBtn.hidden = !f.query
+    const summaryEl = panel.querySelector('.formula-summary')
+    if (summaryEl) summaryEl.textContent = formulaSummaryText(f)
+    const listEl = panel.querySelector('.formula-list')
+    if (listEl && typeof listEl.replaceChildren === 'function') {
+      listEl.replaceChildren(...buildFormulaListNodes(f, id))
+    }
+  }
+  return true
+}
+
 async function loadFormulas(query = state.formulas.query) {
   const id = state.current?.meta?.id
   if (!id) return
@@ -10314,7 +10394,7 @@ async function loadFormulas(query = state.formulas.query) {
   const req = ++formulaReqSeq
   const q = String(query || '')
   state.formulas = { ...state.formulas, paperId: id, query: q, loading: true, error: '' }
-  render()
+  if (!patchFormulaPanelsInPlace()) render()
   try {
     const res = await rpc('doc.formulas', { id, query: q })
     if (req !== formulaReqSeq || seq !== state.openSeq || state.current?.meta?.id !== id) return
@@ -10327,11 +10407,11 @@ async function loadFormulas(query = state.formulas.query) {
       matched: Number(res?.matched) || 0,
       items: Array.isArray(res?.formulas) ? res.formulas : [],
     }
-    render()
+    if (!patchFormulaPanelsInPlace()) render()
   } catch (error) {
     if (req !== formulaReqSeq || seq !== state.openSeq || state.current?.meta?.id !== id) return
     state.formulas = { ...state.formulas, loading: false, error: error.message }
-    render()
+    if (!patchFormulaPanelsInPlace()) render()
   }
 }
 
@@ -10396,77 +10476,24 @@ function renderFormulaPanelBody({ compact = false } = {}) {
       },
       '检索',
     ),
-    f.query
-      ? h(
-          'button',
-          {
-            type: 'button',
-            class: 'ghost',
-            title: '清空检索',
-            onclick: () => {
-              clearTimeout(formulaSearchTimer)
-              void loadFormulas('')
-            },
-          },
-          '✕',
-        )
-      : null,
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'ghost formula-clear-btn',
+        title: '清空检索',
+        hidden: !f.query,
+        onclick: () => {
+          clearTimeout(formulaSearchTimer)
+          void loadFormulas('')
+        },
+      },
+      '✕',
+    ),
   )
 
-  const summary = h(
-    'div',
-    { class: 'formula-summary muted' },
-    f.loading
-      ? '正在提取与检索公式…'
-      : f.error
-        ? '加载失败：' + f.error
-        : f.query
-          ? '匹配 ' + f.matched + ' / ' + f.total + ' 条公式'
-          : '共提取 ' + f.total + ' 条公式',
-  )
-
-  const list = h('div', { class: 'formula-list' + (compact ? ' compact' : '') })
-  if (!f.loading && !f.error && f.items.length === 0) {
-    list.append(h('div', { class: 'hint' }, f.query ? '没有匹配的 LaTeX 公式。' : '当前文档未识别到公式（可先在「对照」或「版面解析」重建文档模型）。'))
-  }
-  for (const item of f.items) {
-    const mathBox = h('div', { class: 'formula-preview' })
-    if (!applyKatexToElement(mathBox, item.tex, Boolean(item.display))) {
-      mathBox.textContent = item.tex
-    }
-    list.append(
-      h(
-        'div',
-        { class: 'formula-card', 'data-formula-id': item.formulaId || '' },
-        h(
-          'div',
-          { class: 'formula-card-head' },
-          h('span', { class: 'badge' }, 'p.' + (item.page || '?')),
-          item.equationNumber ? h('span', { class: 'formula-eqno' }, item.equationNumber) : null,
-          item.sectionTitle ? h('span', { class: 'muted formula-sec', title: item.sectionTitle }, item.sectionTitle) : null,
-          h('span', { class: 'spacer' }),
-          h('span', { class: 'muted' }, item.display ? '行间' : '行内'),
-        ),
-        mathBox,
-        item.context ? h('div', { class: 'formula-context muted' }, item.context) : null,
-        h(
-          'div',
-          { class: 'formula-card-actions' },
-          h(
-            'button',
-            {
-              type: 'button',
-              class: 'ghost',
-              onclick: () => void jumpToDocTarget({ paperId: id, page: item.page || 1, blockId: item.blockId || null, sectionId: item.sectionId || null }),
-            },
-            '跳转原文',
-          ),
-          h('button', { type: 'button', class: 'ghost', onclick: () => copyText(item.tex) }, '复制 LaTeX'),
-          h('button', { type: 'button', class: 'primary-soft', onclick: () => sendFormulaToAgent(item) }, '推导讲解'),
-        ),
-      ),
-    )
-  }
+  const summary = h('div', { class: 'formula-summary muted' }, formulaSummaryText(f))
+  const list = h('div', { class: 'formula-list' + (compact ? ' compact' : '') }, ...buildFormulaListNodes(f, id))
 
   return h('div', { class: 'formula-panel' + (compact ? ' compact' : '') }, head, summary, list)
 }
