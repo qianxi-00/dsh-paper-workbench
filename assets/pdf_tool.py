@@ -554,22 +554,34 @@ def _figure_regions(info, body_size=0.0, repeated=None):
     threshold = (body_size or 10.0) * 0.95
     margin = height * 0.06
     skip = repeated or set()
+    clusters = list(_drawing_clusters(page)) + _image_boxes(page)
+    # 排掉覆盖几乎整页的装饰背景/边框，避免把整页正文都误判为「图内文字」。
+    graphic_clusters = [c for c in clusters if not (c.width > width * 0.92 and c.height > height * 0.85)]
+
+    def _inside_graphic(rect):
+        area = max(1.0, rect.get_area())
+        for cluster in graphic_clusters:
+            inter = rect & cluster
+            if not inter.is_empty and inter.get_area() / area >= 0.5:
+                return True
+        return False
+
     body_lines = [line for line in lines
                   if (line["size"] or 0) >= threshold and not _is_caption_line(line["text"])
                   and _repeat_key(line["text"]) not in skip
+                  and not _inside_graphic(line["rect"])
                   and line["rect"].y0 > margin and line["rect"].y1 < height - margin]
-    clusters = list(_drawing_clusters(page)) + _image_boxes(page)
     def band_ink(y0, y1):
         if y1 - y0 < 36:
             return []
         found = [rect for rect in clusters if rect.y0 < y1 and rect.y1 > y0]
-        # 只算「图里的字」：正文大小的行不可能真在图里，多半是页眉/页脚（arxiv 论文每页都印标题），
-        # 把它算进 ink 会让裁出来的图顶上多一条页眉。
+        # 只算「图里的字」：正文大小的行除非本身落在绘图/图片簇内（如架构图里的省略号/大号标号），
+        # 否则多半是页眉/页脚，把它算进 ink 会让裁出来的图顶上多一条页眉。
         found += [item["rect"] for item in lines
                   if item["rect"].y0 < y1 and item["rect"].y1 > y0
                   and not _is_caption_line(item["text"])
                   and _repeat_key(item["text"]) not in skip
-                  and (item["size"] or 0) < (body_size or 10.0) * 0.95]
+                  and ((item["size"] or 0) < threshold or _inside_graphic(item["rect"]))]
         return found
 
     regions = []

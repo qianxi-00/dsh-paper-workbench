@@ -53,7 +53,8 @@ const state = {
   page: 1,
   pageInfo: null,
   pageDims: {}, // 每页的 pt 尺寸（用于占位比例，避免滚动时页面高度乱跳）
-  pageScrollTop: 0, // 原文连续滚动的位置（重绘后还原）
+  compareScrollTop: 0, // 对照页连续滚动的位置（切页签/重绘后还原）
+  pageScrollTop: 0, // 原文连续滚动的位置（切页签/重绘后还原）
   pendingPage: 0, // 重绘后要滚到的页码（跳转/缩放时用）
   pageObserver: null,
   pageSpy: null,
@@ -732,7 +733,7 @@ function saveSession(patch = {}, opts = {}) {
     tab: state.tab,
     page: state.page,
     sectionId: state.sectionId || null,
-    scrollTop: scroller ? scroller.scrollTop : existing.scrollTop,
+    scrollTop: scroller ? scroller.scrollTop : state.current ? state.compareScrollTop : existing.scrollTop,
     layout: { ...state.layout },
     expanded: [...state.expanded],
     readerAi: { ...state.ai },
@@ -2088,6 +2089,8 @@ async function openPaper(id, options = {}) {
     state.chat.messages = []
     state.chat.error = ''
     state.chat.busy = false
+    state.compareScrollTop = restore && Number.isFinite(Number(restore.scrollTop)) ? Number(restore.scrollTop) : 0
+    state.pageScrollTop = 0
     pendingScrollReset = !restore
     state.figures = []
     state.figuresByKey = {}
@@ -2157,8 +2160,9 @@ async function openPaper(id, options = {}) {
       render()
       if (loaded) {
         if (restore && Number.isFinite(Number(restore.scrollTop))) {
+          state.compareScrollTop = Number(restore.scrollTop)
           const scroller = document.querySelector('.compare-scroll')
-          if (scroller) scroller.scrollTop = Number(restore.scrollTop)
+          if (scroller) scroller.scrollTop = state.compareScrollTop
         }
         saveSession({ paperId: id, tab: state.tab, page: state.page, sectionId: state.sectionId })
         if (!restore) void rememberPaper({ ...state.current.meta, paperId: id })
@@ -2411,8 +2415,17 @@ function render(force = false) {
     clearTimeout(deferredTimer)
     deferredTimer = 0
   }
-  const previousScroll = pendingScrollReset ? 0 : (document.querySelector('.compare-scroll') || {}).scrollTop || 0
-  const previousPageScroll = (document.querySelector('.page-scroll') || {}).scrollTop || state.pageScrollTop || 0
+  const compareEl = document.querySelector('.compare-scroll')
+  const pageEl = document.querySelector('.page-scroll')
+  if (pendingScrollReset) {
+    state.compareScrollTop = 0
+    state.pageScrollTop = 0
+  } else {
+    if (compareEl) state.compareScrollTop = compareEl.scrollTop
+    if (pageEl) state.pageScrollTop = pageEl.scrollTop
+  }
+  const previousScroll = state.compareScrollTop || 0
+  const previousPageScroll = state.pageScrollTop || 0
   const previousOutline = (document.querySelector('.outline') || {}).scrollTop || 0
   // 重绘会换掉输入框节点：正在对话里打字时把焦点与光标还回去
   const focusChat = !!(document.activeElement && document.activeElement.id === 'chat-input')
@@ -2435,8 +2448,15 @@ function render(force = false) {
   const scroller = document.querySelector('.compare-scroll')
   if (scroller) {
     if (previousScroll) scroller.scrollTop = previousScroll
-    // 位置变化就记一下，退出再进来能回到同一处
-    scroller.addEventListener('scroll', () => saveSessionSoon(), { passive: true })
+    // 位置变化就记一下，退出再进来或切页签都能回到同一处
+    scroller.addEventListener(
+      'scroll',
+      () => {
+        state.compareScrollTop = scroller.scrollTop
+        saveSessionSoon()
+      },
+      { passive: true },
+    )
   }
   const outline = document.querySelector('.outline')
   if (outline && previousOutline) outline.scrollTop = previousOutline
@@ -2921,6 +2941,10 @@ function renderTopbar() {
 }
 
 function switchTab(key) {
+  const compareEl = document.querySelector('.compare-scroll')
+  if (compareEl) state.compareScrollTop = compareEl.scrollTop
+  const pageEl = document.querySelector('.page-scroll')
+  if (pageEl) state.pageScrollTop = pageEl.scrollTop
   state.tab = key
   if (key === 'card') {
     loadCard().then(() => render())

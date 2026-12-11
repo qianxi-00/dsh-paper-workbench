@@ -203,6 +203,28 @@ class PdfQuality(unittest.TestCase):
         res = self.command("text", ref_pdf, pages=[1, 2])
         self.assertGreater(len(res["pages"][1]["blocks"]), 0)
 
+    def test_figure_region_not_clipped_by_large_text_inside_diagram(self):
+        # 架构图内部的大字号符号（如 12.6pt 省略号）落在绘图簇内，不能被误当成正文行把图上半截切掉。
+        pdf = self.root / "diagram-large-label.pdf"
+        with fitz.open() as doc:
+            page = doc.new_page(width=600, height=800)
+            # 顶部正文（10pt），再下方是架构图（y=120..260），图内含 12.6pt 符号，图下是 Figure 4 图注
+            page.insert_text((60, 80), "Body paragraph above the diagram with standard ten point font size.", fontsize=10)
+            page.draw_rect(fitz.Rect(70, 120, 530, 260), color=(0.2, 0.2, 0.2), fill=(0.95, 0.95, 0.98), width=1.5)
+            page.draw_rect(fitz.Rect(100, 140, 220, 190), color=(0.1, 0.4, 0.8), width=1.0)
+            page.insert_text((250, 200), "...", fontsize=12.6)
+            page.insert_text((110, 240), "(a) Parallel", fontsize=8.5)
+            page.insert_text((70, 285), "Figure 4 | Two forms of task-level recursion across candidate harnesses.", fontsize=9.5)
+            page.insert_text((60, 340), "Body paragraph below the caption with standard ten point font size.", fontsize=10)
+            doc.save(pdf)
+        figs = self.command("figures", pdf)["figures"]
+        self.assertEqual(len(figs), 1, figs)
+        fig = figs[0]
+        # 完整图形上沿应在 120 附近（允许少量 padding），绝不能被 y=200 的 '...' 切到 190+
+        self.assertLess(fig["y"], 125.0, fig)
+        self.assertGreater(fig["y2"], 255.0, fig)
+        self.assertGreater(fig["y2"] - fig["y"], 130.0, fig)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
