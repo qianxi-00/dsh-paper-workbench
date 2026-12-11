@@ -7046,6 +7046,12 @@ function renderPromptsSection(aiDraftObj) {
             'aria-selected': ui.tab === t.id ? 'true' : 'false',
             class: 'prompts-tab' + (ui.tab === t.id ? ' active' : ''),
             onclick: () => {
+              if (ui.tab !== t.id) {
+                ui.previewReqSeq += 1
+                ui.previewLoading = false
+                ui.previewSlot = ''
+                ui.previewResult = null
+              }
               ui.tab = t.id
               renderModals()
             },

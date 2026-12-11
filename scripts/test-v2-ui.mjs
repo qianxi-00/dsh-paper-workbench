@@ -206,8 +206,9 @@ async function createFixture(extraHandlers = {}, opts = {}) {
     navigator: { clipboard: { writeText: async () => {} } },
     fetch,
     localStorage: { getItem: (k) => ls.get(k) ?? null, setItem: (k, v) => ls.set(k, v) },
-    setTimeout: () => 1,
-    clearTimeout() {},
+    setTimeout: opts.setTimeout || (() => 1),
+    clearTimeout: opts.clearTimeout || (() => {}),
+    ...(opts.requestAnimationFrame ? { requestAnimationFrame: opts.requestAnimationFrame } : {}),
     setInterval: () => 1,
     clearInterval() {},
     console: { ...console, error: (...a) => errors.push(a) },
@@ -830,6 +831,113 @@ await check('P1-9 请求序号竞态守卫：runAutoClassify 与 citations.expor
   assert.equal(fPrompts.pb.state.promptsUi.previewResult?.system, 'NEW-PREVIEW', '旧 prompts.preview 响应不得覆盖最新槽位预览')
 })
 
+for (const from of ['translate', 'explain']) {
+  for (const leave of ['other-tab', 'round-trip', 'close-settings', 'close-preview']) {
+    for (const outcome of ['success', 'failure']) {
+      await check(`提示词预览 ${from}/${leave}/${outcome} 作废旧回包且保留新请求与草稿`, async () => {
+        const pending = []
+        const f = await createFixture({
+          'settings.get': async () => ({ config: {}, dataRoot: '/tmp/pb' }),
+          'doctor.run': async () => ({ ok: true, checks: [] }),
+          'stats.usage': async () => ({ totals: { calls: 0, totalTokens: 0 } }),
+          'prompts.get': async () => ({
+            config: { version: 1, preset: 'academic-default', glossary: [] },
+            presets: [{ id: 'academic-default', name: '学术精译' }],
+          }),
+          'prompts.preview': async (args) => new Promise((resolve, reject) => pending.push({ args, resolve, reject })),
+        })
+        const ui = f.pb.state.promptsUi
+        const root = () => f.document.getElementById('pb-modal-root')
+        const clickTab = async (tab) => {
+          const label = tab === 'translate' ? '翻译与审校' : '深度解读框架'
+          await root().querySelectorAll('.prompts-tab').find((b) => b.textContent === label).emit('click')
+        }
+        const startPreview = () => root().querySelectorAll('button').find((b) => b.textContent === '实时预览').emit('click')
+        const open = async () => {
+          f.pb.openSettings()
+          await f.settle()
+          ui.open = true
+          f.pb.renderModals()
+          await clickTab(from)
+        }
+        const leavePreview = async () => {
+          if (leave === 'close-settings') {
+            await f.document.getElementById('settings-close').emit('click')
+          } else if (leave === 'close-preview') {
+            await root().querySelectorAll('button').find((b) => b.textContent === '关闭预览').emit('click')
+          } else {
+            const previousTab = ui.tab
+            await clickTab(previousTab === 'translate' ? 'explain' : 'translate')
+            if (leave === 'round-trip') await clickTab(previousTab)
+          }
+        }
+        const finishOld = (request) => outcome === 'success'
+          ? request.resolve({ system: 'STALE_FROM_OLD_TAB' })
+          : request.reject(new Error('STALE_FAILURE_FROM_OLD_TAB'))
+        const assertEmpty = () => {
+          assert.equal(ui.previewResult, null, '离开后迟到的成功或失败不得发布')
+          assert.equal(ui.previewSlot, '')
+          assert.equal(ui.previewLoading, false)
+          assert.equal(root().querySelector('#prompt-preview-box'), null)
+          assert.doesNotMatch(root().textContent, /STALE_(?:FROM|FAILURE)/)
+        }
+        await open()
+        const textarea = root().querySelector('.prompts-tab-body textarea')
+        textarea.value = 'UNSAVED_DRAFT'
+        await textarea.emit('input')
+        const draft = f.pb.state.promptsDraft
+        const draftBytes = JSON.stringify(draft)
+        const old = startPreview()
+        await f.settle()
+        assert.equal(pending.length, 1)
+        await leavePreview()
+        finishOld(pending[0])
+        await old
+        await f.settle()
+        assertEmpty()
+        if (leave !== 'close-settings') {
+          assert.equal(f.pb.state.promptsDraft, draft)
+          assert.equal(JSON.stringify(draft), draftBytes)
+          assert.equal(f.pb.state.promptsDirty, true)
+        } else {
+          await open()
+        }
+
+        // 再离开一次；旧成功/失败的 finally 不得把新页签请求标成空闲。
+        const late = startPreview()
+        await f.settle()
+        await leavePreview()
+        assertEmpty()
+        if (leave === 'close-settings') await open()
+        const current = startPreview()
+        await f.settle()
+        assert.equal(pending.length, 3)
+        assert.equal(ui.previewSlot, pending[2].args.slot)
+        assert.equal(ui.previewLoading, true)
+        finishOld(pending[1])
+        await late
+        await f.settle()
+        assert.equal(ui.previewLoading, true, '旧 finally 不得结束新请求的 busy 状态')
+        assert.equal(ui.previewResult, null)
+        assert.equal(ui.previewSlot, pending[2].args.slot)
+        pending[2].resolve({ system: 'CURRENT_PREVIEW' })
+        await current
+        await f.settle()
+        assert.equal(ui.previewLoading, false)
+        assert.equal(ui.previewResult.system, 'CURRENT_PREVIEW')
+        assert.match(root().querySelector('#prompt-preview-box').textContent, /CURRENT_PREVIEW/)
+        await clickTab(ui.tab)
+        assert.equal(ui.previewResult.system, 'CURRENT_PREVIEW', '重复点击当前页签应保留正常预览')
+        if (leave !== 'close-settings') {
+          assert.equal(f.pb.state.promptsDraft, draft)
+          assert.equal(JSON.stringify(draft), draftBytes)
+          assert.equal(f.pb.state.promptsDirty, true)
+        }
+      })
+    }
+  }
+}
+
 await check('P2-13 对照页按 data-key 锚定防漂移、pageScrollTop 跨会话持久化与双语弹窗切原文保位', async () => {
   const f = await createFixture({
     'zhpdf.status': async () => ({ exists: true, stale: false, pages: 6, writtenBlocks: 2, overflowBlocks: [], job: { status: 'done' } }),
@@ -922,6 +1030,79 @@ await check('P2-13 对照页按 data-key 锚定防漂移、pageScrollTop 跨会�
     assert.equal(f.pb.state.compareAnchor, null, '切换新论文时必须清空 compareAnchor')
   } finally {
     Element.prototype.getBoundingClientRect = origRect
+  }
+})
+
+await check('对照页锚点随多帧布局与延迟布局收敛，用户滚动、切页签或切篇后停止校正', async () => {
+  const originalRect = Element.prototype.getBoundingClientRect
+  try {
+    for (const cancel of ['', 'wheel', 'tab', 'paper']) {
+      const frames = []
+      const advanceFrame = () => {
+        assert.equal(typeof frames[0], 'function', '布局尚未稳定时必须继续安排校正帧')
+        frames.shift()()
+      }
+      const timers = new Map()
+      let timerId = 0
+      let paragraphTop = 1000
+      Element.prototype.getBoundingClientRect = function () {
+        if (this.classList.contains('compare-scroll')) return { top: 50, bottom: 750 }
+        const key = this.getAttribute('data-key')
+        if (key === 'h1' || key === 'h2') {
+          const top = 50 + (key === 'h1' ? 100 : paragraphTop) - (this.closest('.compare-scroll')?.scrollTop || 0)
+          return { top, bottom: top + 80 }
+        }
+        return originalRect.call(this)
+      }
+      const f = await createFixture({}, {
+        requestAnimationFrame: (fn) => { frames.push(fn) },
+        setTimeout: (fn, delay) => { const id = ++timerId; timers.set(id, { fn, delay }); return id },
+        clearTimeout: (id) => { timers.delete(id) },
+      })
+      await f.pb.openPaper('paper-a')
+      await f.settle()
+      const before = f.document.querySelector('.compare-scroll')
+      before.scrollTop = 988
+      await before.emit('scroll')
+      await f.document.querySelector('[data-tab="page"]').emit('click')
+      await f.settle()
+      // 等待原文页异步加载和绘制结束，只观察本次切回对照页的收敛帧。
+      frames.length = 0
+      await f.document.querySelector('[data-tab="compare"]').emit('click')
+      const scroller = f.document.querySelector('.compare-scroll')
+      assert.equal(scroller.scrollTop, 988)
+      assert.equal(frames.length, 1, '切回对照页后必须安排布局收敛帧')
+
+      paragraphTop += 300
+      advanceFrame()
+      assert.equal(scroller.scrollTop, 1288, '首帧布局变化后保持段落相对视口位置')
+      paragraphTop += 200
+      advanceFrame()
+      assert.equal(scroller.scrollTop, 1488, '下一帧继续校正新展开的段落高度')
+      advanceFrame()
+      advanceFrame()
+      const delayed = [...timers.values()].find((timer) => timer.delay === 160)
+      assert.ok(delayed, '连续稳定帧后仍需校正延迟布局')
+
+      if (cancel === 'wheel') {
+        await scroller.emit('wheel')
+        scroller.scrollTop = 1700
+        await scroller.emit('scroll')
+      } else if (cancel === 'tab') {
+        await f.document.querySelector('[data-tab="page"]').emit('click')
+      } else if (cancel === 'paper') {
+        await f.pb.openPaper('paper-b')
+      }
+      const stoppedAt = scroller.scrollTop
+      paragraphTop += 100
+      delayed.fn()
+      assert.equal(scroller.scrollTop, cancel ? stoppedAt : 1588, cancel ? '取消后的迟到回调不得夺回滚动控制权' : '延迟布局后仍保持原锚点')
+      if (cancel === 'wheel') {
+        assert.equal(f.pb.state.compareScrollTop, 1700, '用户滚动必须更新保存位置')
+      }
+    }
+  } finally {
+    Element.prototype.getBoundingClientRect = originalRect
   }
 })
 
