@@ -1679,3 +1679,16 @@
 - **去重资料**：刷新107张全状态Issue（46 OPEN、61 CLOSED、53 CLOSED+fixed-in-dev、0 needs-human），核对#78七项、CLOSED/fixed-in-dev的#87及开放PR #234/#242；读取dev与agent/loop-memory的ledger/LESSONS，两支最高Seen均2，无晋升项。本轮无候选，不作产品去重完成或已修复声明。
 - **滚动账本与日更**：仅追加本段并保留历史字节前缀；上次日更PR #173于`2026-12-10T02:44:21Z`合入，已超过24h，复用现有每日汇总PR #242，不重复建PR。追加前head `6ce0a9746bf54a984755404b5387cd535d31620d`的CI `48702880649`六矩阵全绿；追加后必须绑定新head重新验收，不沿用旧QA/CI。已通知正在续核的Leader chat `100fe19e-cf8f-4b0f-a604-25069e541bb7`刷新head；正式合入仍需独立close-qa、6/6 CI与merge-lock。
 - **未测边界**：无业务复现、完整npm/CI、真实DSH/浏览器、Zotero/用户文库或其他外部能力验收；未改业务源码、版本号或CHANGELOG，未释放其他轮次守卫。
+
+<!-- loop-open:open-20261211T043014Z -->
+
+## Open135 — open-20261211T043014Z（2026-12-11 12:30 +08:00）
+
+- **固定基线与合规**：`dev@1c15d0a127fa257c526b9104b5b856fd49cafe53`，tree `c27076adb1764ffcc7654f8245358ba77d836c58`；Leader chat `00e8fa47-cc22-43ff-9ef7-9861c41b1498`，事项652。专属A chat `344ad565-58a2-411a-a157-7b5486057ac3` / B chat `e04c36b5-e1de-46cd-916f-f8ae82cfef2e` 显式新开codex/model/xhigh，正式question回合原生turn_context再核均为`xingchiapi/gpt-6.1-sol/xhigh`；无嵌套subagent。Leader独立检查两路源码各248/248 blob与固定对象完全一致。
+- **A · NEW_FINDING / P2**：fingerprint `store-addpaper-index-commit-failure-leaves-orphan-retry-duplicates`。普通BibTeX/RIS仅题录首次入库先写meta后写index，index单次ENOSPC或替换EACCES时API拒绝但遗留未索引meta；独立冷读不可见、重试生成同DOI第二ID，显式缺失索引恢复后两身份均出现。24业务进程专项140P/32F/0SKIP/0fixtureErrors，正常对照56P/0F、原citations8P/0F；没有已有题录/PDF/笔记删除证据，恢复是另行显式检查，不推断索引会自动丢失。
+- **B · NEW_FINDING / P2**：fingerprint `zotero-first-missing-attachment-shadows-valid-pdf`，承接Open132的DEFERRED候选，在本轮固定源码合规独立重验。storage/绝对路径/file URL首附件缺失或非PDF时不选后续有效PDF，预览/正式导入跳过，确认仅题录后持久空srcPath且独立冷读不能打开。暖57P/18F、冷14P/2F、原citations8P/0F、真实PDF桥7P/0F，合计86P/20F/0SKIP/0fixtureErrors；正常在前/单有效/全缺失/删除标记/重复导入及11次预览零写均过。
+- **去重与唯一建单**：刷新242条全状态Issue/PR（107业务Issue，46OPEN、61CLOSED、53CLOSED+fixed-in-dev、0needs-human）和111评论，核对两支ledger/LESSONS、#78七项/#87及#103/#160/#171/#213/#222/#224/#235/#238。A本地dedupe=false；B=true仅指Open132的issue=null/REPORTED待验记录，非正式单重复；两枚指纹GitHub精确搜索均空。本轮仅Leader创建合并Issue [#243](https://github.com/qianxi-00/dsh-paper-workbench/issues/243)，含独立复现/验收，回读OPEN+bug。两支LESSONS最高Seen=2，无晋升条目。
+- **滚动账本与日更**：仅追加本段并保留完整历史字节前缀，追加前`agent/loop-memory@c524d711b42fd9c6531e97f296b50de15a016725`；最近日更PR#173于`2026-12-10T02:44:21Z`合入，已超24h，复用开放日更[#242](https://github.com/qianxi-00/dsh-paper-workbench/pull/242)，不重复建PR。新head须重跑六矩阵CI并独立close-qa，通过后Leader持merge-lock合dev；日更收口仍由事项648协调，先清旧业务PR#234，本轮不合入dev。
+- **证据、守卫与未测**：证据根`C:/Users/15146/loop/dsh-paper-workbench/open-20261211T043014Z`；A `a/probe.mjs/raw.log/results.json`，B `b/run.mjs/probe.log/citations.log/pdf-validation.log/run-cdlOGR/result.json`。A贡献653、B654均Done且真实chat守卫均已释放；观测峰值6/6，Leader收口再释放自有槽，不动其他轮次。白名单子进程、随机合成库、业务网络尝试0；未验真实DSH/浏览器/Zotero/用户库、真实磁盘/权限/崩溃与跨进程写竞争、外置DB、其他OS/Node或完整npm/CI；未改业务源码、版本号、CHANGELOG。
+
+<!-- loop-v4-open:open-20261211T043014Z fingerprint:store-addpaper-index-commit-failure-leaves-orphan-retry-duplicates fingerprint:zotero-first-missing-attachment-shadows-valid-pdf issue:243 -->
