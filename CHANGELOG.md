@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.1.0] - 2026-12-11
+
+- **规则 + AI 双层混合论文自动分类管理**：新增零依赖分类引擎 `lib/classify.js`，第一层在入库时提供零 Token 规则自动归类（优先级：用户期望分类 > 已有分类复用 > 订阅主题 > 内置 12 方向高精度规则 > arXiv 官方学科映射，绝不覆盖显式或目录指定分类），第二层通过侧边栏「✨ 智能分类」弹窗调用独立 AI 通道批量生成分类、精炼标签与一句话依据，预览勾选编辑后再落库（无模型时优雅降级为本地规则）；接入 `classify` 可配置提示词槽位与 `paper_library(action="classify_suggest")` 工具，并实时同步 RAG 专题检索索引。
+- **全局 UI 暗黑主题与界面打磨**：顶栏新增独立 `☀️ / 🌙` 全局暗黑主题切换（设置页支持「跟随系统 / 浅色 / 深色」并跨重启持久化至 `ui.json`），与「◐ PDF 深色」画布反相独立共存；全量适配侧栏、弹窗、输入控件、提示词编辑器与引文图谱暗色对比度；修复侧栏工具栏按钮在默认宽度下竖排折行、分类弹窗未定义 `--border` 变量、手动输入分类名未即时解锁应用按钮、以及原文页底部框选操作条越界遮挡。
+- **多源学术检索与知网支持**：扩展在线检索引擎支持 Crossref、PubMed、Semantic Scholar 与中文学术/知网多源聚合分页，完善 PubMed 业务错误与摘要失败后的分页恢复及重试游标保留，并透传 `networkConfig` 代理配置至在线入库与 `paper_import` 工具。
+- **DSH 0.2.3 兼容与 PDF/阅读器稳定性**：适配 `@deepseek-ai/dsh@0.2.3` 的 `connection.admit` + `auth: 'required'` 鉴权与 `sessions.retain` `facets: { conversation: true }`；修复矢量架构图内部大字号标签导致配图上半截被裁切（Figure 3/4/9）、双栏论文单栏配图丢失、90°/270° 旋转页位图坐标错位（`FIGURES_VERSION` 升至 `3` 自动重抽）；修复悬停段落 `.para-tools` 被 `content-visibility: auto` 裁切，并实现对照页 ↔ 原文页切页签多帧收敛段落锚定保位（`0–1.6px` 级精度）及 `pageScrollTop` 跨会话持久化。
+- **检索、书目导入与 CI 性能**：修复 SQLite FTS5 `bm25()` 10 列权重错位恢复标题 2× 加权，消除 FTS5 模式下增量同步重写 `rag-bm25.json` 写放大；划词精译占位符同时兼容 `{{context}}` 与 `{{contextText}}`；BibTeX/Zotero 本地 PDF 导入复用 `importOne` 保留页数探测、`copy/link` 策略与自动分类；Windows CI 经只读共享快照与并行安装器池提速 ~3.6×。
+
 ## [2.0.0] - 2026-12-11
 
 - **常驻毫秒级 PDF 协处理引擎**：`assets/pdf_tool.py` 新增常驻 JSONL Worker（`--worker`，空闲 300 秒自动退出、`PB_PDF_NO_WORKER=1` 一键回退单次模式、优先 `import pymupdf as fitz`），8 条按 `(realpath, mtime_ns, size, blake2b_16)` 键控的文档 LRU 缓存避免 Windows 文件锁并确保同 stat 替换失效；新增 `crop_region` / `page_bundle` 复合热调用与 `scripts/bench-perf.mjs`（8 页实测 `info` **101.8x**、`pageLines` **68.3x**、`cropRegion` **42.9x**、`pageBundle` **10.1x**、`renderPage` **9.9x**）。
