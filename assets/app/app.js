@@ -7760,9 +7760,24 @@ async function quickSubscribeArxivTarget(label, domainId, categoryCode) {
   }
 }
 
+const ONLINE_SOURCE_BADGE = {
+  arxiv: 'arXiv',
+  openalex: 'OpenAlex',
+  crossref: 'Crossref',
+  pubmed: 'PubMed',
+  semanticscholar: 'Semantic Scholar',
+  cn: '中文学术',
+}
+
+function buildCnkiUrlClient(q) {
+  const clean = String(q || '').trim()
+  return clean ? 'https://kns.cnki.net/kns8s/defaultresult/index?kw=' + encodeURIComponent(clean) : 'https://kns.cnki.net/kns8s/'
+}
+
 function renderOnlineResultCard(item) {
   const pubDate = item.publishedAt || item.published || ''
   const dateTag = pubDate ? String(pubDate).slice(0, 10) : item.year || ''
+  const cnkiHref = item.cnkiUrl || (/[\u3400-\u4dbf\u4e00-\u9fff]/.test(String(item.title || '')) ? buildCnkiUrlClient(item.title) : '')
   return h(
     'div',
     { class: 'result' },
@@ -7770,8 +7785,9 @@ function renderOnlineResultCard(item) {
     h(
       'div',
       { class: 'a' },
-      item.source ? h('span', { class: 'badge' }, item.source) : null,
+      item.source ? h('span', { class: 'badge' }, ONLINE_SOURCE_BADGE[item.source] || item.source) : null,
       dateTag ? h('span', { class: 'badge' }, String(dateTag)) : null,
+      Number.isInteger(item.citations) && item.citations > 0 ? h('span', { class: 'badge' }, '被引 ' + item.citations) : null,
       Array.isArray(item.categories) && item.categories.length ? h('span', { class: 'badge' }, item.categories[0]) : null,
       [fmtAuthors(item.authors), item.venue].filter(Boolean).join(' · '),
     ),
@@ -7799,6 +7815,9 @@ function renderOnlineResultCard(item) {
         },
       }, item.pdfUrl ? '下载并入库' : '无开放 PDF'),
       item.url || item.absUrl ? h('button', { onclick: () => openOriginalPaper(item) }, '打开原文页') : null,
+      cnkiHref
+        ? h('a', { class: 'btn-link ghost', href: cnkiHref, target: '_blank', rel: 'noopener noreferrer', title: '在浏览器打开知网检索该文（下载 PDF 或导出 RIS/BibTeX 后可直接导入工作台）' }, '知网查全文 ↗')
+        : null,
       h('button', { onclick: () => insertGeneralPrompt('帮我查找并研读这篇论文：' + item.title + (item.doi ? '（DOI ' + item.doi + '）' : '') + '，提炼研究动机、方法设计与核心结论。') }, '让 agent 读'),
     ),
   )
@@ -7812,7 +7831,7 @@ function renderOnline() {
       { class: 'online-bar' },
       h('input', {
         type: 'search',
-        placeholder: '关键词 / arXiv ID / DOI，例如：prompt tuning、quant-ph 或 2103.10385',
+        placeholder: '中英文关键词 / arXiv ID / DOI，例如：大语言模型、prompt tuning 或 2103.10385',
         value: state.online.q,
         oninput: (event) => {
           state.online.q = event.target.value
@@ -7824,15 +7843,34 @@ function renderOnline() {
       h(
         'select',
         {
+          id: 'online-source-select',
           onchange: (event) => {
             state.online.source = event.target.value
           },
         },
         h('option', { value: 'both', selected: state.online.source === 'both' }, 'arXiv + OpenAlex'),
+        h('option', { value: 'all', selected: state.online.source === 'all' }, '全源聚合（5 源）'),
+        h('option', { value: 'cn', selected: state.online.source === 'cn' }, '中文学术（知网/期刊）'),
         h('option', { value: 'arxiv', selected: state.online.source === 'arxiv' }, '仅 arXiv'),
         h('option', { value: 'openalex', selected: state.online.source === 'openalex' }, '仅 OpenAlex'),
+        h('option', { value: 'crossref', selected: state.online.source === 'crossref' }, '仅 Crossref（DOI 期刊）'),
+        h('option', { value: 'pubmed', selected: state.online.source === 'pubmed' }, '仅 PubMed（生物医学）'),
+        h('option', { value: 'semanticscholar', selected: state.online.source === 'semanticscholar' }, '仅 Semantic Scholar'),
       ),
       h('button', { class: 'primary', onclick: doSearch, disabled: state.online.loading }, state.online.loading ? '检索中…' : '检索'),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'ghost',
+          id: 'online-cnki-jump',
+          title: '在外部浏览器直达中国知网检索当前关键词（支持下载 PDF 或导出 RIS/BibTeX 后导入工作台）',
+          onclick: () => {
+            window.open(buildCnkiUrlClient(state.online.q), '_blank', 'noopener,noreferrer')
+          },
+        },
+        '知网检索 ↗',
+      ),
       h('button', { id: 'browse-history-toggle', 'aria-expanded': String(state.browseHistory.open), onclick: toggleBrowseHistory }, state.browseHistory.open ? '返回检索' : '浏览历史'),
       state.online.queried
         ? h('button', { class: 'ghost', onclick: () => { clearOnlineSearch(); render() } }, '返回学科与订阅流')
@@ -11786,7 +11824,9 @@ async function bootInner() {
   render()
   // 面板关掉再打开等于重开页面：把上次看到哪儿、停在哪个页签还原回去。
   // 本地一份（同端口刷新快）+ 服务端一份（桌面端重启换端口也不丢），取较新的。
-  const session = pickSession(loadSession(), await loadSessionRemote())
+  const remoteSession = await loadSessionRemote()
+  const session = pickSession(loadSession(), remoteSession)
+  const useRemotePrefs = session === remoteSession
   if (session && typeof session === 'object') {
     state.onlineNavCollapsed = session.onlineNavCollapsed === true
     let localHasLayout = false
@@ -11802,7 +11842,7 @@ async function bootInner() {
       /* 隐私模式下忽略 */
     }
     let appliedRemotePrefs = false
-    if (!localHasLayout && session.layout && typeof session.layout === 'object') {
+    if ((useRemotePrefs || !localHasLayout) && session.layout && typeof session.layout === 'object') {
       state.layout = {
         side: clampNumber(session.layout.side, LAYOUT_LIMITS.side.min, LAYOUT_LIMITS.side.max, state.layout.side),
         outline: clampNumber(session.layout.outline, LAYOUT_LIMITS.outline.min, LAYOUT_LIMITS.outline.max, state.layout.outline),
@@ -11813,11 +11853,11 @@ async function bootInner() {
       }
       appliedRemotePrefs = true
     }
-    if (!localHasTree && Array.isArray(session.expanded)) {
+    if ((useRemotePrefs || !localHasTree) && Array.isArray(session.expanded)) {
       state.expanded = new Set(session.expanded.filter((item) => typeof item === 'string'))
       appliedRemotePrefs = true
     }
-    if (!localHasAi && session.readerAi && typeof session.readerAi === 'object') {
+    if ((useRemotePrefs || !localHasAi) && session.readerAi && typeof session.readerAi === 'object') {
       state.ai = {
         translateOn: session.readerAi.translateOn === true,
         onlyZh: session.readerAi.onlyZh === true,
@@ -11826,12 +11866,23 @@ async function bootInner() {
       }
       appliedRemotePrefs = true
     }
-    if (!localHasDark && [0, 1, 2].includes(session.dark)) {
+    if ((useRemotePrefs || !localHasDark) && [0, 1, 2].includes(session.dark)) {
       state.dark = session.dark
       applyDark()
       appliedRemotePrefs = true
     }
-    if (appliedRemotePrefs) render()
+    if (appliedRemotePrefs) {
+      // The selected session also owns the dedicated caches used on the next boot.
+      try {
+        localStorage.setItem(LAYOUT_KEY, JSON.stringify(state.layout))
+        localStorage.setItem(TREE_KEY, JSON.stringify([...state.expanded]))
+        localStorage.setItem(AI_KEY, JSON.stringify(state.ai))
+        localStorage.setItem(DARK_KEY, String(state.dark))
+      } catch {
+        /* 隐私模式下忽略 */
+      }
+      render()
+    }
   }
   if (session && session.paperId && state.papers.some((paper) => paper.id === session.paperId)) {
     sessionRestoring = true
