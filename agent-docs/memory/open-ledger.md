@@ -1732,3 +1732,13 @@
 - **轻量证据**：`C:/Users/15146/loop/dsh-paper-workbench/open-20261211T063015Z`；A `probe-wal.mjs/probe.log/REPORT.txt`，B `probe.mjs/probe.log/results.json/baseline.log/SUMMARY.txt` 位于各角色子目录；Leader `final-dedupe.json/created-issue.json/ledger-result.json`，未打包或生成批量审计文件。
 
 <!-- loop-v4-open:open-20261211T063015Z fingerprint:zotero-wal-stat-error-imports-checkpointed-stale-metadata fingerprint:search-exact-doi-overrides-selected-provider-and-all-source-fallback issue:250 -->
+
+<!-- loop-open:open-20261211T0930Z -->
+
+## Open140 — open-20261211T0930Z（2026-12-11 17:30 +08:00）
+
+- **终态：DEFERRED_CAPACITY**。Leader chat `8a3d7410-bf46-40b5-b931-94a7b5b4f166`；事项675。原生guard两次返回6/6；status可回收槽位0。没有新建open-a/open-b会话、没有裸worker或嵌套代理；不以TTL届满推断会话已静止，不释放他人槽位。
+- **固定基线**：fetch锁定`origin/dev@ea5f5e6205a2bb65fa04929767ac131d820876e1`，tree `ee84ed573b9070ef928472cb150cda02635df6ae`；本轮未执行产品探针、完整测试或新QA，不能据此声明NO_NEW_FINDING。
+- **去重快照**：全分页读取110张业务Issue（48 OPEN、62 CLOSED，其中54 CLOSED+fixed-in-dev）；纳入#78 OPEN、#87 CLOSED/fixed-in-dev。开放PR为#242（每日账本）和#248（PubMed恢复），均指向dev。两支open-ledger/LESSONS已读取；LESSONS为相同blob `925d8c6d2a4f5b020dbf93919c564ebf683cd5ae`，50条Seen记录、最高2，无晋升项。没有候选fingerprint，不写空指纹、不创建新Issue。
+- **滚动账本**：仅追加本段并保留远端旧账本全部字节，使用仓外独立Git索引及普通快进push；不改现有工作区。上次每日PR#173于`2026-12-10T02:44:21Z`合入，已超过24h；复用开放PR[#242](https://github.com/qianxi-00/dsh-paper-workbench/pull/242)，不重复建PR。追加前head `e9ed7dedfc288d04e84b0473179d922f8a33037d`的6项CI成功仅属于旧head；新head/base必须重新绑定CI和独立QA，本Open不合入dev。
+- **收口边界**：本轮两路巡检延期，不代表产品无问题；仅释放本Leader自己的guard，其他会话保留。后续沿现有Open调度重新核容量，不创建重复提醒、不要求Owner决策。
