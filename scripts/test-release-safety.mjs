@@ -867,6 +867,13 @@ try {
         })
       })
     })
+    check('CLI npm 真实长输出: 完整脱敏后截断且及时返回', () => {
+      const result = spawnSync(process.execPath, [path.join(root, 'scripts/fixtures/npm-long-output.mjs')], { cwd: root, env: { ...process.env }, encoding: 'utf8', timeout: 20000, windowsHide: true })
+      assert.equal(result.error, undefined, `long-output child failed: ${result.error?.code}`)
+      assert.equal(result.status, 0, result.stdout + result.stderr)
+      assert.match(result.stdout, /PASS long-output redaction and credential coverage/)
+      console.log(result.stdout.trim())
+    })
     check('staged canary: 临时真实 Git snapshot 打包，prod formal version/业务树保持不变', () => {
       const f = fixture('stage-snapshot'), snapshot = path.join(f.dir, 'src/package')
       for (const args of [['init', '--initial-branch=fixture'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'fixture']]) assert.equal(run('git', args, snapshot).status, 0)

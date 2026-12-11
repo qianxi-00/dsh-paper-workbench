@@ -361,7 +361,9 @@ export function sanitizeNpmText(text, tokens) {
   return s
     .replace(/(?<![A-Za-z0-9_])npm_[A-Za-z0-9_=-]+/g, '[REDACTED]')
     .replace(/(?<![A-Za-z0-9_])gh[pousr]_[A-Za-z0-9_]+/g, '[REDACTED]')
-    .replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^\s/@]+@)/g, '$1[REDACTED]@')
+    // Try each scheme-character run once; unanchored retries on long plain text are quadratic.
+    // Keep a non-letter prefix so matching after digits/+.- retains the original redaction.
+    .replace(/(?<![A-Za-z0-9+.-])([0-9+.-]*[A-Za-z][A-Za-z0-9+.-]*:\/\/)([^\s/@]+@)/g, '$1[REDACTED]@')
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [REDACTED]')
     .replace(/\b(Authorization)\s*:\s*[^\r\n,;]+/gi, '$1: [REDACTED]')
     .replace(/\b(_authToken|_auth|NODE_AUTH_TOKEN|NPM_TOKEN|GH_TOKEN|GITHUB_TOKEN|authToken|access_token|password|passwd|secret|token)"?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi, '$1=[REDACTED]')

@@ -13,6 +13,7 @@
 - **Seen**：1（2026-12-12 #281；`scripts/release-candidate-cli.mjs`、`scripts/release-candidate.mjs`、`scripts/test-release-safety.mjs`）
 - **现象**：Release run `48850581241/attempt1` 在 public npm pack 阶段失败，共享封装仅抛泛化错误，未保留退出码、signal、进程错误或 stdout/stderr；后续门禁摘要还截断到 200 字符。独立用户目录和临时缓存下，Windows / Node `22.23.5` / npm `10.9.9` 同一公开命令成功取到 `1119063` 字节且 SHA-512 匹配，只证明当次下载成功，不能还原此前 Actions 失败原因，也不覆盖 install/JS/PDF 验收。
 - **规避做法**：失败的 npm 命令在共享封装中保留有界进程字段；先按已有规则和明确凭据名脱敏，再截取输出尾部，后续门禁摘要保留足够空间。回归覆盖真实打包调用路径中的退出码、超时/signal、两条输出流、凭据与长度边界，并验证 12 次失败后的门禁消息和 unhealthy 签名事件。保留原有公开环境白名单、重试次数、失败阻断与发布权限；缺少历史底层证据时只补观测，不猜测或改动产品行为。
+- **同任务长输出返工（不重复累计 Seen）**：摘要长度有界不代表脱敏耗时有界；共享 URL 协议正则对无分隔普通字母串逐位重试，256KiB 真实失败子进程会卡过 10 秒，阻塞后续重试和 unhealthy 持久化。在共享脱敏入口按协议字符段起点匹配，并保留数字/符号前缀后的原匹配语义；完整脱敏之后才截尾。默认发布安全测试在有硬超时的独立进程内执行真实失败子进程，覆盖 256KiB 两流、8MiB+4MiB 输出、七类明确凭据、URL/Bearer/Basic/config 及跨截断边界长 token。耗时断言留出 CI 调度裕量，合成输出证据不外推公网 npm 或真实发布成功。
 
 ### L-I126B：会话选中新来源后，独立偏好缓存也必须服从该来源
 - **Seen**：1（2026-12-11 #126 B；`assets/app/app.js`、`scripts/test-reader-bridge.mjs`）
