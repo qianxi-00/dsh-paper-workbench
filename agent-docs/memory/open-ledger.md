@@ -1893,3 +1893,15 @@
 - **滚动/日更与收口**：仅将本段追加agent/loop-memory，以原始Buffer、hash-object --no-filters及独立临时index保全所有历史原始字节，不改共享checkout。最近日更PR242 mergedAt `2026-12-11T11:17:41Z`，本轮未满24h，不提日更PR；下次门槛 `2026-12-12T11:17:41Z`。贡献763/764/765均done，正式结论回邮，真实本人守卫已释放；Leader远端读回前缀/完整追加段/单marker及diff核验后释放本轮身份并结束事项762，不触碰其他轮次。
 
 <!-- loop-v4-open:open-20261211T223025Z fingerprint:academic-export-rich-annotations-shadow-page-highlights issue:291 -->
+
+## Open154 — open-20261211T233027Z（2026-12-12 07:30 +08:00）
+
+- **固定基线与调度**：dev `47676b261d779eec3680b16670605d7c5c79b67b`，tree `0b965122812fd7aaddd126d2d165dae10fb91d0f`；Leader chat `637b25bc-90e0-4d07-952e-b9163d648fae`/事项767；open-a新chat `e542b79a-a4c5-435f-b3d7-b32ffd78f31f`，open-b新chat `63345d90-f40c-4dc9-8093-db2f11df2ead`。显式codex/xingchiapi/gpt-6.1-sol/xhigh，原生turn_context已核，无嵌套代理/裸worker，guard观测最高4/6。
+- **A — NEW_FINDING / P2**：fingerprint `annotation-mirror-notes-read-error-overwrites-saved-page-highlights` → [#292](https://github.com/qianxi-00/dsh-paper-workbench/issues/292)。已有迁移标记、两条富标注与两条原文页高亮时，单次notes.json读取EIO/EACCES后原annotations.save编辑或annotations.delete单条删除仍成功返回，却将高亮2→0真实写盘；SQLite/JSON暖读与独立新PID均保留丢失状态，邻篇字节保持。store.js:119–128非strict读取回退，:1115镜像未strict，:1116–1121覆盖notes；:1163/:1175共用路径。顺序操作，无需并发或清空。
+- **A证据与验收**：`node open154/open-a/probe.mjs`共100 PASS/24 FAIL/0 SKIP/0 fixtureErrors，SQLite暖40P/8F冷10P/4F、JSON相同；24红为同根缺陷检出，四业务PID。原test-store另153P/0F。正常save/delete、迁移首次读失败拒绝与恢复、邻篇/引擎对照通过。验收须覆盖单次/持续读失败、两入口、已有高亮/附注保全、明确失败或部分结果、重试及冷读一致；不要求已提交富标注事务假回滚。
+- **B — NO_NEW_FINDING / fingerprint=null**：完整原app引用按钮→BibTeX/RIS仅题录导入→原createApi/store，覆盖空输入、无PDF跳过、显式仅题录预览零写入、API前单次失败与原按钮重试、重复导入、新应用/新PID、列表/详情/分类/DOI/作者/摘要及原引用预览/下载逐字相同。SQLite暖22P/0F冷8P/0F、JSON相同，60 PASS/0 FAIL/0 SKIP/0最终fixtureErrors，四业务PID/runner exit0；原test-citations另9P/0F。两轮早期disabled空属性/异步等待夹具偏差已修正保留，不计产品失败，不登记空指纹。
+- **Leader核验与去重**：独立按raw Git blob逐项重算两路执行副本，各258/258一致；回读原探针、暖冷结果与专项日志，未代跑业务测试。建单前全页120业务Issue/117评论/60 CLOSED+fixed-in-dev/0 needs-human，5开放PR均main；双支完整ledger/LESSONS与#78/#87纳入。区别#103C并发回导复活、#289正常批量清空遗漏、#291导出遗漏但源保留、#114B导出读错、#186A配置冷读及#218保存反馈；两支LESSONS最高Seen2，无晋升项。仅建#292，正文含原样可运行探针并逐字回读，v4登记duplicate=false/issue292。
+- **精简证据与边界**：`C:/Users/15146/loop/dsh-paper-workbench/open154/open-a/{probe.mjs,result.json,probe.log,original-store.log}`及open-b的probe.mjs/results.json/四暖冷log/original-citations.log/source-verification.json；贡献事项768/769均done并已释放精确guard。未验真实DSH/浏览器视觉/文件选择、真实OS读故障/断电、外置PG/MySQL、跨进程竞争、真实PDF/OCR/模型/网络及完整npm/CI；不推断实际发生率。
+- **滚动与日更**：本段以远端原始Buffer保留历史字节前缀，普通快进推至agent/loop-memory并远端逐字节回读；不改主checkout、业务源码、版本或CHANGELOG。日更PR#242实际合入2026-12-11T11:17:41Z，24h门槛2026-12-12T11:17:41Z尚未到，不提新汇总PR。Leader收口后释放本轮精确guard，不触碰其他轮次。
+
+<!-- loop-v4-open:open-20261211T233027Z fingerprint:annotation-mirror-notes-read-error-overwrites-saved-page-highlights issue:292 -->
