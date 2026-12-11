@@ -576,9 +576,6 @@ try {
       'macos-latest',
       'pull_request',
       'workflow_dispatch',
-      'actions/checkout@v4',
-      'actions/setup-node@v4',
-      'actions/setup-python@v5',
       'pymupdf',
       'node --check',
       'DSH_PAPER_WORKBENCH_DATA',
@@ -590,6 +587,9 @@ try {
       'npm pack --dry-run',
     ]) {
       ok(yml.includes(token), 'ci.yml 缺少要素：' + token)
+    }
+    for (const action of ['actions/checkout', 'actions/setup-node', 'actions/setup-python', 'actions/cache']) {
+      ok(new RegExp(`uses:\\s*${action}@[a-f0-9]{40}\\b`).test(yml), 'ci.yml 缺少 SHA 锁定的 Action：' + action)
     }
     for (const branch of ['dev', 'test', 'prod', 'main']) {
       ok(new RegExp('^\\s*-\\s*' + branch + '\\s*$', 'm').test(yml), 'ci.yml 缺少触发分支：' + branch)
