@@ -14,8 +14,8 @@ export const AWESOME_YAML_PATH = 'data/plugins/qianxi-00__dsh-paper-workbench.ym
 export const BRUCE_STAR_THRESHOLD = 5
 
 export const MARKET_DESCRIPTIONS = Object.freeze({
-  zh: '零依赖 DSH 科研论文工作台：常驻毫秒级 PDF 双语对照、1–100 自由并发持久翻译、120k 上下文自适应深度精讲、原生 DSH 会话联动、可配置提示词/术语表与学科预设、云版面 OCR/中文版 PDF、arXiv/OpenAlex 订阅与 Obsidian 知识库同步；默认本地零遥测，云 OCR 与外部库按需启用。',
-  en: 'Zero-dependency DSH academic paper workbench: resident millisecond PDF bilingual reader, 1–100 concurrent persistent translation, 120k-context adaptive deep explanation, native DSH session bridge, configurable prompts/glossary/presets, optional cloud layout OCR & Chinese PDF export, arXiv/OpenAlex feeds, and Obsidian sync. Local-first with zero telemetry.',
+  zh: '零依赖 DSH 科研论文工作台：常驻毫秒级 PDF 双语对照、1–100 并发持久翻译、120k 自适应深度精讲、规则+AI 自动分类、全局暗黑主题、可配置提示词/术语表、多源学术/知网检索、双语 PDF 与 Obsidian 同步；默认本地零遥测。',
+  en: 'Zero-dependency DSH academic paper workbench: resident millisecond PDF bilingual reader, 1–100 concurrent persistent translation, 120k-context deep explanation, rule+AI auto-classification, global dark theme, configurable prompts/glossary, multi-source academic search (arXiv/OpenAlex/Crossref/PubMed/CNKI), bilingual PDF export, and Obsidian sync. Local-first with zero telemetry.',
 })
 
 export const TARGET_MARKETS = Object.freeze([
