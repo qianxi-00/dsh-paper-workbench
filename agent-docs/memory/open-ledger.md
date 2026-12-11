@@ -1706,3 +1706,14 @@
 - **证据与未测**：根`C:/Users/15146/loop/dsh-paper-workbench/open-20261211T053000Z`；A `open-a/probe-clear.mjs/run-isolated.mjs/evidence-summary.json`，B `open-b/probe.mjs/run.mjs/run.json`，Leader `final-dedupe.json/source-verification.json/created-issue.json`。贡献661/A、660/B均交付Done。未验真实DSH/浏览器、真实PDF排版、模型输出、用户库/付费服务、其他OS/Node、PG/MySQL、断电/强杀、多窗口及B重置在途编辑；业务网络0、未跑完整npm/CI、未改业务源码/版本/CHANGELOG。
 
 <!-- loop-v4-open:open-20261211T053000Z fingerprint:zhpdf-clear-file-removal-failure-reports-success-retains-download fingerprint:prompts-single-slot-reset-discards-unrelated-unsaved-draft issue:245 -->
+
+<!-- loop-open:open-20261211T0730Z -->
+
+## Open138 — open-20261211T0730Z（2026-12-11 15:30 +08:00）
+
+- **固定基线**：`origin/dev@31bc1a182ead078507929920b21a8e7d2871595d`，tree `d0f941c7c4120fc796d7dcd5bbd932080cdc2d81`。Leader chat `6798d539-24a7-474b-a82f-306b569effa7`，事项673；主仓库 fetch 成功且工作树干净。
+- **调度结果 — DEFERRED**：Leader 在线 guard 通过5/6；open-a 预留 `open138-a-reservation` 通过6/6，随后 open-b 预留被 `Concurrency cap reached (7/6); deferring open-b to protect upstream 10-session limit` 拒绝。两路均未启动，本轮未运行产品测试、无候选指纹、无新Issue，不记为NO_NEW_FINDING。该计数包含保守保留的守卫，不等同于实跑代理数；未放宽并发门禁。
+- **预留撤回**：仅释放本轮未用A预留，命令返回 `released=true`、`activeCount=5`；B未取得槽位。未释放其他轮次的守卫，未启动裸worker或嵌套subagent；未触发needs_you。
+- **去重资料**：完整分页刷新109张业务Issue（47 OPEN、62 CLOSED，其中54 CLOSED+fixed-in-dev、0 needs-human）及138张全状态PR；纳入#78/#87。快照开放PR为每日账本#242与晋升#247。读取dev/agent/loop-memory两支完整ledger及LESSONS，最高Seen均2；仅完成资料刷新，无产品候选，不宣称产品去重或验收完成。
+- **滚动账本与日更**：追加本段并保留最新远端历史前缀；上次日更#173于`2026-12-10T02:44:21Z`合入，已超过24h，复用开放PR#242。当前独立QA续核Leader `604d3eb5-bed3-4816-8bb5-0daa4ee12f0b`已获知撤回预留；追加后将事项648记录新head/tree/base，旧head的6/6 CI不沿用于新head。
+- **未测边界**：未执行业务复现、完整npm/CI、真实DSH/浏览器或外部能力验收；本轮产品巡检顺延至后续容量允许的Open轮次。
