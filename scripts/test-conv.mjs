@@ -92,6 +92,14 @@ async function main() {
   check('新建：时间戳一致', made.createdAt === '2026-01-01T00:00:00.000Z' && made.updatedAt === made.createdAt)
   const merged = mergeConversation(made, { title: '改名了', paperIds: ['p3'] }, { now: '2026-01-02T00:00:00.000Z' })
   check('合并：改标题与范围、保 createdAt', merged.title === '改名了' && merged.paperIds[0] === 'p3' && merged.createdAt === made.createdAt && merged.updatedAt === '2026-01-02T00:00:00.000Z')
+  const added = mergeConversation(made, { paperChange: { action: 'add', paperId: 'p3' } })
+  const repeated = mergeConversation(added, { paperChange: { action: 'add', paperId: 'P3' } })
+  const scopeRemoved = mergeConversation(repeated, { paperChange: { action: 'remove', paperId: 'p2' } })
+  check('论文增删保序、去重，不改会话身份', scopeRemoved.paperIds.join(',') === 'p1,p3' && scopeRemoved.sessionId === made.sessionId)
+  const capped = makeConversation({ paperIds: Array.from({ length: 30 }, (_, i) => 'paper-' + i) })
+  check('增量加入保留现有容量上限', mergeConversation(capped, { paperChange: { action: 'add', paperId: 'paper-30' } }).paperIds.join(',') === capped.paperIds.join(','))
+  await expectError('拒绝同时增量更新和整体替换', () => mergeConversation(made, { paperIds: [], paperChange: { action: 'remove', paperId: 'p1' } }))
+  await expectError('拒绝无效增量操作', () => mergeConversation(made, { paperChange: { action: 'replace', paperId: 'p1' } }))
   const chats = normalizeChats({
     version: 1,
     activeId: 'nope',
