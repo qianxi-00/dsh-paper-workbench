@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { fetchTopicFeedPage } from '../../lib/arxiv.js'
+import { childEnvironment } from '../loop/env.mjs'
 
 export async function checkFeedSubscriptionState(check, fixture, store, createApi) {
   const calls = [], queries = []
@@ -75,7 +76,7 @@ export async function checkFeedSubscriptionState(check, fixture, store, createAp
     const cold = spawnSync(process.execPath, ['--input-type=module', '-e', `
       import * as store from ${JSON.stringify(new URL('../../lib/store.js', import.meta.url).href)};
       console.log(JSON.stringify((await store.getConfig()).topics.items)); await store.closeDb();
-    `], { env: process.env, encoding: 'utf8', windowsHide: true })
+    `], { env: { ...childEnvironment({}), DSH_PAPER_WORKBENCH_DATA: store.DATA_ROOT, PYTHONUTF8: '1', PB_FORCE_SYNTH_SAMPLE: '1', PADDLE_OCR_TOKEN: '', ...(process.env.PB_DB_ENGINE ? { PB_DB_ENGINE: process.env.PB_DB_ENGINE } : {}) }, encoding: 'utf8', timeout: 15000, windowsHide: true })
     assert.equal(cold.status, 0, cold.stderr)
     assert.deepEqual(JSON.parse(cold.stdout.trim()), disk.topics.items)
     assert.equal(f.api.state.latestFeed.topicFilter, 'all')

@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { createTranslateJobManager } from '../../lib/translate-jobs.js'
 import { createZhPdfJobManager } from '../../lib/zhpdf-jobs.js'
 import { createZhPdf } from '../../lib/zhpdf.js'
+import { childEnvironment } from '../loop/env.mjs'
 
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
 async function until(read, predicate) {
@@ -104,7 +105,7 @@ export function checkZhPdfStartupPause(test) {
           const id=${JSON.stringify(id)};
           console.log(JSON.stringify({parent:JSON.parse(await readFile(store.paperFile(id,'zhpdf.job.json'),'utf8')),child:JSON.parse(await readFile(store.paperFile(id,'translate.job.json'),'utf8')),trans:await store.readTrans(id),papers:await store.listPapers()}));
           await store.closeDb();
-        `], { encoding: 'utf8', env: process.env, windowsHide: true })
+        `], { encoding: 'utf8', env: { ...childEnvironment({}), DSH_PAPER_WORKBENCH_DATA: root, PYTHONUTF8: '1', PB_FORCE_SYNTH_SAMPLE: '1', PADDLE_OCR_TOKEN: '', ...(process.env.PB_DB_ENGINE ? { PB_DB_ENGINE: process.env.PB_DB_ENGINE } : {}) }, timeout: 15000, windowsHide: true })
         assert.equal(cold.status, 0, cold.stderr)
         const disk = JSON.parse(cold.stdout.trim())
         assert.equal(child.status, 'paused', 'owned child must be paused when parent pause returns')
