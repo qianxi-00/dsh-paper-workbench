@@ -181,6 +181,9 @@ await check('open log drawer follows the active paper', async () => {
 
 
 // Range.cloneContents() returns a fragment, without Element APIs or a tagName.
+const { checkLogDrawerLifecycle } = await import('./fixtures/log-drawer-lifecycle.mjs')
+await checkLogDrawerLifecycle(check, fixture)
+
 const selectionFragment = (...childNodes) => ({ nodeType: 11, childNodes })
 
 // Exercise both real standalone composers, with only their request transport doubled.
