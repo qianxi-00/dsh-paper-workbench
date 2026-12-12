@@ -151,7 +151,7 @@ async function* chat(body, { signal })
 
 - `translate` 每个段落至少 emit `start` → (`delta`*) → `done`；批请求失败要退化为逐段，**仍失败才 emit `error`**。翻译结果落 `trans.json`（每节结束/每 1 秒节流 flush，中断也保留已得部分）。
 - 已翻译且 `retranslate !== true` 的键直接 emit `done`（带缓存文本），不发请求。
-- `chat` emit `delta` 增量与最后 `done`，并把这一轮 user+assistant 追加进 `chat.json`。 只有文件不存在才允许从空历史开始追加。生成成功但读取或保存历史失败时，`done` 和 `end` 都带 `historySaved: false`；`end.ok` 仍表示回答生成成功。
+- `chat` emit `delta` 增量与最后 `done`，并把这一轮 user+assistant 追加进 `chat.json`。文件不存在时可创建历史；读取现有文件或解析 JSON 失败时不覆盖。生成成功但读取或保存历史失败时，`done` 和 `end` 都带 `historySaved: false`；`end.ok` 仍表示回答生成成功。
 - 所有 `llm.stream` 都必须透传 `signal`；`finish.reason.kind === 'error'` 时把 `failure.message` 作为错误文案。
 - prompt 与纯函数（`clampMaxTokens`、`buildTranslatePrompt`、`parseTranslateReply`、`chunkItems`、`buildChatContext`）单独导出，供 `scripts/test-ai.mjs` 单测。
 
