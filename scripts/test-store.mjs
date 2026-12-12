@@ -15,6 +15,10 @@ import { createReadStream, promises as fsp } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { checkStoreConsistency } from './fixtures/store-consistency.mjs'
+import { checkTrashRestoreConsistency } from './fixtures/trash-restore-consistency.mjs'
+import { checkTrashPurgeConsistency } from './fixtures/trash-purge-consistency.mjs'
+import { checkTransMigrationConsistency } from './fixtures/trans-migration-consistency.mjs'
+import { checkAnnotationMirrorConsistency } from './fixtures/annotation-mirror-consistency.mjs'
 
 const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'pb-store-'))
 process.env.DSH_PAPER_WORKBENCH_DATA = root
@@ -220,6 +224,10 @@ async function main() {
   })
 
   await checkStoreConsistency(test, store, api)
+  await checkTrashRestoreConsistency(test)
+  await checkTrashPurgeConsistency(test)
+  await checkTransMigrationConsistency(test)
+  await checkAnnotationMirrorConsistency(test)
   console.log(`\nPASS ${pass} / FAIL ${fail}`)
   if (fail > 0) process.exitCode = 1
   else console.log('ALL PASS')
