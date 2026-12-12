@@ -176,6 +176,7 @@ const state = {
     exportError: '',
     bibFormat: 'bibtex',
     bibText: '',
+    bibReadSeq: 0,
     bibTopic: '',
     bibAllowMetadataOnly: false,
     bibBusy: false,
@@ -1911,6 +1912,9 @@ async function sendChat(content, context = {}) {
         done(data) {
           if (data && typeof data.text === 'string') assistant.content = data.text
           assistant.model = (data && data.model) || ''
+          if (data?.historySaved === false && state.chat.abort === controller) {
+            state.chat.error = '这次问答未保存。关闭页面前请复制回答。'
+          }
           assistant.streaming = false
           paintLiveChat(assistant)
         },
@@ -2183,6 +2187,10 @@ async function openPaper(id, options = {}) {
     if (seq === state.openSeq) {
       state.busy = ''
       render()
+      if (state.current && state.logs.open) {
+        void loadLogs()
+        startLogPoll()
+      }
       if (loaded) {
         if (restore && Number.isFinite(Number(restore.scrollTop))) {
           state.compareScrollTop = Number(restore.scrollTop)
@@ -3426,22 +3434,27 @@ function renderTopbar() {
               title: '将当前论文移入回收站（原 PDF 文件不会删除）',
               onclick: async () => {
                 if (!window.confirm('把这篇文章移出文献库？（PDF 不会删除，只会移入 .trash）')) return
+                const seq = state.openSeq
                 try {
                   await rpc('library.remove', { id: meta.id })
                 } catch (error) {
                   toast('移出失败：' + error.message)
                   return
                 }
-                state.openSeq += 1
-                abortPaperWork()
-                stopLayoutPoll()
-                stopLogPoll()
-                hideFloating()
-                state.current = null
-                state.doc = null
+                // 移出仍作用于原论文；只有原打开代次才能关闭阅读器和清空恢复焦点。
+                if (seq === state.openSeq && state.current?.meta.id === meta.id) {
+                  state.openSeq += 1
+                  abortPaperWork()
+                  stopLayoutPoll()
+                  stopLogPoll()
+                  hideFloating()
+                  state.current = null
+                  state.doc = null
+                  // 在刷新列表让出控制权前保存，避免覆盖刷新期间新打开的论文。
+                  saveSession({ paperId: null })
+                }
                 await loadLibrary()
-                saveSession({ paperId: null })
-                render(true)
+                render()
               },
             },
             '移出',
@@ -10020,6 +10033,7 @@ async function purgeTrashItem(name) {
     await openTrash()
   } catch (error) {
     toast('删除失败：' + error.message)
+    await openTrash()
   }
 }
 
@@ -10059,8 +10073,8 @@ function renderTrashModal() {
                   h('div', { class: 'trash-title' }, item.title || item.id),
                   h('div', { class: 'muted' }, item.id + ' · ' + String(item.trashedAt || '').slice(0, 19).replace('T', ' ')),
                   h('span', { class: 'spacer' }),
-                  h('button', { onclick: () => restoreTrashItem(item.name) }, '恢复'),
-                  h('button', { class: 'danger', onclick: () => purgeTrashItem(item.name) }, '彻底删除'),
+                  h('button', { disabled: Boolean(item.pendingPurge), onclick: () => restoreTrashItem(item.name) }, '恢复'),
+                  h('button', { class: 'danger', onclick: () => purgeTrashItem(item.name) }, item.pendingPurge ? '重试彻底删除' : '彻底删除'),
                 ),
               ),
             ),
@@ -10321,22 +10335,27 @@ function paperLabel(id) {
   return String(meta.title || id)
 }
 
+let conversationListRequest = 0
 async function loadConversations() {
   if (NATIVE_READER) return
   if (!state.session.available) return
+  const request = ++conversationListRequest
   state.chats.loading = true
   try {
     const data = await rpc('conv.list')
+    if (request !== conversationListRequest) return
     state.chats.items = Array.isArray(data.items) ? data.items : []
     state.chats.activeId = data.activeId || (state.chats.items[0] ? state.chats.items[0].id : '')
     state.chats.error = ''
     state.chats.available = true
   } catch (error) {
+    if (request !== conversationListRequest) return
     // 旧宿主（还没有 conv.* 接口）上不要装作能用：给一句明确的话，别让人以为是数据丢了
     state.chats.available = false
     state.chats.error = error.message
+  } finally {
+    if (request === conversationListRequest) state.chats.loading = false
   }
-  state.chats.loading = false
 }
 
 async function ensureConversation() {
@@ -10422,9 +10441,8 @@ async function removeConversation() {
 async function addPaperToConversation(paperId) {
   const conv = activeConv()
   if (!conv) return
-  const paperIds = Array.from(new Set([...(conv.paperIds || []), paperId])).slice(0, 30)
   try {
-    await rpc('conv.update', { id: conv.id, paperIds })
+    await rpc('conv.update', { id: conv.id, paperChange: { action: 'add', paperId } })
     await loadConversations()
     toast('已加入：' + paperLabel(paperId))
   } catch (error) {
@@ -10436,9 +10454,8 @@ async function addPaperToConversation(paperId) {
 async function removePaperFromConversation(paperId) {
   const conv = activeConv()
   if (!conv) return
-  const paperIds = (conv.paperIds || []).filter((id) => id !== paperId)
   try {
-    await rpc('conv.update', { id: conv.id, paperIds })
+    await rpc('conv.update', { id: conv.id, paperChange: { action: 'remove', paperId } })
     await loadConversations()
   } catch (error) {
     toast('移除失败：' + error.message)
@@ -11209,6 +11226,7 @@ const CITATION_FORMAT_META = [
 
 function openCitationsModal(tab = 'export') {
   const m = state.citationsModal
+  if (!m.open || m.tab !== tab) m.bibReadSeq += 1
   m.exportReqSeq += 1
   m.exportBusy = false
   m.open = true
@@ -11348,14 +11366,17 @@ function renderImportSummary(res) {
   )
 }
 
+function closeCitationsModal() {
+  const m = state.citationsModal
+  m.exportReqSeq += 1
+  m.exportBusy = false
+  m.bibReadSeq += 1
+  m.open = false
+  renderModals()
+}
+
 function renderCitationsModal() {
   const m = state.citationsModal
-  const close = () => {
-    m.exportReqSeq += 1
-    m.exportBusy = false
-    m.open = false
-    renderModals()
-  }
   const activeFmt = CITATION_FORMAT_META.find((f) => f.id === m.format) || CITATION_FORMAT_META[0]
 
   let body
@@ -11452,8 +11473,8 @@ function renderCitationsModal() {
         'div',
         { class: 'field-row' },
         h('span', { class: 'muted' }, '格式：'),
-        h('button', { type: 'button', class: 'topic-pill' + (m.bibFormat === 'bibtex' ? ' active' : ''), onclick: () => { m.bibFormat = 'bibtex'; renderModals() } }, 'BibTeX (.bib)'),
-        h('button', { type: 'button', class: 'topic-pill' + (m.bibFormat === 'ris' ? ' active' : ''), onclick: () => { m.bibFormat = 'ris'; renderModals() } }, 'RIS (.ris)'),
+        h('button', { type: 'button', class: 'topic-pill' + (m.bibFormat === 'bibtex' ? ' active' : ''), onclick: () => { m.bibReadSeq += 1; m.bibFormat = 'bibtex'; renderModals() } }, 'BibTeX (.bib)'),
+        h('button', { type: 'button', class: 'topic-pill' + (m.bibFormat === 'ris' ? ' active' : ''), onclick: () => { m.bibReadSeq += 1; m.bibFormat = 'ris'; renderModals() } }, 'RIS (.ris)'),
         h('span', { class: 'spacer' }),
         h(
           'button',
@@ -11461,13 +11482,24 @@ function renderCitationsModal() {
             type: 'button',
             onclick: () => {
               const input = h('input', { type: 'file', accept: '.bib,.ris,.txt,text/plain' })
+              const pickerSeq = m.bibReadSeq
+              const isCurrent = (seq) => seq === m.bibReadSeq && m.open && m.tab === 'importBib'
               input.onchange = async () => {
                 const file = input.files && input.files[0]
-                if (!file) return
-                m.bibText = await file.text()
-                if (/\.ris$/i.test(file.name)) m.bibFormat = 'ris'
-                else if (/\.bib$/i.test(file.name)) m.bibFormat = 'bibtex'
-                m.bibError = ''
+                if (!file || !isCurrent(pickerSeq)) return
+                // A subsequent selection, edit, or modal transition supersedes this read.
+                const seq = ++m.bibReadSeq
+                try {
+                  const text = await file.text()
+                  if (!isCurrent(seq)) return
+                  m.bibText = text
+                  if (/\.ris$/i.test(file.name)) m.bibFormat = 'ris'
+                  else if (/\.bib$/i.test(file.name)) m.bibFormat = 'bibtex'
+                  m.bibError = ''
+                } catch {
+                  if (!isCurrent(seq)) return
+                  m.bibError = '读取书目文件失败，请重新选择文件。'
+                }
                 renderModals()
               }
               input.click()
@@ -11485,7 +11517,7 @@ function renderCitationsModal() {
           rows: 8,
           placeholder: '@inproceedings{vaswani2017attention, title={Attention Is All You Need}, ...}',
           value: m.bibText,
-          oninput: (event) => { m.bibText = event.target.value },
+          oninput: (event) => { m.bibReadSeq += 1; m.bibText = event.target.value },
         }),
       ),
       h(
@@ -11581,7 +11613,7 @@ function renderCitationsModal() {
 
   return h(
     'div',
-    { class: 'overlay', onclick: (event) => { if (event.target === event.currentTarget) close() } },
+    { class: 'overlay', onclick: (event) => { if (event.target === event.currentTarget) closeCitationsModal() } },
     h(
       'div',
       { class: 'modal v2-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '引用与导入导出' },
@@ -11590,7 +11622,7 @@ function renderCitationsModal() {
         { class: 'modal-head' },
         h('strong', {}, '引用 / 导入导出'),
         h('span', { class: 'spacer' }),
-        h('button', { type: 'button', onclick: close }, '关闭'),
+        h('button', { type: 'button', onclick: closeCitationsModal }, '关闭'),
       ),
       h(
         'div',
@@ -12475,7 +12507,7 @@ async function bootInner() {
       if (state.graphModal.open) { state.graphModal.open = false; renderModals(); return }
       if (state.globalSearch.open) { state.globalSearch.open = false; renderModals(); return }
       if (state.zhModal.open) { state.zhModal.open = false; renderModals(); return }
-      if (state.citationsModal.open) { state.citationsModal.exportReqSeq += 1; state.citationsModal.exportBusy = false; state.citationsModal.open = false; renderModals(); return }
+      if (state.citationsModal.open) { closeCitationsModal(); return }
       if (state.classifyModal.open && !state.classifyModal.applying) { state.classifyModal.reqSeq += 1; state.classifyModal.loading = false; state.classifyModal.open = false; renderModals(); return }
     }
     if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || String(event.key).toLowerCase() !== 'f') return

@@ -119,7 +119,7 @@ async function fixture(search = '?embed=1&native=1', transport = async () => und
     if (!Object.hasOwn(data, method)) throw new Error('Unexpected request: ' + url)
     return { ok: true, json: async () => ({ ok: true, value: data[method] }) }
   }
-  const context = vm.createContext({ window, document, location, Node: Element, Element, URL: DownloadURL, Blob, URLSearchParams, AbortController, TextDecoder,
+  const context = vm.createContext({ window, document, location, Node: Element, Element, URL: DownloadURL, Blob, URLSearchParams, AbortController, TextDecoder, structuredClone,
     crypto: window.crypto, navigator: { clipboard: { writeText: async () => {} } }, fetch,
     localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
     setTimeout: (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id },
@@ -147,7 +147,43 @@ async function check(name, run) {
   catch (error) { console.error('FAIL  ' + name, error); failed++ }
 }
 
+await check('open log drawer follows the active paper', async () => {
+  const reads = []
+  const f = await fixture('?embed=1&native=1', async (url, init) => {
+    if (!url.endsWith('/api/logs.list')) return
+    const { id } = JSON.parse(init.body)
+    reads.push(id)
+    return { ok: true, json: async () => ({ ok: true, value: { events: [{ message: 'Existing ' + id, level: 'info' }], lastSeq: 1 } }) }
+  })
+  const toggle = async () => {
+    await f.document.getElementById('logs-toggle').emit('click')
+    await f.settle()
+  }
+  const drawerText = () => f.document.querySelector('.log-drawer')?.textContent
+  await f.open(paper.id)
+  await toggle()
+  assert.match(drawerText(), /Existing paper-a/)
+  assert.ok(f.api.state.logs.timer)
+  await f.open(other.id)
+  assert.equal(f.api.state.logs.open, true)
+  assert.match(drawerText(), /Existing paper-b/)
+  assert.doesNotMatch(drawerText(), /Existing paper-a/)
+  assert.ok(f.api.state.logs.timer)
+  await f.open(other.id)
+  assert.match(drawerText(), /Existing paper-b/)
+  assert.ok(f.api.state.logs.timer)
+  assert.deepEqual(reads, [paper.id, other.id, other.id])
+  await toggle()
+  await f.open(paper.id)
+  assert.equal(f.api.state.logs.timer, null)
+  assert.deepEqual(reads, [paper.id, other.id, other.id])
+})
+
+
 // Range.cloneContents() returns a fragment, without Element APIs or a tagName.
+const { checkLogDrawerLifecycle } = await import('./fixtures/log-drawer-lifecycle.mjs')
+await checkLogDrawerLifecycle(check, fixture)
+
 const selectionFragment = (...childNodes) => ({ nodeType: 11, childNodes })
 
 // Exercise both real standalone composers, with only their request transport doubled.
@@ -315,6 +351,25 @@ for (const mode of ['local', 'session']) {
     })
   }
 }
+
+await check('standalone local composer keeps the reply and shows a failed history save', async () => {
+  const f = await fixture('?embed=1', async url => {
+    if (url.endsWith('/api/health')) return chatReply({ phase: 'p3', session: { available: false }, ai: { adhoc: true } })
+    if (url !== '/paper-workbench/ai/chat') return
+    const chunks = ['event: done\ndata: {"text":"仍可见的回答","historySaved":false}\n\nevent: end\ndata: {"ok":true,"historySaved":false}\n\n']
+    return { ok: true, headers: { get: () => 'text/event-stream' }, body: { getReader: () => ({
+      read: async () => chunks.length ? { done: false, value: new TextEncoder().encode(chunks.shift()) } : { done: true },
+    }) } }
+  })
+  await f.open()
+  const input = f.document.getElementById('chat-input')
+  input.value = '说明这段'
+  await input.emit('input')
+  await f.button('发送').emit('click')
+  await f.settle()
+  assert.match(f.document.querySelector('.chat-messages').textContent, /仍可见的回答/)
+  assert.match(f.document.querySelector('.chat-error')?.textContent || '', /未保存/)
+})
 
 const bookmarkReply = value => ({ ok: true, json: async () => ({ ok: true, value }) })
 const missingDocBookmarks = async url => {
@@ -833,11 +888,176 @@ process.env.PYTHONUTF8 = '1'
 process.env.PB_FORCE_SYNTH_SAMPLE = '1'
 process.env.PADDLE_OCR_TOKEN = ''
 const store = await import('../lib/store.js')
-const { createApi } = await import('../lib/index.js')
+const { createApi, setSessionRuntime } = await import('../lib/index.js')
 const { closeDb } = await import('../lib/db.js')
 const { childEnvironment } = await import('./loop/env.mjs')
+const { createAi } = await import('../lib/ai.js')
+const { pipeSse } = await import('../lib/sse.js')
+const { EventEmitter } = await import('node:events')
 const annotationApi = createApi()
 const response = value => ({ ok: true, json: async () => ({ ok: true, value }) })
+
+
+async function bibliographyFixture() {
+  const f = await fixture(undefined, async (url, init) => {
+    const method = url.split('/api/')[1]
+    if (method === 'citations.importBib' || method === 'library.list') {
+      return response(await annotationApi[method](JSON.parse(init.body)))
+    }
+  })
+  const create = f.document.createElement
+  let picker
+  f.document.createElement = tag => {
+    const node = create(tag)
+    if (tag === 'input') node.click = () => { picker = node }
+    return node
+  }
+  f.api.openCitationsModal('importBib')
+  const text = () => f.document.getElementById('citations-bib-text')
+  return {
+    ...f,
+    text,
+    async choose(name, read) {
+      picker = undefined
+      await f.button('选择 .bib / .ris 文件').emit('click')
+      assert.equal(picker?.getAttribute('type'), 'file')
+      picker.files = name ? [{ name, text: read }] : []
+      // Observe rejection before manipulating the completion order.
+      const done = picker.onchange().then(() => null, error => error)
+      return { done }
+    },
+    async edit(value) {
+      const input = text()
+      input.value = value
+      await input.emit('input')
+    },
+    async submit(dryRun) {
+      const allow = f.document.querySelector('input[type="checkbox"]')
+      allow.checked = true
+      await allow.emit('change')
+      await f.document.getElementById(dryRun ? 'citations-bib-preview' : 'citations-bib-import').emit('click')
+      for (let i = 0; f.api.state.citationsModal.bibBusy && i < 200; i++) {
+        await new Promise(resolve => setTimeout(resolve, 5))
+      }
+      assert.equal(f.api.state.citationsModal.bibBusy, false)
+      return f.api.state.citationsModal.bibResult
+    },
+  }
+}
+
+const bibliographyBib = (key, title) => `@article{${key}, title={${title}}, author={Example, Alice}, year={2026}}`
+const bibliographyRis = (key, title) => `TY  - JOUR\nTI  - ${title}\nAU  - Example, Bob\nPY  - 2026\nDO  - 10.5555/reader-${key}\nER  -\n`
+for (const outcome of ['success', 'failure']) for (const change of ['new file', 'manual text', 'format only', 'close and reopen', 'overlay and reopen', 'Escape and reopen', 'switch tabs', 'same filename', 'ABA selection']) {
+  await check(`bibliography ignores late ${outcome} after ${change}`, async () => {
+    const f = await bibliographyFixture()
+    const key = outcome + '-' + change.replaceAll(' ', '-').toLowerCase()
+    const first = bibliographyBib(key + '-first', 'Older citation ' + key)
+    const last = bibliographyRis(key, 'Newer citation ' + key)
+    const firstFile = path.join(dataRoot, key + '-a.bib')
+    const lastFile = path.join(dataRoot, key + '-b.ris')
+    await fsp.writeFile(firstFile, first)
+    await fsp.writeFile(lastFile, last)
+    await (await f.choose('initial.ris', () => fsp.readFile(lastFile, 'utf8'))).done
+    let complete
+    const gate = new Promise(resolve => { complete = resolve })
+    const pending = await f.choose(change === 'format only' ? 'older.ris' : 'same.bib', async () => {
+      const text = await fsp.readFile(firstFile, 'utf8')
+      await gate
+      if (outcome === 'failure') throw new Error('stale file read failed')
+      return text
+    })
+    if (['new file', 'ABA selection'].includes(change)) await (await f.choose('later.ris', () => fsp.readFile(lastFile, 'utf8'))).done
+    if (change === 'manual text') await f.edit(last + '\n')
+    if (change === 'format only') await f.button('BibTeX (.bib)').emit('click')
+    if (change === 'close and reopen') {
+      await f.button('关闭').emit('click')
+      assert.equal(f.text(), null)
+      f.api.openCitationsModal('importBib')
+    }
+    if (change === 'Escape and reopen') {
+      await f.document.emit('keydown', { key: 'Escape' })
+      assert.equal(f.text(), null)
+      f.api.openCitationsModal('importBib')
+    }
+    if (change === 'overlay and reopen') {
+      const overlay = f.document.querySelector('.overlay')
+      await overlay.emit('click')
+      assert.equal(f.text(), null)
+      f.api.openCitationsModal('importBib')
+    }
+    if (change === 'switch tabs') {
+      await f.button('从 Zotero 导入').emit('click')
+      assert.equal(f.text(), null)
+      await f.button('导入 BibTeX / RIS').emit('click')
+    }
+    const same = bibliographyBib(key, 'Newer citation ' + key)
+    if (['same filename', 'ABA selection'].includes(change)) await (await f.choose('same.bib', async () => same)).done
+    complete()
+    assert.equal(await pending.done, null)
+    const isBib = ['same filename', 'ABA selection', 'format only'].includes(change)
+    assert.equal(f.text().value, ['same filename', 'ABA selection'].includes(change) ? same : change === 'manual text' ? last + '\n' : last)
+    assert.equal(f.api.state.citationsModal.bibFormat, isBib ? 'bibtex' : 'ris')
+    assert.equal(f.document.querySelector('[role="alert"]'), null)
+    assert.equal(await fsp.readFile(firstFile, 'utf8'), first)
+    assert.equal(await fsp.readFile(lastFile, 'utf8'), last)
+    if (change === 'new file') {
+      const title = 'Newer citation ' + key
+      await store.addPaper({ id: 'bib-neighbor-' + outcome, title: 'Protected bibliography neighbor ' + outcome })
+      const neighborFile = path.join(store.paperDir('bib-neighbor-' + outcome), 'meta.json')
+      const neighborBefore = await fsp.readFile(neighborFile)
+      const before = (await annotationApi['library.list']({})).items
+      const indexBefore = await fsp.readFile(store.INDEX_FILE)
+      const paperFilesBefore = (await fsp.readdir(store.PAPERS_DIR, { recursive: true })).sort()
+      assert.equal((await f.submit(true)).items[0]?.title, title)
+      assert.deepEqual((await annotationApi['library.list']({})).items, before, 'preview must not persist')
+      assert.deepEqual(await fsp.readFile(store.INDEX_FILE), indexBefore)
+      assert.deepEqual((await fsp.readdir(store.PAPERS_DIR, { recursive: true })).sort(), paperFilesBefore)
+      const imported = await f.submit(false)
+      assert.equal(imported.imported, 1)
+      assert.equal(imported.items[0]?.title, title)
+      const warm = (await annotationApi['library.list']({})).items.map(paper => paper.title)
+      assert.ok(warm.includes(title))
+      assert.ok(!warm.includes('Older citation ' + key))
+      const metaFile = path.join(store.paperDir(imported.items[0].paperId), 'meta.json')
+      assert.equal(JSON.parse(await fsp.readFile(metaFile, 'utf8')).title, title)
+      assert.deepEqual(await fsp.readFile(neighborFile), neighborBefore)
+      const cold = spawnSync(process.execPath, ['--input-type=module', '-e',
+        `import {createApi} from ${JSON.stringify(new URL('../lib/index.js', import.meta.url).href)};const {closeDb}=await import(${JSON.stringify(new URL('../lib/db.js', import.meta.url).href)});try{console.log(JSON.stringify((await createApi()['library.list']({})).items.map(paper => paper.title)))}finally{closeDb()}`],
+      { env: process.env, encoding: 'utf8', windowsHide: true, timeout: 15000 })
+      assert.equal(cold.status, 0, cold.stderr || cold.error?.message)
+      assert.deepEqual(JSON.parse(cold.stdout), warm)
+      closeDb()
+      assert.deepEqual((await annotationApi['library.list']({})).items.map(paper => paper.title), warm, 'same-process cold read')
+      assert.deepEqual(await fsp.readFile(neighborFile), neighborBefore)
+    }
+  })
+}
+
+await check('bibliography reports only the current read failure and permits reselection after cancel', async () => {
+  const f = await bibliographyFixture()
+  let reject
+  const stale = await f.choose('old.bib', () => new Promise((_, fail) => { reject = fail }))
+  const draft = bibliographyRis('pasted', 'Pasted citation')
+  await f.button('RIS (.ris)').emit('click')
+  await f.edit(draft)
+  reject(new Error('stale read error'))
+  assert.equal(await stale.done, null)
+  assert.equal(f.document.querySelector('[role="alert"]'), null)
+  const current = await f.choose('unreadable.bib', async () => { throw new Error('read failed') })
+  assert.equal(await current.done, null)
+  assert.match(f.document.querySelector('[role="alert"]').textContent, /读取书目文件失败/)
+  assert.equal(f.text().value, draft)
+  assert.equal(f.api.state.citationsModal.bibFormat, 'ris')
+  let resolve
+  const retry = await f.choose('unreadable.bib', () => new Promise(done => { resolve = done }))
+  await (await f.choose('', null)).done
+  const recovered = bibliographyBib('recovered', 'Recovered citation')
+  resolve(recovered)
+  assert.equal(await retry.done, null)
+  assert.equal(f.text().value, recovered)
+  assert.equal(f.api.state.citationsModal.bibFormat, 'bibtex')
+  assert.equal(f.document.querySelector('[role="alert"]'), null)
+})
 
 // Real boot, buttons, ui RPC and disk; only browser storage and document APIs are doubled.
 const preferenceKeys = Object.fromEntries([...source.matchAll(/const (SESSION|AI|LAYOUT|TREE|DARK)_KEY = '([^']+)'/g)].map(m => [m[1], m[2]]))
@@ -997,6 +1217,105 @@ async function conversationFixture(count = 1, { failRemove = false } = {}) {
 }
 
 try {
+  const { checkConversationScope } = await import('./fixtures/conversation-scope.mjs')
+  await checkConversationScope(check, fixture, store, annotationApi, setSessionRuntime)
+  for (const fault of ['read', 'write', 'model', 'normal']) await check('local chat consumes real SSE and recovers after ' + fault, async () => {
+    await store.addPaper(paper)
+    const old = [
+      { id: 'm1', role: 'user', content: '原问题' },
+      { id: 'm2', role: 'assistant', content: '原回答' },
+    ]
+    await store.writeChat(paper.id, { messages: old })
+    const target = store.paperFile(paper.id, 'chat.json')
+    const before = await fsp.readFile(target, 'utf8')
+    let broken = fault !== 'normal', calls = 0, hits = 0
+    const wire = []
+    const engine = createAi({ store, getServices: () => ({
+      agentDefaultModel: { currentSelection: () => ({ provider: 'fixture', model: 'chat' }) },
+      llm: { async *stream() {
+        calls++
+        yield { type: 'text-delta', text: '仍可见的回答' }
+        yield { type: 'finish', reason: broken && fault === 'model'
+          ? { kind: 'error', failure: { message: '模型暂时失败' } } : { kind: 'stop' } }
+      } },
+    }) })
+    const f = await fixture('?embed=1', async (url, init) => {
+      if (url.endsWith('/api/health')) return response({ phase: 'p3', session: { available: false }, ai: { adhoc: true } })
+      if (url.endsWith('/api/chat.get')) return response(await annotationApi['chat.get'](JSON.parse(init.body)))
+      if (url !== '/paper-workbench/ai/chat') return
+      const originalRead = fsp.readFile, originalRename = fsp.rename
+      fsp.readFile = async (file, ...args) => {
+        if (broken && fault === 'read' && file === target) {
+          hits++; throw Object.assign(new Error('synthetic history read failure'), { code: 'EIO' })
+        }
+        return originalRead(file, ...args)
+      }
+      fsp.rename = async (from, to, ...args) => {
+        if (broken && fault === 'write' && to === target) {
+          hits++; throw Object.assign(new Error('synthetic history commit failure'), { code: 'EACCES' })
+        }
+        return originalRename(from, to, ...args)
+      }
+      const req = new EventEmitter(), res = new EventEmitter(), parts = []
+      req.complete = true
+      res.writeHead = () => {}
+      res.write = chunk => { parts.push(chunk); return true }
+      res.end = () => {}
+      try { await pipeSse(req, res, signal => engine.chat(JSON.parse(init.body), { signal })) }
+      finally { fsp.readFile = originalRead; fsp.rename = originalRename }
+      wire.push(parts.join(''))
+      // Split UTF-8 and SSE frames across reads; use the application's actual parser.
+      const bytes = new TextEncoder().encode(parts.join(''))
+      let offset = 0
+      return { ok: true, headers: { get: () => 'text/event-stream' }, body: { getReader: () => ({
+        read: async () => offset < bytes.length ? { done: false, value: bytes.subarray(offset, offset += 7) } : { done: true },
+      }) } }
+    })
+    await f.open()
+    const send = async () => {
+      const input = f.document.getElementById('chat-input')
+      input.value = '说明这段'; await input.emit('input')
+      await f.button('发送').emit('click')
+      for (let n = 0; n < 1000 && f.api.state.chat.busy; n++) {
+        await new Promise(resolve => setTimeout(resolve, 1)); await f.settle()
+      }
+      assert.equal(f.api.state.chat.busy, false, 'busy must be released')
+      assert.equal(f.api.state.chat.abort, null, 'controller must be released')
+      assert.equal(f.api.state.chat.messages.at(-1).streaming, false)
+    }
+    await send()
+    assert.equal(calls, 1)
+    assert.equal(hits, ['read', 'write'].includes(fault) ? 1 : 0)
+    assert.match(f.document.querySelector('.chat-messages').textContent, /仍可见的回答/)
+    if (fault === 'read' || fault === 'write') {
+      assert.match(f.document.querySelector('.chat-error')?.textContent || '', /未保存/)
+      assert.match(wire[0], /event: done\ndata: .*"historySaved":false/)
+      assert.match(wire[0], /event: end\ndata: .*"ok":true.*"historySaved":false/)
+    } else if (fault === 'model') {
+      assert.match(f.api.state.chat.messages.at(-1).error, /模型暂时失败/)
+      assert.match(wire[0], /event: end\ndata: .*"ok":false/)
+    } else {
+      assert.equal(f.api.state.chat.error, '')
+      assert.equal((await annotationApi['chat.get']({ id: paper.id })).messages.length, 4)
+      assert.doesNotMatch(wire[0], /"historySaved":false/)
+    }
+    if (fault !== 'normal') {
+      assert.equal(await fsp.readFile(target, 'utf8'), before)
+      assert.deepEqual((await annotationApi['chat.get']({ id: paper.id })).messages, old)
+      broken = false
+      await f.button('重新生成').emit('click')
+      for (let n = 0; n < 1000 && f.api.state.chat.busy; n++) await new Promise(resolve => setTimeout(resolve, 1))
+      await f.settle()
+      assert.equal(calls, 2)
+      assert.equal(f.api.state.chat.busy, false)
+      assert.equal(f.api.state.chat.abort, null)
+      assert.equal(f.api.state.chat.error, '')
+      assert.equal(f.api.state.chat.messages.at(-1).error, undefined)
+      assert.deepEqual((await annotationApi['chat.get']({ id: paper.id })).messages.map(m => m.id), ['m1', 'm2', 'm3', 'm4'])
+    }
+  })
+  const { checkTrashPurgeUi } = await import('./fixtures/trash-purge-consistency.mjs')
+  await checkTrashPurgeUi(check, fixture, store, annotationApi)
   for (const kind of ['snapshot', 'message', 'delta', 'error', 'done', 'transport-error', 'read-error', 'eof']) {
     await check('last conversation deletion rejects queued ' + kind + ' and preserves empty controls', async () => {
       const f = await conversationFixture(), old = f.streams.at(-1), seq = f.api.state.session.seq
@@ -2011,6 +2330,8 @@ try {
     assert.doesNotMatch(empty.markdown, /AI 讲解与研读笔记|原文标注与高亮|双语对照存档/)
     assert.equal(empty.filename, 'archive-empty-notes.md')
   })
+  const { checkLibraryRemoveFocus } = await import('./fixtures/library-remove-focus.mjs')
+  await checkLibraryRemoveFocus(check, fixture, store, annotationApi)
 } finally {
   closeDb()
   const relative = path.relative(os.tmpdir(), dataRoot)

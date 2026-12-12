@@ -68,6 +68,8 @@ v1.1.2 修复 rc.5 的严格注入作用域兼容：`ctx.inject(['agents'])` 回
 | 超长选段附件 | `fileUpload.upload(sessionId, ...)` 原生上传回执 | 退回 `conv.attach` 存为会话本地资料并在上下文声明路径 | 保留完整文本直接提交或明确提示上限 |
 | 本地结构化存储 | Node ≥ 22.5 `node:sqlite`（WAL 事务） | Node 20.0 – 22.4 自动退化为同 API `workbench.json` | 两种引擎无缝切换，`doctor` 明确报告当前引擎 |
 
+独立兼容页的论文标签操作通过 `conv.update` 的 `paperChange: { action: "add" | "remove", paperId }` 在串行会话更新中增删当前范围。旧的列表回包不会覆盖较新的刷新；传入 `paperIds` 的整体替换仍按原契约处理，不能与增量操作混用。
+
 ---
 
 ## 5. 安全边界与生命周期加固记录（v0.8 审查回归）
