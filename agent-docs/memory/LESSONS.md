@@ -244,7 +244,8 @@
 - **规避做法**：提取失败时返回旧文档及旧身份并标 stale，不持久化新身份；没有可用旧文档则报错，普通读取可重试恢复。译文继续共用内容键，批注统一按已确认的 block/page/section 及复核状态解析唯一实例；歧义保留摘录和备注，回原页提示复核。回归覆盖磁盘与重启、同页重复、译文重绘及删除入口，并用真实浏览器补充保存和跳转证据。
 
 ### L-015：读改写不能将读取失败当空库，导航不能将缺失锚点当完成
-- **Seen**：2（2026-12-05 #109；2026-12-11 #126 A；`scripts/fixtures/conversation-read-errors.mjs`、`scripts/test-reader-bridge.mjs`、`scripts/test-browse-history.mjs`）
+- **Seen**：3（2026-12-05 #109；2026-12-11 #126 A；2026-12-12 #292；`scripts/fixtures/conversation-read-errors.mjs`、`scripts/test-reader-bridge.mjs`、`scripts/test-browse-history.mjs`、`scripts/fixtures/annotation-mirror-consistency.mjs`）
+- **#292 同根补充**：富标注完成迁移后，save/delete 共用镜像仍须 strict 读取 notes；EIO/EACCES/解析失败必须原字节保全页高亮及附带笔记。DB 已提交后的镜像故障用明确的 partial/committed 错误报告，不能声称整体回滚或默报成功；共享队列释放后可原操作重试（包括已删除 ID），新 PID 仍以 DB 为富标注事实源。SQLite/JSON 覆盖单次/持续失败、邻篇、首次迁移与合法空库/ENOENT；不将故障读改写与 #289 正常批量清空的语义合并。本条 Seen 达 3，持久化 JSON 严格读改写及提交后镜像失败规则已晋升至根 [AGENTS.md §4「状态、身份与持久化」](../../AGENTS.md#4-状态身份与持久化)。
 - **#126 A 同根边界补充**：`ui.json` 的普通读取仍可只读降级，但 ui.set/history.record/remove/clear 的共享串行读改写必须传递 strict 至原 JSON 读取；只有 ENOENT 可用于首次初始化。故障注入只覆盖目标文件，EIO 与真实坏 JSON 分别检查写前拒绝、原字节不变、队列恢复、正常重试和同/新进程读回；清空历史仍保留会话和偏好。旧实现专项 8 PASS / 8 FAIL，修复后 16 PASS / 0 FAIL；保留200条、可信书目字段及并发局部 patch 对照。此补充不改变 #109 的书签导航结论，也不与 #126 B 的合法偏好来源冲突合并计数。
 - **现象**：会话索引 EIO 被通用只读 fallback 归一化为空列表，新建以原子写覆盖全部注册；PDF 书签在 doc.get 失败时保留，但不存在的章节锚点仍触发 reader-state，界面未落到目标页。
 - **规避做法**：审计全部会话读改写调用方，局部严格读取只对 ENOENT 放行空库，读失败或 JSON 解析失败均在任何写入前拒绝；保留共享队列与只读启动降级。章节没有 DOM 锚点时复用原文页导航，挂载后才通知宿主；没有当前论文或合法页则不宣告完成。真实浏览器发现 offsetTop 属于外层 offset parent，直接作 scrollTop 会多滚工具栏高度；落页使用目标与容器可见边界之差。回归核对原始字节、附件、重启及原 session 别名，并覆盖 click/Enter/Space、等待加载、容器偏移和正常锚点路径。
