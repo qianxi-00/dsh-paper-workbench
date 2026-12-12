@@ -1965,3 +1965,17 @@
 - **日更门槛**：最近账本汇总PR#242合入2026-12-11T11:17:41Z，本轮约16.6h，未满24h；只追加agent/loop-memory，不新提日更PR。下一门槛2026-12-12T11:17:41Z（北京时间19:17:41）。
 
 <!-- loop-open158-b9828b9c-closed -->
+
+## Open159 — open-20261212T043030Z（2026-12-12 12:30 +08:00）
+
+- **固定基线与委派**：`dev=5086e0299ed471ec3ed3a0cc643d9a977e9e8771`、tree=`672f3bc6105c911629111de69fca75686d852cd3`。专属open-a/open-b各新开原生chat；预检state=done/READY后正式question；正式回合turn_context均codex / xingchiapi/gpt-6.1-sol / xhigh，未启worker/subagent。
+- **A自动恢复**：首chat `66181ec5-ffaf-42c3-8d91-46ec06ef72d9`未交付即会话中断，原生日志为上游safety check；精确agent show确认done后仅释放该guard。新chat `4ccd340d-478e-46ec-b4eb-c219eefea671`以普通功能保存与重开描述retry1即完成；未转needs-you，未将中断计作产品问题。
+- **A — NO_NEW_FINDING**：fingerprint=null；真实clips.save/studyNotes.list/clips.list及PyMuPDF，合成两页PDF框选→存笔记附图→重开读原图，覆盖同名追加、单独截图、路径暂占后恢复及源PDF暂移后恢复。SQLite/JSON各暖17/冷10，共54 PASS/0 FAIL/0 SKIP；原`node scripts/test-clips-and-formulas.mjs`7 PASS/0 FAIL，共61 PASS。四进程30196/3256/21088/32160，保存PNG字节/尺寸、笔记/引用、邻篇保全，Node外网尝试0。
+- **A证据与边界**：`C:/Users/15146/loop/dsh-paper-workbench/open159/a-r1/{probe.mjs,result.json,report.md}`，运行`node probe.mjs`；源码`a-r1/src`。app.js:10939/10948/10960/10962，index.js:2856，clips.js:107/154，store.js:479/502/1202/1208。初跑28P/4F因夹具误把序列化payload当对象，改用真实列表API断言后绿；产品源码未改。#227为Markdown归档图片地址，本轮仅应用内保存重开，不宣称该单已修。
+- **B — NO_NEW_FINDING**：chat `dec5c122-fea0-4029-87e5-091bcf29b512`，fingerprint=null；原完整app DOM/VM核三侧栏Home/End/方向键调宽、双击默认、pointer拖动/收起/重开、pointerup清理、非主键无效、空localStorage重载、native-toggle及pagehide。真实ui.get/ui.set保全browseHistory/nativeChat偏好；暖36/冷4，原test-reader-bridge168，共208 PASS/0 FAIL/0 SKIP/0fixtureErrors；暖冷PID5324/16260，业务网络尝试0。
+- **B证据与边界**：`C:/Users/15146/loop/dsh-paper-workbench/open159/b/{probe.mjs,result.json,report.txt,original-reader.log,expected.json}`，`node probe.mjs`；源码`b/source`。app.js:686/702/743/803/872–1000/2660/3337/3497，index.js:3135–3141，store.js:1259–1268，paper-context.js:32。夹具改为等待真实fs请求、按paper:paper-b校验历史身份、每次重置初始布局；不计产品问题。#126 A严格读取失败和B旧缓存遮蔽不在此次成功存储/空localStorage恢复范围。
+- **Leader完整性与全量去重**：独立按固定Git树重算A/B各260源码blob，missing=0/diff=0（`leader-review.json`）；仅核证据，未重复业务或全量测试。最终全分页125业务Issue（55 OPEN/70 CLOSED，其中62 CLOSED+fixed-in-dev、0 needs-human）、180 PR与121评论，纳入#78七项/#87、开放dev PR#302/#303/#305及prod PR#304、双支完整ledger/LESSONS；排除#301/#299/#296等既知问题。无新候选，不登记空指纹，不创建Issue，269 PASS仅限已测子集。
+- **教训与日更门槛**：dev共58条Seen、最高3；rolling50条、最高2。dev L-015 Seen=3已随#292晋升根AGENTS §4，固定Git对象可读到严格JSON读改写及partial/committed规则，无重复晋升PR。最近账本PR#242于2026-12-11T11:17:41Z合入；当前约17.5h，未满24h，只追加agent/loop-memory，不新提日更PR。下一门槛2026-12-12T11:17:41Z（19:17:41+08）。
+- **未测与收尾**：真实浏览器/DSH窗口、pointer capture与几何/CSS、旧本地偏好冲突、跨窗口/跨进程写、提交中途退出/断电、用户文库/PDF、云模型/OCR、PG/MySQL、全量npm/CI未验；原专项仅本机合成。A/B自有贡献808/809均done并释放本人guard，Leader仅释放本轮身份，不清他轮活动guard；滚动更新保全远端旧账本全部字节并普通快进push，远端原字节读回一致后父807 done。
+
+<!-- loop-open159-4578d49a-closed -->
