@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises'
 import fsp from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import vm from 'node:vm'
-import { checkTrashPurgeUi } from './fixtures/trash-purge-consistency.mjs'
 
 const source = await readFile(new URL('../assets/app/app.js', import.meta.url), 'utf8')
 const origin = 'http://paper.test'
@@ -998,6 +997,7 @@ async function conversationFixture(count = 1, { failRemove = false } = {}) {
 }
 
 try {
+  const { checkTrashPurgeUi } = await import('./fixtures/trash-purge-consistency.mjs')
   await checkTrashPurgeUi(check, fixture, store, annotationApi)
   for (const kind of ['snapshot', 'message', 'delta', 'error', 'done', 'transport-error', 'read-error', 'eof']) {
     await check('last conversation deletion rejects queued ' + kind + ' and preserves empty controls', async () => {
