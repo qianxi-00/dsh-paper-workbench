@@ -8218,6 +8218,11 @@ function onlineResultKey(item) {
 
 async function loadOnlineBatch(kind, append = false) {
   const model = kind === 'online' ? state.online : state.latestFeed
+  const subscriptions = state.fullConfig?.topics?.items
+  if (kind !== 'online' && model.mode === 'subs' && model.topicFilter !== 'all' && Array.isArray(subscriptions) && !subscriptions.some(item => item.id === model.topicFilter && item.enabled)) {
+    model.topicFilter = 'all'
+    append = false
+  }
   if (append && (model.loading || !model.hasMore)) return
   model.abort?.abort()
   const controller = new AbortController()

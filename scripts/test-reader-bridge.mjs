@@ -2332,6 +2332,8 @@ try {
   })
   const { checkLibraryRemoveFocus } = await import('./fixtures/library-remove-focus.mjs')
   await checkLibraryRemoveFocus(check, fixture, store, annotationApi)
+  const { checkFeedSubscriptionState } = await import('./fixtures/feed-subscription-state.mjs')
+  await checkFeedSubscriptionState(check, fixture, store, createApi)
 } finally {
   closeDb()
   const relative = path.relative(os.tmpdir(), dataRoot)
