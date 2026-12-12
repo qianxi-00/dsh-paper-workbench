@@ -2122,3 +2122,15 @@
 - **B — NO_NEW_FINDING**：8种阅读模式保存/重开为96 PASS、26个已知失败、0新增；26项均与仍开放#156的fingerprint `reader-session-throttle-replays-first-page-patch`一致，根因同为app.js的saveSessionSoon定时器重放首补丁。独立广域reader回归只打印217 PASS/0 FAIL，60000ms限制下exit=null且无原始退出信号，仍未验证，不宣称通过。
 - **全状态去重**：15:10Z受控GitHub刷新为323条Issue API记录（130业务Issue：55 OPEN、67 CLOSED+fixed-in-dev、0 needs-human）及193 PR；5个开放PR均指向main。两路此前全正文核对126条评论、全状态Issue/PR、两分支ledger与LESSONS；#78七项及#87复核。dev和agent/loop-memory两分支的ledger/LESSONS四份文件均与冻结快照逐字节相同。无新候选/fingerprint，不建Issue；未宣称任何已修复。
 - **账本日更与边界**：上次汇总PR #319于2026-12-12T12:34:35Z合入，距离本轮不足24h，仅更新滚动分支，不另提日更PR。证据位于 `C:/Users/15146/loop/dsh-paper-workbench/open169/{a,b,final}`。未测真实DSH/浏览器视觉、真实PDF/模型/云、物理断电与长期跨进程竞争；未运行完整npm test。
+
+<!-- loop-open:open-20261212T153110Z -->
+
+## Open170 · 2026-12-12T15:30Z · dev@7502a0943d39c483effcc6438dfb249ce16b048d
+
+- **终态与固定基线**：双路 NO_NEW_FINDING（限所测范围），fingerprint=null；不登记空指纹、不建Issue。tree `3788fe82bb00f235742bf111590564e1eee369a8`；最终15:51:23Z刷新dev未漂移。Leader事项890，贡献A892/B891均done。
+- **派发与守卫**：专属open-a chat `d2de74dc-3121-4651-8d87-4e30e3f3ba28`、open-b chat `19173517-8ca8-4b8a-83de-45a4a1e18846`，预检原生READY/done后才发正式question；Leader独立点读两路正式turn_context，均codex / xingchiapi/gpt-6.1-sol / xhigh。仅真实launch身份登记，最高观测5/6，无嵌套subagent/裸worker/例行needs_you；两路已精确释放守卫、原生done。初始未知默认终端由其Close负责人核闲置后正常关闭并保留工作区，守卫随后通过。
+- **A · 历史/UI原子发布恢复**：原createApi→history.record/remove/clear、ui.set→共享串行队列→store→writeFileAtomic→真实ui.json；四入口各正常、临时写17字节、完整临时写未rename、rename完成未返回，16组，每组warm/cold/retry/final共64不同PID。提交前旧权威字节、提交后新值及重试一致，残留临时文件未被采纳；保全书目字段、会话选择/宽度、阅读偏好及邻接合成文件。UI入口只静态核对，未动态点击。
+- **A · 命令与证据**：a/下node prepare.mjs、node --check probe.mjs、node probe.mjs、node review.mjs；568 PASS/0 FAIL/0 SKIP/0最终fixtureErrors，另64/64进程退出码检查（12次主动exit86、其余52次exit0），包装器exit0；原test-browse-history另16/0、exit0。43/43执行源码blob导出/前后及Leader复算一致。准备与审计工具参数/快照假设错误已更正并保留preparation-errors.txt；业务探针首跑通过，未重复累计。
+- **B · 回收站部分删除与重试**：真实createApi/store、原app DOM/VM按钮，SQLite/JSON各暖态22/0与独立冷进程23/0，合计90 PASS/0 FAIL/0 SKIP/0最终fixtureErrors，四子进程exit0。受控部分目录操作失败后，UI重开、待删稳定身份、禁止恢复、同路径重试、备份排除与邻篇保全通过；node run.mjs，原trash-purge专项另18/18、exit0。143/143导出源码blob前后及Leader复算一致。路径/PDF页数等夹具问题已更正，原失败日志保留，仅计最终结果。
+- **去重与记忆**：最终全分页323记录=130业务Issue（55 OPEN/75 CLOSED，其中67 CLOSED+fixed-in-dev，0 needs-human）+193全状态PR，126评论；5开放PR全指向main。两分支完整ledger/LESSONS四份原字节均与冻结一致。#78七项/#87/#122及相关#109/#126/#156/#172/#264、PR234，#185/PR298、#171/PR261、#39/PR48、#124/PR139均复核；已知#156/#320/#323不重报。本轮补充不同退出窗口/冷读与既有修复行为验证，无新根因。LESSONS L-015 Seen4已晋升AGENTS，不重复提案。
+- **边界与日更**：证据根`C:/Users/15146/loop/dsh-paper-workbench/open170`，两路少量原件及leader-evidence-check.json/leader-model-audit.json；Node24.20.0/Windows、合成隔离数据、业务公网调用0。未测真实DSH/浏览器视觉/用户文库/PDF/OCR/模型、物理断电/介质故障、跨进程写互斥、PG/MySQL、其他OS/Node及完整npm/CI；主动退出不等于物理断电。上次账本PR#319于2026-12-12T12:34:35Z合入，未满24h，仅追加agent/loop-memory，不另提日更PR。
