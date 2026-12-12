@@ -2183,6 +2183,10 @@ async function openPaper(id, options = {}) {
     if (seq === state.openSeq) {
       state.busy = ''
       render()
+      if (state.current && state.logs.open) {
+        void loadLogs()
+        startLogPoll()
+      }
       if (loaded) {
         if (restore && Number.isFinite(Number(restore.scrollTop))) {
           state.compareScrollTop = Number(restore.scrollTop)
