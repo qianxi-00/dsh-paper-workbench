@@ -1992,3 +1992,19 @@
 - **未测与收口约束**：未验真实DSH/浏览器原生事件、视觉布局与真实时间调度、用户文库、付费模型/OCR/Vault、外置DB、磁盘故障/断电、跨进程并发、其他OS/Node及完整npm/CI。A/B已仅释放各自精确guard；Leader在普通快进push及远端逐字节核对后释放本轮guard并关闭父事项，不清理他轮活动身份。滚动账本历史前缀逐字节保全，无受保护分支直接push。
 
 <!-- loop-open160-a154facf-closed -->
+
+
+## Open161 — open-20261212T063030Z（2026-12-12 14:30 +08:00）
+
+- **冻结基线与委派**：`dev=d2031d24e59e570a10d8a975493820034dc7f10c`、tree=`3fc28f288bd01b1a473d8dfe29c181f44a06d013`。Leader `5171acd4-9a8a-4cf8-8ac3-e6b84c83134f` / 父事项824；专属A首次`3328aae1-743a-42e1-91d0-bce0b4cd4e44`、重试1 `da2cba60-e9d2-41ed-89e4-eb0eadcd2cfb` / 826，B `146f2446-df3d-41f8-ae5d-d32fe76fc147` / 825。各新原生chat预检done+READY后投正式question；正式turn_context均codex / xingchiapi/gpt-6.1-sol / xhigh，无嵌套agent；本轮guard最高观测4/6。
+- **A首轮与重试边界**：首次会话以`Codex stopped this response after a safety check. Review your request and send again.`结束，无正式报告；原生工作区确认done/failure后仅释放该chat guard。新会话重试1改为独立正常功能契约核验，未执行或覆盖首轮`probe.mjs`；首次未交付的保存/移出交错边界仍为未验证，不并入本轮通过结论。未向Owner发起needs-you。
+- **A — NO_NEW_FINDING**：fingerprint=null；真实clips.save/list、studyNotes.save/list、paper.exportMarkdown及PyMuPDF，随机合成两页PDF。SQLite暖17/冷11、JSON暖17/冷11，共56 PASS/0 FAIL/0 SKIP；原`node scripts/test-clips-and-formulas.mjs`7 PASS/0 FAIL，合计63 PASS。四个定向PID24728/30520/31700/22640，五个业务子进程及wrapper均exit0；Node v24.20.0、uv Python3.13.15。
+- **A证据与对照**：同题追加保留同一笔记、两页回链/两图引用、独立截图不新增笔记、人工payload保留、邻篇不变；PNG签名/尺寸/字节/SHA256、完整笔记payload、列表与Markdown在独立冷PID及关库重开后相同。page=0拒绝后已有内容不变，两引擎空库成功。原件根`C:/Users/15146/AppData/Roaming/orca/chat-scratch/91c2b0a3e95fde6b9d5c6a9dfda3c549/open161/a`；`node run-normal-r1.mjs`，`probe-normal-r1.mjs`及`normal-r1-evidence/result.json`/五份stdout。首跑误用未导出db.engine的0P/1F属夹具错误，改用dbInfo().engine后全绿，旧日志保留。
+- **A调用与范围**：clips.js:107/154、store.js:479/502/1202/1208、index.js:2856/2865/2894。源码159个原Git blob执行前后及Leader独立核验0差异。定向业务Node网络尝试0；原专项仅有本地HTTP。相近Open159正常截图验证及#114/#227均已纳入，本轮未报告旧问题；#227离线附图地址未验且未声称修复。
+- **B — NO_NEW_FINDING**：fingerprint=null；完整原app DOM/VM按钮→真实API/store→Blob下载，五种引用格式、当前论文/全库、Unicode/数学题名、BibTeX/RIS可解析往返、同作者年份题名首词生成唯一键、元信息保全、空选择及非法格式/缺失ID拒绝。暖22 PASS、独立冷PID16 PASS，原`node scripts/test-citations.mjs`9 PASS，共47 PASS/0 FAIL/0 SKIP/0最终fixtureErrors；业务子进程及runner均exit0，网络尝试0。
+- **B证据与范围**：原件根`C:/Users/15146/AppData/Roaming/orca/chat-scratch/91c2b0a3e95fde6b9d5c6a9dfda3c549/open161/b`；`node run.mjs`，probe.mjs/run.mjs/warm.log/cold.log/suite.log。app.js:11231/11239/11396/11429/11448→index.js:2809→citations.js:1554/1574/1597。261个源码Git blob执行前后及Leader独立核验0差异。初跑6项UI读数早于文件请求完成，补完成等待后通过，不计产品缺陷；已有#224请求未完成时切换及#222导入字段丢失不在通过范围。
+- **Leader全状态去重**：2026-12-12T06:56:49Z经env.mjs白名单子进程刷新全分页125业务Issue（54 OPEN/71 CLOSED，其中63 CLOSED+fixed-in-dev、0needs-human）、183 PR、122评论及dev/rolling完整ledger/LESSONS四份；记录扫描6138341字符。核对#78七项/#87及全部7开放PR（dev #307/#308同属#296，其余5个main依赖PR），纳入#299/#301A已合dev但#301B仍开放等状态。两路均无新候选，不登记空指纹，不创建Issue；合计110 PASS仅限本轮所测子集。收据`final-review.json`，未重跑业务/全量测试。
+- **教训与日更**：dev最高Seen=4、rolling最高2；L-015严格JSON读改写与提交后partial/committed规则已在固定AGENTS §4，无需重复晋升PR。最近账本汇总PR#242于2026-12-11T11:17:41Z合入，本轮距其约19.7h，未满24h；仅追加agent/loop-memory，下一日更门槛2026-12-12T11:17:41Z（19:17:41+08）。
+- **未测与收口**：真实DSH/浏览器视觉、真实用户文库/Obsidian、离线附图可移植性、PG/MySQL、异常终止/断电、并发保存/删除交错、真实模型/OCR/外部服务、其他OS/Node与完整npm/CI未验；真实请求未完成时切换另见#224。贡献825/826均done且精确guard已释放；Leader仅释放本轮身份，不动他轮活动guard。滚动账本旧字节前缀保全、普通快进push并远端原字节核对后父事项收口，无受保护分支直接push。
+
+<!-- loop-open161-5171acd4-closed -->
