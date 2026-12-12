@@ -2035,3 +2035,19 @@
 - **未验**：物理断电/OS强杀/fsync耐久、真实磁盘权限、跨进程同时写、真实DSH/浏览器视觉/模型输出/文献导入、真实用户库/外部付费服务、PG/MySQL等外部库、其他预设动态边界、其他OS/Node及完整npm/CI；Leader未重跑业务测试。A正常300 PASS与B专项24 PASS/13 FAIL、原专项12 PASS分别计数，不把根因红断言视作多个新问题。
 
 <!-- loop-open163-6bdf97d6-closed -->
+
+<!-- loop-open:open-20261212T093032Z -->
+
+## Open164 — open-20261212T093032Z（2026-12-12 17:30 +08:00）
+
+- **终态：NO_NEW_FINDING（限定所测范围）**。固定 `dev@050923a242f7308639434946522e7fa12472bab4`，tree `14cffaef6ad13f3167fba4ec357db02ac5871b7a`；最终刷新时 dev 未漂移。Leader chat `9aced3a4-ccbd-4fb8-bfe1-9fe6f1d03b1a`、事项850；无候选指纹，不登记空指纹，不创建 Issue。
+- **派工与守卫**：专属 open-a chat `5f014cd4-fa92-4814-8e29-492e76c4a182`、open-b chat `042a9863-eb06-4127-b62f-d3f1c7da6933` 显式新开 `codex/xingchiapi/gpt-6.1-sol/xhigh`；READY 完成后才发正式 question。Leader 独立点读两次原生 turn_context，预检及正式回合均符合 model/effort。实际 chat 身份登记守卫，最高观测5/6；无裸 worker、嵌套代理或例行 needs_you。贡献851/852均 Done，各自精确释放本人守卫；Leader 完成同步后释放本轮身份，保留其他轮记录。
+- **A · NO_NEW_FINDING**：真实 createApi/store 回收站恢复，在持久记录、目录搬迁、索引临时写、索引提交、记录清理五处主动退出，再由新 PID 首读列表或首写邻篇页码，正常重试后第三 PID 重读。SQLite/JSON × 正常与五个退出点 × 首读/首写，共24组、72个不同 PID；索引提交前回滚、提交后保留及后续重试符合预期，原件、普通笔记、译文/研读笔记、邻篇字节与页码保全。主动 exit(86) 不等同物理断电。
+- **A 命令与证据**：本轮 `a/` 执行 `node probe.mjs`，908 PASS / 0 FAIL / 0 SKIP / 0最终fixtureErrors、wrapper exit0；含836业务/状态断言和72进程退出码检查，不重复计数。每引擎 warm28/cold246/final144，业务网络尝试0。原件 `a/{probe.mjs,results.json,probe.log,report.md}`；206/206固定Git blob前后及Leader重算一致。初期Git捕获、list字段与译文迁移标记相关夹具检查已纠正，保留原日志，不计产品发现或最终通过数。
+- **B · NO_NEW_FINDING**：完整原app/DOM平台，经独立会话页真实菜单改名、window.prompt替身、conv.update/list与隔离chats.json。覆盖中文/首尾空白、取消零写、空白保留、150字符按80字符契约、精确原子rename一次EIO与重试、两页不同会话交错回包、权威activeId、新页面及新PID冷读；paperIds/sessionId/附件身份和原字节保全，业务网络尝试0。
+- **B 命令与证据**：本轮执行 `node b/probe.mjs run`，暖PID32056为24 PASS/0 FAIL、冷PID30792为6 PASS/0 FAIL，0fixtureErrors、均exit0；原 `node b/source/scripts/test-conv.mjs` 另73 PASS/0 FAIL、exit0，无SKIP。重复执行只计最终一次，共103 PASS。原件 `b/{probe.mjs,result.json,warm.log,cold.log,suite.log,REPORT.txt}`；192/192固定Git blob前后及Leader重算一致。原生prompt对话框与浏览器视觉不在本次证据内。
+- **最终去重**：Leader于 `2026-12-12T09:46:29.785Z` 刷新全分页126业务Issue（53 OPEN/73 CLOSED，其中65 CLOSED+fixed-in-dev、0 needs-human）、186 PR、126评论，正文扫描1632874字符；同时取得dev/agent-loop-memory四份完整ledger/LESSONS。纳入#78七项、关闭#87和#39/#48/#109/#124/#145/#171/#185/#187/#205/#301B/PR310/#312；既有问题不作已修复或新发现声明。开放PR均为目标main的五项依赖更新，无开放账本PR。
+- **教训与日更**：dev共61条Seen记录，最高4的L-015已Graduated，根AGENTS §4第55行已有读取失败不得当空库覆盖约束；rolling共50条、最高2，无需重复晋升。上次每日账本PR#242于 `2026-12-11T11:17:41Z` 合入，最终核约22.48h，未满24h；本轮仅追加agent/loop-memory，下一日更门槛 `2026-12-12T11:17:41Z`（19:17:41+08）。
+- **同步与边界**：使用仓外独立Git索引，原历史账本逐字节前缀保全，仅追加本段；普通快进push后读回核对远端内容与提交树。Leader未重跑业务测试；未验真实DSH/浏览器、用户PDF/文库、物理磁盘故障/断电/fsync耐久、跨进程并发写、PG/MySQL、其他OS/Node、真实模型/OCR或完整npm/CI。只对上述所测子集报告无新增。轻量原件根为 `~/loop/dsh-paper-workbench/open-20261212T093032Z`，未打包封卷。
+
+<!-- loop-open164-9aced3a4-closed -->
