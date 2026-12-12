@@ -256,6 +256,27 @@ async function main() {
       assert.match(exp.markdown, /Paragraph 1/)
     })
 
+    await check('富标注镜像读取失败：RPC 明确反馈已提交与重试，页高亮原字节保全', async () => {
+      const id = 'rpc-mirror-read'
+      await store.addPaper({ id, title: 'RPC mirror fixture' })
+      await rpcCall(baseUrl, 'annotations.save', { id, annotation: { id: 'rpc-ann', paragraphKey: 'p1', quote: '原文' } })
+      await store.writeNotes(id, { highlights: [{ page: 1, text: '保留高亮', note: '保留页笔记' }] })
+      const file = store.paperFile(id, 'notes.json')
+      const before = await fsp.readFile(file)
+      const read = fsp.readFile
+      fsp.readFile = async (target, ...args) => {
+        if (String(target) === file) throw Object.assign(new Error('fixture mirror EIO'), { code: 'EIO' })
+        return read(target, ...args)
+      }
+      try {
+        await assert.rejects(rpcCall(baseUrl, 'annotations.delete', { id, annId: 'rpc-ann' }), /已提交数据库.*镜像.*重试/)
+      } finally { fsp.readFile = read }
+      assert.deepEqual(await fsp.readFile(file), before)
+      assert.equal((await rpcCall(baseUrl, 'annotations.list', { id })).annotations.length, 0)
+      await rpcCall(baseUrl, 'annotations.delete', { id, annId: 'rpc-ann' })
+      assert.equal((await store.readNotes(id)).annotations.length, 0)
+    })
+
     await check('持久后台翻译：SSE 客户端中途断开不中断任务，显式暂停后可继续完成', async () => {
       const started = await rpcCall(baseUrl, 'translate.start', { id: paperId, concurrency: 2 })
       assert.equal(started.job.status, 'running')
