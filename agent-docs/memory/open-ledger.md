@@ -2051,3 +2051,19 @@
 - **同步与边界**：使用仓外独立Git索引，原历史账本逐字节前缀保全，仅追加本段；普通快进push后读回核对远端内容与提交树。Leader未重跑业务测试；未验真实DSH/浏览器、用户PDF/文库、物理磁盘故障/断电/fsync耐久、跨进程并发写、PG/MySQL、其他OS/Node、真实模型/OCR或完整npm/CI。只对上述所测子集报告无新增。轻量原件根为 `~/loop/dsh-paper-workbench/open-20261212T093032Z`，未打包封卷。
 
 <!-- loop-open164-9aced3a4-closed -->
+
+
+## Open165 — open-20261212T103033Z（2026-12-12 18:30 +08:00）
+
+- **终态：2项独立新发现，合并唯一 Issue [#315](https://github.com/qianxi-00/dsh-paper-workbench/issues/315)**。固定 `dev@050923a242f7308639434946522e7fa12472bab4` / tree `14cffaef6ad13f3167fba4ec357db02ac5871b7a`；最终刷新未漂移，对应push CI 48955748689 success。Leader chat `4e686c60-6a18-4f65-9d3a-d1aa8dd1e67d` / 父事项858；两项仅登记，尚未修复。
+- **委派及守卫**：A chat `14a86170-a268-41e5-9e52-b5b231bfe266` / 贡献861、B chat `3f080f8b-6d6e-4ed9-94d0-cc8a5b7dd76b` / 贡献862均专属Bot新chat，codex / xingchiapi/gpt-6.1-sol / xhigh，READY state=done后正式question，Bot核对原turn_context。guard最高6/6，无裸worker或嵌套代理。两贡献已done并释放各自精确身份；Leader回邮后重入曾因qa-close164-pr313无Agent首终端延期，screen确认为单行空闲PS提示符后常规关闭，重新guard成功4/6；保留QA工作区与其他轮身份。
+- **A · NEW_FINDING / P2**：`usage-stats-read-error-overwrites-cumulative-history`。真实createAi.translate划词翻译完成时，usage-stats.json一次EIO/EACCES读取被readJson降为null，recordUsageStats按空统计原子替换；30次/3300 tokens变1次/10 tokens，邻篇和chat/translate分类消失，随后健康写入及新PID读回仅2次/12 tokens。store.js:119–128/1723–1748/1791/1820；ai.js:916–924/1258，index.js:2125–2130。
+- **A命令与对照**：`node a/prepare.mjs`、`node a/probe.mjs run`；51 PASS / 18 FAIL / 0 SKIP / 0最终fixtureErrors，4暖+4冷PID，wrapper exit1表检出缺陷；EIO/EACCES各8P/9F，正常17P/0F，rename EACCES及显式重试18P/0F。首次无文件、正常累加、写失败保全及翻译主流程不阻断对照均成立；读取错误后历史覆盖是本项缺陷。未改业务源码，业务公网尝试0。45/45固定Git blob前后及Leader独立重算一致。
+- **B · NEW_FINDING / P2**：`reader-formula-search-button-captures-cleared-query`。主页签或侧栏输入qk^t并Enter→等完成→✕清空→等空输入和全部4条→点检索，真实HTTP重发旧qk^t，输入恢复旧词、匹配1/4；同篇串行且pendingSearch=0，空Enter对照返回全部。app.js:11146旧f闭包，11103/11108权威对象被替换，11073/11087原位更新保留按钮，11181仍读旧f.query、11195仅清空新对象。经原server/API/clips/store；doc.json及邻篇原字节保全。
+- **B命令与对照**：`node b/prepare.mjs`、`node b/probe.mjs run`；暖PID7344/冷PID34388各36P/4F，合72 PASS / 8 FAIL / 0 SKIP / 0最终fixtureErrors，wrapper exit1；同根在两入口×两PID重复观测。原source内`node scripts/test-clips-and-formulas.mjs`另7P/0F、exit0。大小写、重复行内公式、复制LaTeX、无结果反馈、后续健康检索、清空本身及空Enter对照通过；业务公网/子进程尝试0，91/91固定Git blob及Leader独立重算一致。
+- **最终全量去重**：刷新126业务Issue（53 OPEN/73 CLOSED，其中65 CLOSED+fixed-in-dev、0 needs-human）、188 PR、126评论及dev/agent-loop-memory四份完整ledger/LESSONS，扫描6254084字符。包含#78七项/#87；A区别于#109会话注册、#126 UI、#186配置、#292高亮镜像、#301本地聊天的其他持久入口；B区别于#225跨篇180ms定时器与#121/#278/#264旧回包，PR237焦点保留未登记本按钮闭包。开放#313发布准备/#314移出焦点均未修本项。两fingerprint本地与远端既有记录皆无，唯一#315创建后分别v4 dedupe绑定，无重复Issue。
+- **验收及教训**：A读取非ENOENT失败不得写空统计，故障解除后的健康写入/新PID保全累计与邻篇，保留ENOENT初始化及统计失败不阻断翻译；B两入口按钮/Enter始终用当前输入，涵盖搜索A/清空/输入B/重复清空/无结果/错误后重试/重开与切篇，保留代次与焦点保护。dev L-015 Seen=4已Graduated，根AGENTS §4已有读失败不能当空库覆盖约束，不重复晋升；rolling无Seen≥3未晋升项。
+- **日更与同步**：最近账本PR#242于 `2026-12-11T11:17:41Z` 合入，本轮收口约23.6h，尚未满24h；只追加agent/loop-memory，不新建dev汇总PR。下次门槛 `2026-12-12T11:17:41Z`（19:17:41+08）。使用仓外独立Git索引、Git原始blob保全历史前缀，仅追加本段；普通快进push后验证远端内容与树，随后释放Leader本轮guard并关闭父事项。
+- **原件与未测**：轻量证据根 `~/loop/dsh-paper-workbench/open-20261212T103033Z`，A/B各prepare.mjs、probe.mjs、results/result.json及暖冷日志，父事项与贡献附原件，无zip或审计封卷。A准备期SyntaxError及B文件URL/冷启动等待/侧栏定位夹具问题已纠正，不计最终产品失败或通过数。Leader未重跑业务测试；未验真实DSH/浏览器视觉与焦点、真实用户库/PDF抽取质量、模型计费/OCR/Vault、真实磁盘权限或断电、跨进程写竞争、PG/MySQL、其他OS/Node及完整npm/CI；不作数据实际受损、宿主真机生效或全套通过声明。
+
+<!-- loop-open165-4e686c60-closed -->
