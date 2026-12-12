@@ -250,7 +250,8 @@
 - **规避做法**：提取失败时返回旧文档及旧身份并标 stale，不持久化新身份；没有可用旧文档则报错，普通读取可重试恢复。译文继续共用内容键，批注统一按已确认的 block/page/section 及复核状态解析唯一实例；歧义保留摘录和备注，回原页提示复核。回归覆盖磁盘与重启、同页重复、译文重绘及删除入口，并用真实浏览器补充保存和跳转证据。
 
 ### L-015：读改写不能将读取失败当空库，导航不能将缺失锚点当完成
-- **Seen**：3（2026-12-05 #109；2026-12-11 #126 A；2026-12-12 #292；`scripts/fixtures/conversation-read-errors.mjs`、`scripts/test-reader-bridge.mjs`、`scripts/test-browse-history.mjs`、`scripts/fixtures/annotation-mirror-consistency.mjs`）
+- **Seen**：4（2026-12-05 #109；2026-12-11 #126 A；2026-12-12 #292、#301 A；`scripts/fixtures/conversation-read-errors.mjs`、`scripts/test-reader-bridge.mjs`、`scripts/test-browse-history.mjs`、`scripts/fixtures/annotation-mirror-consistency.mjs`、`scripts/test-ai.mjs`）
+- **#301 A 同根补充**：本地兼容聊天的追加必须传 strict 至 chat.json 的源读取；EIO/EACCES/坏 JSON 不覆盖旧字节，ENOENT 才允许首次初始化。回答已流出后用 done/end 的 historySaved:false 区分生成成功与持久化失败，页面保留回答并提示复制；真实 AI→pipeSse→页面消费验证未保存提示、正常保存、重新生成及 busy/abort 清理，同/新进程核对旧 ID、邻篇与解除故障恢复。仅本单 A；连续移除论文的 B 属于另一根因。本条已晋升 AGENTS §4，本次只补 Seen 与证据，不重复晋升；DOM/VM 与合成磁盘故障不替代真实宿主或物理故障验收。
 - **#292 同根补充**：富标注完成迁移后，save/delete 共用镜像仍须 strict 读取 notes；EIO/EACCES/解析失败必须原字节保全页高亮及附带笔记。DB 已提交后的镜像故障用明确的 partial/committed 错误报告，不能声称整体回滚或默报成功；共享队列释放后可原操作重试（包括已删除 ID），新 PID 仍以 DB 为富标注事实源。SQLite/JSON 覆盖单次/持续失败、邻篇、首次迁移与合法空库/ENOENT；不将故障读改写与 #289 正常批量清空的语义合并。本条 Seen 达 3，持久化 JSON 严格读改写及提交后镜像失败规则已晋升至根 [AGENTS.md §4「状态、身份与持久化」](../../AGENTS.md#4-状态身份与持久化)。
 - **#126 A 同根边界补充**：`ui.json` 的普通读取仍可只读降级，但 ui.set/history.record/remove/clear 的共享串行读改写必须传递 strict 至原 JSON 读取；只有 ENOENT 可用于首次初始化。故障注入只覆盖目标文件，EIO 与真实坏 JSON 分别检查写前拒绝、原字节不变、队列恢复、正常重试和同/新进程读回；清空历史仍保留会话和偏好。旧实现专项 8 PASS / 8 FAIL，修复后 16 PASS / 0 FAIL；保留200条、可信书目字段及并发局部 patch 对照。此补充不改变 #109 的书签导航结论，也不与 #126 B 的合法偏好来源冲突合并计数。
 - **现象**：会话索引 EIO 被通用只读 fallback 归一化为空列表，新建以原子写覆盖全部注册；PDF 书签在 doc.get 失败时保留，但不存在的章节锚点仍触发 reader-state，界面未落到目标页。
