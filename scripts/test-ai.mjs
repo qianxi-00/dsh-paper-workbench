@@ -858,6 +858,130 @@ async function main() {
     eq((await store.readChat('chat1')).messages.length, 4)
   })
 
+  for (const scenario of [
+    { name: 'one turn', id: 'chat-branch-single', from: 'm1', question: 'Q1', old: [
+      { id: 'm1', role: 'user', content: 'Q1' },
+      { id: 'm2', role: 'assistant', content: 'OLD_A1' },
+    ] },
+    { name: 'first of two turns', id: 'chat-branch-first', from: 'm1', question: 'Q1', old: [
+      { id: 'm1', role: 'user', content: 'Q1' },
+      { id: 'm2', role: 'assistant', content: 'OLD_A1' },
+      { id: 'm3', role: 'user', content: 'Q2' },
+      { id: 'm4', role: 'assistant', content: 'OLD_A2' },
+    ] },
+    { name: 'last of two turns', id: 'chat-branch-last', from: 'm3', question: 'Q2', old: [
+      { id: 'm1', role: 'user', content: 'Q1' },
+      { id: 'm2', role: 'assistant', content: 'A1' },
+      { id: 'm3', role: 'user', content: 'Q2' },
+      { id: 'm4', role: 'assistant', content: 'OLD_A2' },
+    ] },
+  ]) await check('chat regenerate replaces persisted branch and model context: ' + scenario.name, async () => {
+    const neighborId = scenario.id + '-neighbor'
+    await store.addPaper({ id: scenario.id, title: scenario.id })
+    await store.addPaper({ id: neighborId, title: neighborId })
+    await store.writeChat(scenario.id, { messages: scenario.old })
+    const neighbor = [{ id: 'm1', role: 'user', content: 'NEIGHBOR_Q' }, { id: 'm2', role: 'assistant', content: 'NEIGHBOR_A' }]
+    await store.writeChat(neighborId, { messages: neighbor })
+    const answer = 'NEW_' + scenario.id
+    const llm = fakeLlm(() => textChunks(answer))
+    const engine = ai.createAi({ store, ...fakeServices(llm) })
+    const events = await collect(engine.chat({
+      id: scenario.id,
+      messages: [{ role: 'user', content: scenario.question }],
+      replaceFromId: scenario.from,
+      expectedTailId: scenario.old.at(-1).id,
+    }))
+    const prompt = llm.calls[0].messages.map(message => message.content.map(part => part.text).join('')).join('\n')
+    if (scenario.from === 'm1') {
+      ok(!prompt.includes('OLD_A1') && !prompt.includes('OLD_A2') && !prompt.includes('Q2'), 'replacement at the first turn must remove the old suffix from model context')
+    } else {
+      ok(prompt.includes('A1'), 'regeneration of the last turn must retain its valid prefix')
+      ok(!prompt.includes('OLD_A2'), 'regeneration must exclude the replaced answer from model context')
+    }
+    const messages = (await store.readChat(scenario.id)).messages
+    const targetIndex = scenario.old.findIndex(message => message.id === scenario.from)
+    const expectedPrefix = scenario.old.slice(0, targetIndex)
+    eq(messages.map(message => [message.id, message.role, message.content]), [
+      ...expectedPrefix.map(message => [message.id, message.role, message.content]),
+      [scenario.from, 'user', scenario.question],
+      ['m' + (targetIndex + 2), 'assistant', answer],
+    ])
+    const done = events.find(event => event.event === 'done')
+    eq(done?.data.userMessageId, scenario.from)
+    eq(done?.data.assistantMessageId, 'm' + (targetIndex + 2))
+    eq((await store.readChat(neighborId)).messages, neighbor, 'the adjacent paper history must remain isolated')
+    const cold = execFileSync(process.execPath, ['--input-type=module', '-e',
+      'const [{createAi},store]=await Promise.all([import(process.argv[1]),import(process.argv[2])]);const id=process.argv[3];const before=(await store.readChat(id)).messages;let prompt="";const llm={stream(options){prompt=options.messages.map(m=>m.content.map(p=>p.text).join("")).join("\\n");return(async function*(){yield{type:"text-delta",text:"COLD_FOLLOWUP_A"};yield{type:"finish",reason:{kind:"stop"}}})()}};const events=[];for await(const event of createAi({store,getServices:()=>({llm,agentDefaultModel:{currentSelection:()=>({provider:"fake",model:"cold"})}})}).chat({id,messages:[{role:"user",content:"COLD_FOLLOWUP_Q"}]}))events.push(event);console.log(JSON.stringify({before:before.map(m=>[m.id,m.role,m.content]),prompt,after:(await store.readChat(id)).messages.map(m=>[m.id,m.role,m.content]),events:events.map(e=>({event:e.event,data:e.data}))}))',
+      new URL('../lib/ai.js', import.meta.url).href, new URL('../lib/store.js', import.meta.url).href, scenario.id], {
+      env: { ...childEnvironment({}), DSH_PAPER_WORKBENCH_DATA: process.env.DSH_PAPER_WORKBENCH_DATA, PYTHONUTF8: '1', PB_FORCE_SYNTH_SAMPLE: '1', PADDLE_OCR_TOKEN: '' },
+      encoding: 'utf8', windowsHide: true, timeout: 15000,
+    })
+    const coldResult = JSON.parse(cold)
+    eq(coldResult.before, messages.map(message => [message.id, message.role, message.content]), 'a cold process must reopen the replaced branch')
+    if (scenario.from === 'm1') {
+      ok(coldResult.prompt.includes(answer), 'cold follow-up must use the replacement answer')
+      ok(!coldResult.prompt.includes('OLD_A1') && !coldResult.prompt.includes('OLD_A2'), 'cold follow-up must not use replaced history')
+    } else {
+      ok(coldResult.prompt.includes('A1') && coldResult.prompt.includes(answer), 'cold follow-up must retain the prefix and replacement')
+      ok(!coldResult.prompt.includes('OLD_A2'), 'cold follow-up must not use the replaced answer')
+    }
+    eq(coldResult.after.slice(-2), [['m' + (messages.length + 1), 'user', 'COLD_FOLLOWUP_Q'], ['m' + (messages.length + 2), 'assistant', 'COLD_FOLLOWUP_A']], 'cold follow-up appends after the active branch')
+  })
+
+  await check('chat regenerate preserves a newer history written while the model streams', async () => {
+    const id = 'chat-branch-race'
+    const original = [{ id: 'm1', role: 'user', content: 'Q1' }, { id: 'm2', role: 'assistant', content: 'OLD_A1' }]
+    const newer = [...original,
+      { id: 'm3', role: 'user', content: 'CONCURRENT_Q' },
+      { id: 'm4', role: 'assistant', content: 'CONCURRENT_A' },
+    ]
+    await store.addPaper({ id, title: id })
+    await store.writeChat(id, { messages: original })
+    const llm = {
+      stream() {
+        return (async function* () {
+          yield { type: 'text-delta', text: 'NEW_A1' }
+          await store.writeChat(id, { messages: newer })
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        })()
+      },
+    }
+    const events = await collect(ai.createAi({ store, ...fakeServices(llm) }).chat({
+      id,
+      messages: [{ role: 'user', content: 'Q1' }],
+      replaceFromId: 'm1',
+      expectedTailId: 'm2',
+    }))
+    eq(events.find(event => event.event === 'done').data.historySaved, false)
+    eq((await store.readChat(id)).messages, newer, 'a stale regeneration must not overwrite newer messages')
+  })
+
+  await check('chat regenerate detects a concurrent write at the commit boundary', async () => {
+    const id = 'chat-branch-commit-race'
+    const original = [{ id: 'm1', role: 'user', content: 'Q1' }, { id: 'm2', role: 'assistant', content: 'OLD_A1' }]
+    const newer = [...original,
+      { id: 'm3', role: 'user', content: 'CONCURRENT_Q' },
+      { id: 'm4', role: 'assistant', content: 'CONCURRENT_A' },
+    ]
+    await store.addPaper({ id, title: id })
+    await store.writeChat(id, { messages: original })
+    const racingStore = {
+      ...store,
+      async writeChat(targetId, chat, options) {
+        if (options?.expectedMessages) await store.writeChat(targetId, { messages: newer })
+        return store.writeChat(targetId, chat, options)
+      },
+    }
+    const events = await collect(ai.createAi({ store: racingStore, ...fakeServices(fakeLlm(() => textChunks('NEW_A1'))) }).chat({
+      id,
+      messages: [{ role: 'user', content: 'Q1' }],
+      replaceFromId: 'm1',
+      expectedTailId: 'm2',
+    }))
+    eq(events.find(event => event.event === 'done').data.historySaved, false)
+    eq((await store.readChat(id)).messages, newer, 'a write between snapshot comparison and commit must survive')
+  })
+
   for (const fault of ['EIO', 'EACCES', 'parse', 'rename']) await check('chat：' + fault + ' 不覆盖历史，解除故障后延续旧 ID', async () => {
     const neighbor = path.join(tmpRoot, 'data', 'papers', 'chat1', 'chat.json')
     const neighborBefore = await fsp.readFile(neighbor, 'utf8')
