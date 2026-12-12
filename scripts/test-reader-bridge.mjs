@@ -147,6 +147,9 @@ async function check(name, run) {
   catch (error) { console.error('FAIL  ' + name, error); failed++ }
 }
 
+// Range.cloneContents() returns a fragment, without Element APIs or a tagName.
+const selectionFragment = (...childNodes) => ({ nodeType: 11, childNodes })
+
 // Exercise both real standalone composers, with only their request transport doubled.
 const chatReply = value => ({ ok: true, json: async () => ({ ok: true, value }) })
 const chatStream = () => ({ ok: true, headers: { get: () => 'text/event-stream' },
@@ -588,6 +591,67 @@ await check('section citation jump, reading display modes, guide action, and gen
   assert.match(guideAsk?.text || '', /3 分钟阅读导览/)
 })
 
+for (const mode of ['original', 'translation', 'only-zh']) {
+  await check('DocumentFragment selection reaches explain and translate with clean ' + mode + ' text', async () => {
+    const f = await fixture()
+    await f.open()
+    await f.receive({ type: 'native-state', available: true, open: true, conversationId: 'c-one' })
+    if (mode === 'only-zh') await f.button('只看译文').emit('click')
+    const compare = f.document.querySelector('.compare')
+    const para = f.document.getElementById('para-p1')
+    const anchor = para.querySelector(mode === 'translation' ? '.para-zh' : '.para-orig')
+    const node = (className, ...children) => {
+      const el = new Element('span'); el.className = className; el.append(...children); return el
+    }
+    const math = (tex) => {
+      const el = node('inline-math', 'rendered math'); el.setAttribute('data-tex', tex); return el
+    }
+    const excluded = ['formula-link', 'para-tools', 'para-collapse-bar', 'sel-trans', 'page-divider',
+      'formula-meta', 'algo-ln', 'footnote-tag', 'ann-bubble', 'ann-insert-chip', 'ann-popover']
+    const fragment = selectionFragment(
+      node('para', node('para-orig', 'Alpha ', math('$x$'), ' beta'),
+        node('para-zh', '中文 ', math('$y$'), ' 译文'), ...excluded.map(cls => node(cls, ' UI ' + cls))),
+      node('para', node('para-orig', 'Gamma'), node('para-zh', '第二段')),
+      { nodeType: 8, textContent: 'comment' },
+    )
+    const expected = mode === 'original' ? 'Alpha $x$ beta\nGamma' : '中文 $y$ 译文\n第二段'
+    f.window.getSelection = () => ({ rangeCount: 1, anchorNode: anchor,
+      toString: () => 'Alpha rendered math beta 中文 rendered math 译文 UI Gamma 第二段',
+      getRangeAt: () => ({ commonAncestorContainer: compare, cloneContents: () => fragment,
+        intersectsNode: el => el === para, getBoundingClientRect: () => ({ left: 40, top: 90 }) }),
+    })
+    // Actual listeners call liveReaderSelection() and selectionText(), not copied helpers.
+    await f.document.emit('selectionchange')
+    await para.emit('dblclick')
+    assert.equal(f.messages.findLast(item => item.data.type === 'paper-ask')?.data.text,
+      '讲解这段选中的原文：\n> ' + expected)
+    await f.document.emit('mouseup', { target: anchor })
+    assert.equal(f.api.state.selection.text, expected)
+    f.window.getSelection = () => null
+    await f.button('翻译').emit('click')
+    await f.settle()
+    assert.equal(f.requests.findLast(item => item.url === '/paper-workbench/ai/translate')?.args.text, expected)
+  })
+}
+
+await check('selection cleanup preserves Text, Element, plain fragment and raw fallback boundaries', async () => {
+  const f = await fixture()
+  await f.open()
+  const anchor = f.document.querySelector('.para-orig')
+  const text = new Element('#text', 'selected text')
+  const element = new Element('span'); element.append(text)
+  const clean = (root, owner = anchor) => f.api.extractCleanSelection({ rangeCount: 1,
+    toString: () => 'raw selection', getRangeAt: () => ({ cloneContents: () => root }),
+  }, owner)
+  assert.equal(clean(text), 'selected text')
+  assert.equal(clean(element), 'selected text')
+  assert.equal(clean(selectionFragment(text)), 'selected text')
+  assert.equal(clean(selectionFragment(selectionFragment(text))), 'selected text')
+  assert.equal(clean(selectionFragment()), 'raw selection')
+  assert.equal(clean(element, new Element('div')), 'raw selection')
+  assert.equal(f.api.extractCleanSelection({ rangeCount: 0, toString: () => 'raw selection' }, anchor), 'raw selection')
+})
+
 await check('floating translate button opens snippet card, supports 重译整段, clamps negative top, and extractCleanSelection preserves TeX', async () => {
   const f = await fixture()
   await f.open()
@@ -623,7 +687,7 @@ await check('floating translate button opens snippet card, supports 重译整段
   const fullParaReq = f.requests.filter(r => r.url === '/paper-workbench/ai/translate').at(-1)
   assert.deepEqual(fullParaReq.args.keys, ['hash-two'], '重译整段 must retranslate the whole paragraph key')
 
-  // Real cloneContents() test: bilingual selection strips .para-zh and keeps [data-tex]; interior math selection returns data-tex
+  // Fragment fixture: bilingual selection strips .para-zh and keeps [data-tex]; interior math selection returns data-tex.
   const compare = f.document.querySelector('.compare')
   const cloneNode = node => {
     const copy = new Element(node.tagName.toLowerCase(), node._text)
@@ -640,9 +704,7 @@ await check('floating translate button opens snippet card, supports 重译整段
       commonAncestorContainer: compare,
       getBoundingClientRect: () => ({ left: 40, top: 90 }),
       cloneContents: () => {
-        const frag = new Element('fragment')
-        frag.append(cloneNode(p1), cloneNode(p2))
-        return frag
+        return selectionFragment(cloneNode(p1), cloneNode(p2))
       },
     }),
   })
@@ -661,7 +723,7 @@ await check('floating translate button opens snippet card, supports 重译整段
     getRangeAt: () => ({
       commonAncestorContainer: inlineMath,
       getBoundingClientRect: () => ({ left: 40, top: 90 }),
-      cloneContents: () => new Element('fragment', 'x2+y2=z2'),
+      cloneContents: () => selectionFragment(new Element('#text', 'x2+y2=z2')),
     }),
   })
   await f.document.emit('selectionchange')
@@ -723,9 +785,7 @@ await check('compare typography renders algorithm box, equationNumber, footnote 
       commonAncestorContainer: compare,
       getBoundingClientRect: () => ({ left: 40, top: 90 }),
       cloneContents: () => {
-        const frag = new Element('fragment')
-        frag.append(cloneNode(algNode), cloneNode(fnNode))
-        return frag
+        return selectionFragment(cloneNode(algNode), cloneNode(fnNode))
       },
     }),
   })
@@ -1804,6 +1864,7 @@ try {
       const originalRead = fsp.readFile
       const file = store.paperFile(id, 'trans.json')
       const migrated = store.paperFile(id, 'trans.json.migrated')
+      const migrationMarker = store.paperFile(id, 'trans-db.json')
       const originalText = 'Legacy source original must survive an incomplete archive.'
       await store.writeTextCache(id, { pages: [{ page: 1, w: 600, h: 800, blocks: [{ type: 'text', text: originalText, bbox: [30, 30, 560, 60] }] }] })
       await store.clearDocCache(id)
@@ -1816,6 +1877,8 @@ try {
       await store.saveStudyNote(id, { id: 'legacy-study', markdown: '旧格式研读笔记 114' })
       const legacy = JSON.stringify({ version: 1, target: 'zh', entries: { [paragraph.hash]: { zh: '旧格式正文译文 114' } } })
       await backend.transClear(id)
+      // Rebuild a pre-migration installation, including the absence of its durable receipt.
+      await fsp.rm(migrationMarker, { force: true })
       await fsp.writeFile(file, legacy)
       const normal = await annotationApi['paper.exportMarkdown']({ id })
       for (const text of [originalText, '旧格式正文译文 114', '旧格式高亮 114', '旧格式批注 114', '旧格式研读笔记 114']) assert.ok(normal.markdown.includes(text), text)
@@ -1838,6 +1901,7 @@ try {
       assert.equal(await f.downloads[0].blob.text(), normal.markdown)
       await backend.transClear(id)
       await fsp.unlink(migrated)
+      await fsp.unlink(migrationMarker)
       const sourceBytes = failure === 'JSON' ? '{invalid legacy JSON' : legacy
       await fsp.writeFile(file, sourceBytes)
       let reads = 0
@@ -1861,6 +1925,7 @@ try {
         const failedUi = { downloads: f.downloads.length, toast: f.toast.textContent }
         assert.equal(await originalRead(file, 'utf8'), sourceBytes, 'failed reads must never clear the source')
         await assert.rejects(fsp.access(migrated), { code: 'ENOENT' }, 'failed reads must not mark migration complete')
+        await assert.rejects(fsp.access(migrationMarker), { code: 'ENOENT' }, 'failed reads must not create a migration receipt')
         assert.deepEqual((await backend.transAll(id)).entries, {}, 'no partial migration may be committed')
         assert.equal(await snapshot(), before, 'source records and other paper must remain unchanged')
         assert.equal(reads, 3, 'ordinary reader, direct API and UI must reach the actual file boundary')

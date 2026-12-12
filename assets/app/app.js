@@ -540,7 +540,7 @@ function extractCleanSelection(selection, anchorElement) {
       chunks.push(node.textContent || '')
       return
     }
-    if (node.nodeType !== 1) return
+    if (node.nodeType !== 1 && node.nodeType !== 11) return
     if (!startedInZh && !onlyZh && node.classList?.contains('para-zh')) return
     if ((startedInZh || onlyZh) && node.classList?.contains('para-orig')) return
     const cls = node.classList
