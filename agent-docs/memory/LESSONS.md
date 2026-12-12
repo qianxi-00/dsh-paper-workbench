@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-I61：Range 克隆的根节点必须按 DocumentFragment 契约覆盖
+- **Seen**：1（2026-12-12 #61；`assets/app/app.js`、`scripts/test-reader-bridge.mjs`）
+- **现象**：选区清理只接受 Text/Element，跳过 `cloneContents()` 返回的 nodeType 11 根，最终回退原始选区；旧夹具用 Element 冒充 Fragment，使另一语言、工具与批注混入及公式源码丢失未被发现。
+- **规避做法**：共享遍历器接收 Fragment，其子节点继续走原有过滤及 `data-tex` 逻辑。夹具使用无 Element API 的 nodeType 11 根，并通过原应用 selectionchange、双击讲解及浮窗翻译验证原文、译文、只看译文、跨段与全部排除类；保留 Text/Element、纯文本、公式内部选区及原始回退对照。旧实现 160 PASS / 6 FAIL，修复后 166 PASS / 0 FAIL；DOM/VM 调用路径与真实浏览器 Range、DSH 宿主验收分别报告。
+
 ### L-I281：取包失败必须保留脱敏进程证据，随后成功不能解释历史失败
 - **Seen**：1（2026-12-12 #281；`scripts/release-candidate-cli.mjs`、`scripts/release-candidate.mjs`、`scripts/test-release-safety.mjs`）
 - **现象**：Release run `48850581241/attempt1` 在 public npm pack 阶段失败，共享封装仅抛泛化错误，未保留退出码、signal、进程错误或 stdout/stderr；后续门禁摘要还截断到 200 字符。独立用户目录和临时缓存下，Windows / Node `22.23.5` / npm `10.9.9` 同一公开命令成功取到 `1119063` 字节且 SHA-512 匹配，只证明当次下载成功，不能还原此前 Actions 失败原因，也不覆盖 install/JS/PDF 验收。
@@ -239,7 +244,8 @@
 - **规避做法**：提取失败时返回旧文档及旧身份并标 stale，不持久化新身份；没有可用旧文档则报错，普通读取可重试恢复。译文继续共用内容键，批注统一按已确认的 block/page/section 及复核状态解析唯一实例；歧义保留摘录和备注，回原页提示复核。回归覆盖磁盘与重启、同页重复、译文重绘及删除入口，并用真实浏览器补充保存和跳转证据。
 
 ### L-015：读改写不能将读取失败当空库，导航不能将缺失锚点当完成
-- **Seen**：2（2026-12-05 #109；2026-12-11 #126 A；`scripts/fixtures/conversation-read-errors.mjs`、`scripts/test-reader-bridge.mjs`、`scripts/test-browse-history.mjs`）
+- **Seen**：3（2026-12-05 #109；2026-12-11 #126 A；2026-12-12 #292；`scripts/fixtures/conversation-read-errors.mjs`、`scripts/test-reader-bridge.mjs`、`scripts/test-browse-history.mjs`、`scripts/fixtures/annotation-mirror-consistency.mjs`）
+- **#292 同根补充**：富标注完成迁移后，save/delete 共用镜像仍须 strict 读取 notes；EIO/EACCES/解析失败必须原字节保全页高亮及附带笔记。DB 已提交后的镜像故障用明确的 partial/committed 错误报告，不能声称整体回滚或默报成功；共享队列释放后可原操作重试（包括已删除 ID），新 PID 仍以 DB 为富标注事实源。SQLite/JSON 覆盖单次/持续失败、邻篇、首次迁移与合法空库/ENOENT；不将故障读改写与 #289 正常批量清空的语义合并。本条 Seen 达 3，持久化 JSON 严格读改写及提交后镜像失败规则已晋升至根 [AGENTS.md §4「状态、身份与持久化」](../../AGENTS.md#4-状态身份与持久化)。
 - **#126 A 同根边界补充**：`ui.json` 的普通读取仍可只读降级，但 ui.set/history.record/remove/clear 的共享串行读改写必须传递 strict 至原 JSON 读取；只有 ENOENT 可用于首次初始化。故障注入只覆盖目标文件，EIO 与真实坏 JSON 分别检查写前拒绝、原字节不变、队列恢复、正常重试和同/新进程读回；清空历史仍保留会话和偏好。旧实现专项 8 PASS / 8 FAIL，修复后 16 PASS / 0 FAIL；保留200条、可信书目字段及并发局部 patch 对照。此补充不改变 #109 的书签导航结论，也不与 #126 B 的合法偏好来源冲突合并计数。
 - **现象**：会话索引 EIO 被通用只读 fallback 归一化为空列表，新建以原子写覆盖全部注册；PDF 书签在 doc.get 失败时保留，但不存在的章节锚点仍触发 reader-state，界面未落到目标页。
 - **规避做法**：审计全部会话读改写调用方，局部严格读取只对 ENOENT 放行空库，读失败或 JSON 解析失败均在任何写入前拒绝；保留共享队列与只读启动降级。章节没有 DOM 锚点时复用原文页导航，挂载后才通知宿主；没有当前论文或合法页则不宣告完成。真实浏览器发现 offsetTop 属于外层 offset parent，直接作 scrollTop 会多滚工具栏高度；落页使用目标与容器可见边界之差。回归核对原始字节、附件、重启及原 session 别名，并覆盖 click/Enter/Space、等待加载、容器偏移和正常锚点路径。
@@ -324,3 +330,9 @@
 - **Seen**：1（2026-12-11 #258；`assets/app/app.js`、`scripts/test-v2-ui.mjs`）
 - **现象**：仅在新请求与关闭设置时递增代次，切提示词页签但不发新请求仍会发布旧页签的迟到成功或失败。
 - **规避做法**：真实页签切换先作废旧代次并清空预览，再渲染新页签，复用现有成功、失败与 finally 的代次守卫。完整应用 VM 通过真实 handler 覆盖双向、切走再回、关闭预览/设置、迟到成功/失败及新请求 busy 所有权，同时检查未保存草稿与正常预览；重复点击当前页签保留预览。
+
+### L-I196：迁移完成身份必须独立于可合法清空的译文行
+- **Seen**：1（2026-12-12 #196；`scripts/fixtures/trans-migration-consistency.mjs`）
+- **同任务公开导入返工（不重复累计 Seen）**：只保护 store 清空不覆盖 `db.import` 的批量直写。完整批次形状预检后，导入按固定论文顺序持有原译文队列，共用迁移准备，再执行原有整批事务；空 entries 与省略 translations 的 replace 都建立完成身份。准备失败不放行导入；首次迁移先把旧源保全到 DB，随后导入事务失败仍保留原译文/笔记，不能因预写完成标记跳过尚未保全的源。SQLite/JSON 的真实 API 多进程回归覆盖提交后退出、空替换与冷读、标记失败、整批回滚、首次 merge/空 merge、预检零写入和同进程读写排队。
+- **现象**：DB 迁移已提交，但旧源改名与兼容清空失败或进程在退役前退出；按零行判定首次迁移会在清空后复活旧译文。
+- **规避做法**：共享存储入口按篇串行，先保存独立完成标记，再退役旧源或删除/替换译文。提交后标记缺失时先从已有行补齐；标记落盘失败明确拒绝修改，保留行与旧源供重试。正常写入也建立身份，避免后续只读改变回收站文件快照。SQLite/JSON 覆盖故障、退出、两种清空/直接删除/空快照及重复冷读；PG/MySQL 保留协议回归，不据此声称真实外部库、跨进程并发或断电持久性已验收。
