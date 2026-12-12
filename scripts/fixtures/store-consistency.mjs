@@ -186,12 +186,20 @@ export async function checkStoreConsistency(test, store, api) {
         return write(file, ...args)
       }
       try {
-        const result = await api[`annotations.${operation}`]({ id, ids: [ann(id).id] })
-        assert.equal(operation === 'delete' ? result.removed : result.cleared, 1)
+        await assert.rejects(api[`annotations.${operation}`]({ id, ids: [ann(id).id] }), error => {
+          assert.equal(error.code, 'ANNOTATION_MIRROR_FAILED')
+          assert.equal(error.partial, true)
+          assert.equal(error.committed, true)
+          assert.equal(error.cause.code, 'ENOSPC')
+          return true
+        })
       } finally { fs.writeFile = write }
       assert.deepEqual(await db.annList(id), [])
       assert.equal((await store.readNotes(id)).annotations.length, 1, 'fault left a real stale disk mirror')
       restart(`assert.deepEqual(await s.readAnnotations(${JSON.stringify(id)}), []);`)
+      const retry = await api[`annotations.${operation}`]({ id, ids: [ann(id).id] })
+      assert.equal(operation === 'delete' ? retry.removed : retry.cleared, 0, 'committed deletion must not be replayed')
+      assert.deepEqual((await store.readNotes(id)).annotations, [], 'healthy retry repairs the stale mirror')
     }
   })
 }
