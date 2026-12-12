@@ -2008,3 +2008,17 @@
 - **未测与收口**：真实DSH/浏览器视觉、真实用户文库/Obsidian、离线附图可移植性、PG/MySQL、异常终止/断电、并发保存/删除交错、真实模型/OCR/外部服务、其他OS/Node与完整npm/CI未验；真实请求未完成时切换另见#224。贡献825/826均done且精确guard已释放；Leader仅释放本轮身份，不动他轮活动guard。滚动账本旧字节前缀保全、普通快进push并远端原字节核对后父事项收口，无受保护分支直接push。
 
 <!-- loop-open161-5171acd4-closed -->
+
+
+## Open162 — open-20261212T073000Z（2026-12-12 15:30 +08:00）
+- **固定基线与结论**：`dev@e5dab79414e992688a1a7de126cdf51e2fba7cf3` / tree `18c2ae3cf6fb7657390399c74d816c71428a0ed4`；两路均 `NO_NEW_FINDING`、fingerprint=null，未新增 Issue/PR/空指纹。Leader 父事项833，A/B贡献834/835均done。
+- **调度与参数**：专属 open-a 新chat `e2ec0364-0ec7-4338-a842-bb03963ba3d0`、open-b 新chat `ee15f972-2838-4f49-802c-bdb19d64675c`；逐路先等原生预检state=done/READY再正式question，预检及正式turn_context均实际为codex / `xingchiapi/gpt-6.1-sol` / `xhigh`。每次guard核验总并发≤6，无嵌套agent；精确launch chat用于登记，未把rollout UUID重复占槽。
+- **A — NO_NEW_FINDING**：快照导出读取边界，`index.js:2984-2990 → store.js:910 → db-backend.js:1826-1848 → db.js`。SQLite暖37/冷5、JSON暖43/冷5，共90 PASS/0 FAIL/0 SKIP/0 fixtureErrors；4业务进程和wrapper均exit0，业务网络0。对allPaperIds/transRows/annRows/studyNoteRows/reviewRow分别受控EIO/EACCES，均明确拒绝；健康重试、关库重开、新PID和跨隔离库回导保持原内容，JSON源文件SHA256保全。合法空库、空ID、不存在论文、两篇四类内容、重复ID排序去重均通过。
+- **A证据与边界**：原件根 `C:/Users/15146/loop/dsh-paper-workbench/open-20261212T073000Z/a`；`node probe.mjs run`、results.json及四份业务日志；61/61源码blob和env/protocol辅助文件前后及Leader独立核验均匹配固定SHA。准备期缺protocol.mjs属工具错误，补齐后不计产品失败。区别#78/G备份范围、#121导入形状、#114/B单篇导出读取、#185回收站清理、#291导出遗漏；这些范围不因本轮通过而宣告修复。
+- **B — NO_NEW_FINDING**：兼容页本地附件上传，原app handler→真实server JSON body→API/store→真实session.ask上下文（宿主会话服务只记录入参）。暖16 PASS、独立冷PID5 PASS，原`node scripts/test-conv.mjs`69 PASS，共90 PASS/0 FAIL/0 SKIP/0最终fixtureErrors；两业务进程及runner均exit0。恰40MiB经实际JSON请求完整落盘、SHA256相同，40MiB+1和空文件拒绝且注册表原字节不变；覆盖Unicode/二进制、同名独立路径、混合有效/无效文件、39→40容量、移除释放槽位/重试、UI与磁盘/后续提示词一致、邻篇保全与冷读。
+- **B证据与边界**：同轮`b/`，`node run.mjs`、probe.mjs/fixture.mjs、warm.log/cold.log/suite.log、result.json/warm-result.json/cold-result.json；app.js:10458/10471/10514/10633→server.js:629→index.js:3070/3078/3079→store.js:1641/1647/1657/1666，提示词index.js:3101→conv.js:168。261/261源码blob前后及Leader独立核验无差异。首跑10P/6F是夹具过早点击、conv.list未完成落到新建会话；等待真实ui.get/conv.list/activeId/pending完成后全绿，初始日志与data保留。#280移除文件占用、#115截图代次、#301B/#309范围并发另有记录，未宣告修复。
+- **Leader全状态去重**：2026-12-12T07:47:48.545Z经env.mjs白名单子进程刷新全分页125业务Issue（53 OPEN/72 CLOSED，其中64 CLOSED+fixed-in-dev、0 needs-human）、184 PR、122评论及dev/rolling两分支四份ledger/LESSONS；记录扫描2711529字符。核对#78七项/#87及全部6开放PR（dev #309和main五依赖PR），两路无新候选，不调用空指纹dedupe，不凑单。收据final-review.json；Leader未重跑业务或完整测试。
+- **教训与日更**：dev最高Seen=4、rolling最高2；L-015严格JSON读改写与提交后partial/committed规则已存在于固定SHA根AGENTS §4，无需重复晋升。最近账本汇总PR#242于2026-12-11T11:17:41Z合入，最终核对距其20.50h；未满24h，只追加agent/loop-memory，日更门槛为2026-12-12T11:17:41Z（19:17:41+08）。
+- **未验与收口**：真实DSH/浏览器/FileReader/拖拽/视觉、真实用户库/模型服务、真实磁盘权限/断电、并发写、附件登记补偿/unlink失败、PG/MySQL、其他OS/Node及完整npm/CI未验；合计180 PASS仅限上述范围。A/B均仅释放本人精确guard并读回缺席；Leader滚动账本旧字节前缀保全、普通快进push、远端原字节核对后释放本轮身份并关闭父事项，不动其他轮活动guard和受保护分支。
+
+<!-- loop-open162-14296667-closed -->
