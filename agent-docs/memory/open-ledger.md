@@ -1930,3 +1930,21 @@
 - **滚动与日更**：仅追加本段至agent/loop-memory，Git原始Buffer与hash-object --no-filters保留历史前缀，独立临时index构树，不切换共享checkout，普通快进push并远端逐字读回。最近日更PR242于2026-12-11T11:17:41Z合入，下次门槛2026-12-12T11:17:41Z未到，本轮不提汇总PR。收口释放本轮全部精确guard，不碰其他轮次。
 
 <!-- loop-v4-open:open-20261212T013027Z fingerprint:citations-file-read-stale-completion-overwrites-new-import-draft issue:296 -->
+
+## Open157 — open-20261212T0230Z（2026-12-12 10:30 +08:00）
+
+- **冻结基线**：`91a9b0d878dc65f2268bd367593b2cd5d4b4efff`；tree `41f4d9deb73657896e144fa060f9d959104b52a4`；CI `48910321519` 六矩阵 success。后续 dev 推进未替换执行基线。
+- **全量去重**：2026-12-12T03:23:23Z 刷新全状态 123 个业务 Issue（54 OPEN、61 CLOSED+fixed-in-dev、0 needs-human）、175 个 PR、120 条评论；核对 `dev`/`agent/loop-memory` 两支 open-ledger/LESSONS，包含 #78 七项、已关闭 #87、#294/#296 及 #210/#30/#286。
+- **执行约束**：专属 open-a/open-b 新 chat；实际原生 codex + xingchiapi/gpt-6.1-sol + xhigh 已核；无嵌套 worker/subagent；在线 guard 最高观测 6/6。B 初始未交付、R1 未完成报告，R2 新会话接续成功；未向 Owner 提问。
+- **A 终态**：`NO_NEW_FINDING`，fingerprint=null；事项791 done；session `8d03610b-a446-44ae-8b95-9410ce1af1ca`。真实 createApi/store/paper-context 会话关联、当前位置、并发更新、读/写/rename 一次故障与重试；260 PASS/0 FAIL/0 fixtureErrors，另 conv 69 PASS、paper-context 20 PASS，三命令 exit0，共349 PASS。
+- **A 证据边界**：18个独立冷进程；PB_DB_ENGINE=sqlite/json 仅环境对照，该路径实际是 chats.json，不证明数据库事务；187个冻结 Git blob 运行前后及 Leader 独立核对均0差异。原件：`C:/Users/15146/AppData/Roaming/orca/chat-scratch/open157-a-91a9b0d8/{probe.mjs,result.json,run.log,report.md}`。
+- **B 终态**：`NEW_FINDING`，P2；事项796 done；最终 session `43050e21-5e03-4094-ab48-9b9ef07d4833`。fingerprint=`reader-log-drawer-paper-switch-stops-polling-with-open-state`。
+- **本轮唯一新单**：[#299 任务日志抽屉打开时切换或重开论文，清空显示且停止读取](https://github.com/qianxi-00/dsh-paper-workbench/issues/299)。v4 首次 dedupe=false；Leader 单次创建并按返回URL点读确认 OPEN/bug/完整正文一致，附两份原始可运行探针、源码定位、正常对照、验收清单与边界。
+- **B 用户路径/根因**：A/B各有1条日志；打开A抽屉后原文库行点B或重开B，`openPaper`（app.js:2075/2084/2124/2125）停轮询并清事件而保留logs.open；toggleLogs（:9895）、loadLogs（:9910）与2500ms轮询（:9928）未在切篇成功后恢复。正文正常、按钮仍“收起日志”、抽屉空；真实DB/API有B记录，等2800ms无logs.list；收起再开恢复。
+- **B 动态证据**：完整原app/原DOM平台→真实文库click与createApi/logger/本地DB；R1 SQLite/JSON各暖32P/5F/exit1+冷9P/0F/exit0，共82P/10F/0fixtureErrors；R2各16P/5F/exit1，共32P/10F/0fixtureErrors。每引擎5红是同一根因；实际引擎经dbInfo及R1文件格式确认，业务网络尝试0。
+- **B 完整性/夹具边界**：259个冻结原始Git blob运行前后及Leader独立核对均0差异；R1冷读仅证明持久化。早期设置事件及R2文库boot/折叠分组的夹具错误另存，未计入最终产品断言。原件：`C:/Users/15146/AppData/Local/Temp/open157-b-r1/{probe.mjs,result.json,r2-verify.mjs,r2-result.json,r2-sqlite.log,r2-json.log}`。
+- **近邻区别**：#210 满200行窗口时API/state已经更新但DOM因length比较不刷新；本次1条日志即复现、切篇后根本未读取，原因不同。#30/PR141是logger存储故障，#286是数据库迁移；#78七项/#87均不同根因。
+- **未测**：真实DSH/浏览器视觉与调度、HTTP认证、外置SQL、真实任务/OCR/文库/Vault、OS故障/断电、跨进程竞争、其他OS/Node及完整npm矩阵。无后台任务失败或数据丢失结论。
+- **账本日更**：最近汇总PR #242 合入2026-12-11T11:17:41Z；本轮收口距其约16小时，未满24h，仅追加滚动分支，不新提日更PR。
+
+<!-- loop-open157-e187173d-closed -->
