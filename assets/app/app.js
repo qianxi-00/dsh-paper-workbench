@@ -10329,22 +10329,27 @@ function paperLabel(id) {
   return String(meta.title || id)
 }
 
+let conversationListRequest = 0
 async function loadConversations() {
   if (NATIVE_READER) return
   if (!state.session.available) return
+  const request = ++conversationListRequest
   state.chats.loading = true
   try {
     const data = await rpc('conv.list')
+    if (request !== conversationListRequest) return
     state.chats.items = Array.isArray(data.items) ? data.items : []
     state.chats.activeId = data.activeId || (state.chats.items[0] ? state.chats.items[0].id : '')
     state.chats.error = ''
     state.chats.available = true
   } catch (error) {
+    if (request !== conversationListRequest) return
     // 旧宿主（还没有 conv.* 接口）上不要装作能用：给一句明确的话，别让人以为是数据丢了
     state.chats.available = false
     state.chats.error = error.message
+  } finally {
+    if (request === conversationListRequest) state.chats.loading = false
   }
-  state.chats.loading = false
 }
 
 async function ensureConversation() {
@@ -10430,9 +10435,8 @@ async function removeConversation() {
 async function addPaperToConversation(paperId) {
   const conv = activeConv()
   if (!conv) return
-  const paperIds = Array.from(new Set([...(conv.paperIds || []), paperId])).slice(0, 30)
   try {
-    await rpc('conv.update', { id: conv.id, paperIds })
+    await rpc('conv.update', { id: conv.id, paperChange: { action: 'add', paperId } })
     await loadConversations()
     toast('已加入：' + paperLabel(paperId))
   } catch (error) {
@@ -10444,9 +10448,8 @@ async function addPaperToConversation(paperId) {
 async function removePaperFromConversation(paperId) {
   const conv = activeConv()
   if (!conv) return
-  const paperIds = (conv.paperIds || []).filter((id) => id !== paperId)
   try {
-    await rpc('conv.update', { id: conv.id, paperIds })
+    await rpc('conv.update', { id: conv.id, paperChange: { action: 'remove', paperId } })
     await loadConversations()
   } catch (error) {
     toast('移除失败：' + error.message)
