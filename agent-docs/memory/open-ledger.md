@@ -2022,3 +2022,16 @@
 - **未验与收口**：真实DSH/浏览器/FileReader/拖拽/视觉、真实用户库/模型服务、真实磁盘权限/断电、并发写、附件登记补偿/unlink失败、PG/MySQL、其他OS/Node及完整npm/CI未验；合计180 PASS仅限上述范围。A/B均仅释放本人精确guard并读回缺席；Leader滚动账本旧字节前缀保全、普通快进push、远端原字节核对后释放本轮身份并关闭父事项，不动其他轮活动guard和受保护分支。
 
 <!-- loop-open162-14296667-closed -->
+
+## Open163 — open-20261212T083032Z（2026-12-12 16:30 +08:00）
+
+- **固定基线与委派**：`dev=e5dab79414e992688a1a7de126cdf51e2fba7cf3`、tree=`18c2ae3cf6fb7657390399c74d816c71428a0ed4`。Leader `6bdf97d6-8c93-4d5d-8782-e824c1414fe3` / 父事项840；专属A `eefae023-1975-43d6-89be-d27178ce011e` / 842、B `23de04fa-1e28-48b7-86f0-6385ac2c78e6` / 841。均新开原生chat，精确read=done+READY后发正式question；正式turn_context核codex / xingchiapi/gpt-6.1-sol / xhigh。未开worker/subagent；guard最高6/6。发布工作区无Agent空setup终端经原协调方核验关闭后恢复守卫，不改发布执行权。
+- **A — NO_NEW_FINDING**：fingerprint=null；元信息题名/作者/年份/分类/标签正常保存，在恢复记录、meta、index原子替换及记录清理后分阶段进程exit(86)，由新PID先读或先保存页码，再显式重试和第三PID重读。正常2组+退出8组，20个冷读PID；index提交前恢复旧元信息、之后保留新值，详情/列表/meta/index一致，页码不夹带未提交书目，邻篇/源文件/笔记原字节保全。专项经固定run-tests单项隔离调度300 PASS/0 FAIL/0 SKIP/0最终fixtureErrors、exit0，业务网络0。
+- **A证据与边界**：`C:/Users/15146/loop/dsh-paper-workbench/open-20261212T083032Z/a`；`node probe.mjs run`，result.json/driver-result.json/business.log/suite.log/blob-check.json/dedupe.json；源码`a/source`，index.js:1303/1315/1368、store.js:298/316/672/688/692/700。52/52固定blob前后及Leader独立重算均一致。#103/PR104元信息提交恢复、#171回收站、#186配置冷读均已有记录，不新增；准备期PowerShell Git参数、缺路径与输出截断已纠正，不计产品失败。不以文件元信息覆盖数据库事务验收。
+- **B — NEW_FINDING / P2**：fingerprint=`prompts-preset-glossary-cap-shadows-saved-user-tail`；原设置术语表批量保存500互异用户词条并选择cs-ai，UI/API/导出及新PID均保留500，但有效配置和translate/title/review预览仅交付494，warnings=[]。实际createAi.translate组装至合成宿主llm.stream的一次请求同样缺末6条。Map先插6条预设后插用户、统一slice(0,500)，违反用户术语优先契约；495用户缺1，494用户和academic-default下500用户对照全交付。无源配置丢失或真实模型译错结论。
+- **B证据与结果**：同轮`b/`，`node probe.mjs run`，暖PID31384=17 PASS/8 FAIL、冷PID19776=7 PASS/5 FAIL，共24 PASS/13 FAIL/0 SKIP/0最终fixtureErrors，业务进程与runner exit1；13红均同一根因。原`node source/scripts/test-prompts.mjs`12 PASS/0 FAIL、exit0。业务networkAttempts/subprocessAttempts均0；UI保存、末行编辑、JSON下载、普通同名覆盖、预览零写及兄弟模板保全均核。源码`b/source`261/261 blob前后及Leader重算一致；prompts.js:802/806/808/810/812/847/848，index.js:2023/2038/2075/2095、ai.js:239/1276、app.js:6531/6535/6789/6970。原件probe.mjs/result.json/warm.log/cold.log/suite.log/verification.json；首次等待settingsForm的夹具错误已改为等待真实draft/settings及读取，保留initial原件，不计产品失败。
+- **Leader防重与唯一建单**：2026-12-12T08:47:28Z刷新全分页125业务Issue（53 OPEN/72 CLOSED，其中64 CLOSED+fixed-in-dev、0 needs-human）、186PR、122评论及dev/rolling四份ledger/LESSONS；GitHub正文扫描1973458字符。#78七项、关闭#87、#245局部重置草稿、#258预览旧回包、#212功能交付、#301B/PR309/310均不同根因，精确指纹与同根语义无既有问题。本轮仅Leader创建并回读[Issue #312](https://github.com/qianxi-00/dsh-paper-workbench/issues/312)为OPEN+bug；v4 dedupe=false且issue=312。无候选A不登记空指纹。收据final-review.json/created-issue.json。
+- **教训、日更与收口**：dev最高Seen=4的L-015已晋升固定SHA根AGENTS §4，rolling最高2，无重复晋升。最近账本汇总PR#242于2026-12-11T11:17:41Z合入，本轮最终核约21.50h；未满24h，仅追加agent/loop-memory，下一门槛2026-12-12T11:17:41Z（19:17:41+08）。原历史字节前缀保全，以普通快进push后远端逐字核对；两贡献已done并各自释放实际guard，Leader完成推送后释放本轮精确身份，不动其他轮活动身份。
+- **未验**：物理断电/OS强杀/fsync耐久、真实磁盘权限、跨进程同时写、真实DSH/浏览器视觉/模型输出/文献导入、真实用户库/外部付费服务、PG/MySQL等外部库、其他预设动态边界、其他OS/Node及完整npm/CI；Leader未重跑业务测试。A正常300 PASS与B专项24 PASS/13 FAIL、原专项12 PASS分别计数，不把根因红断言视作多个新问题。
+
+<!-- loop-open163-6bdf97d6-closed -->
