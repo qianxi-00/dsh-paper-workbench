@@ -86,7 +86,7 @@ async function realApi(engine) {
   const store = await import('../../lib/store.js')
   const db = await import('../../lib/db.js')
   const { createApi } = await import('../../lib/index.js')
-  const api = createApi(), calls = [], intervals = new Set()
+  const api = createApi(), calls = [], intervals = new Set(), pendingLogs = new Set()
   let checks = 0, f
   const equal = (actual, expected) => { assert.deepEqual(actual, expected); checks++ }
   try {
@@ -112,8 +112,16 @@ async function realApi(engine) {
       if (method === 'doctor.run') return reply({ checks: [], status: 'ok' })
       assert.equal(typeof api[method], 'function', method)
       calls.push({ method, args })
-      return reply(await api[method](args))
+      const request = Promise.resolve(api[method](args))
+      if (method !== 'logs.list') return reply(await request)
+      pendingLogs.add(request)
+      try { return reply(await request) } finally { pendingLogs.delete(request) }
     })
+    const settleLogs = async () => {
+      await f.settle()
+      while (pendingLogs.size) { await Promise.all([...pendingLogs]); await f.settle() }
+    }
+    const clickLogs = async () => { await toggle(f); await settleLogs() }
     const clickPaper = async id => {
       const row = f.document.querySelectorAll('.paper-row').find(node => node.getAttribute('title') === id)
       assert.ok(row, 'original library row ' + id)
@@ -122,14 +130,14 @@ async function realApi(engine) {
       while (f.api.state.busy || f.api.state.current?.meta.id !== id) {
         assert.ok(Date.now() < deadline, 'paper open deadline'); await f.settle()
       }
-      await f.settle()
+      await settleLogs()
     }
     const bootDeadline = Date.now() + 5000
     while (f.api.state.papers.length !== 4) {
       assert.ok(Date.now() < bootDeadline, 'library boot deadline'); await f.settle()
     }
     await f.button('全部展开').emit('click'); await f.settle()
-    await clickPaper('paper-a'); await toggle(f)
+    await clickPaper('paper-a'); await clickLogs()
     equal(messages(f), ['Existing A'])
     equal(intervals.size, 1)
     await clickPaper('paper-b')
@@ -137,23 +145,23 @@ async function realApi(engine) {
     equal(intervals.size, 1)
     const before = calls.filter(call => call.method === 'logs.list').length
     db.jobAppend('paper-b', { message: 'New B', level: 'warn' })
-    await new Promise(resolve => setTimeout(resolve, 2800)); await f.settle()
+    await new Promise(resolve => setTimeout(resolve, 2800)); await settleLogs()
     equal(calls.filter(call => call.method === 'logs.list').length > before, true)
     equal(messages(f), ['Existing B', 'New B'])
     await clickPaper('paper-b')
     equal(messages(f), ['Existing B', 'New B'])
     equal(intervals.size, 1)
-    await toggle(f); await clickPaper('paper-a')
+    await clickLogs(); await clickPaper('paper-a')
     equal(intervals.size, 0)
     equal(f.document.querySelector('.log-drawer'), null)
-    await toggle(f)
+    await clickLogs()
     equal(messages(f), ['Existing A'])
     await clickPaper('paper-empty')
     equal(messages(f), [])
     equal(f.document.querySelector('.log-drawer').textContent.includes('还没有日志'), true)
     equal(intervals.size, 1)
     db.jobAppend('paper-empty', { message: 'First event' })
-    await new Promise(resolve => setTimeout(resolve, 2800)); await f.settle()
+    await new Promise(resolve => setTimeout(resolve, 2800)); await settleLogs()
     equal(messages(f), ['First event'])
     await clickPaper('paper-window')
     equal(messages(f).length, 200)
@@ -161,7 +169,7 @@ async function realApi(engine) {
     equal(messages(f).at(-1), 'Window 201')
     equal((await api['logs.list']({ id: 'paper-a' })).events.map(event => event.message), ['Existing A'])
     equal((await api['logs.list']({ id: 'paper-b' })).events.map(event => event.message), ['Existing B', 'New B'])
-    await toggle(f)
+    await clickLogs()
     equal(intervals.size, 0)
     console.log(`log drawer ${engine}: ${checks} assertions passed; real 2800ms waits x2`)
   } finally {
