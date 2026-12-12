@@ -316,6 +316,25 @@ for (const mode of ['local', 'session']) {
   }
 }
 
+await check('standalone local composer keeps the reply and shows a failed history save', async () => {
+  const f = await fixture('?embed=1', async url => {
+    if (url.endsWith('/api/health')) return chatReply({ phase: 'p3', session: { available: false }, ai: { adhoc: true } })
+    if (url !== '/paper-workbench/ai/chat') return
+    const chunks = ['event: done\ndata: {"text":"仍可见的回答","historySaved":false}\n\nevent: end\ndata: {"ok":true,"historySaved":false}\n\n']
+    return { ok: true, headers: { get: () => 'text/event-stream' }, body: { getReader: () => ({
+      read: async () => chunks.length ? { done: false, value: new TextEncoder().encode(chunks.shift()) } : { done: true },
+    }) } }
+  })
+  await f.open()
+  const input = f.document.getElementById('chat-input')
+  input.value = '说明这段'
+  await input.emit('input')
+  await f.button('发送').emit('click')
+  await f.settle()
+  assert.match(f.document.querySelector('.chat-messages').textContent, /仍可见的回答/)
+  assert.match(f.document.querySelector('.chat-error')?.textContent || '', /未保存/)
+})
+
 const bookmarkReply = value => ({ ok: true, json: async () => ({ ok: true, value }) })
 const missingDocBookmarks = async url => {
   if (url.endsWith('/library.get')) return bookmarkReply({ meta: { ...paper }, outline: [{ title: 'Methods', page: 3 }], notes: { highlights: [] } })
