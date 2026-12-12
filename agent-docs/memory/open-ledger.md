@@ -2067,3 +2067,7 @@
 - **原件与未测**：轻量证据根 `~/loop/dsh-paper-workbench/open-20261212T103033Z`，A/B各prepare.mjs、probe.mjs、results/result.json及暖冷日志，父事项与贡献附原件，无zip或审计封卷。A准备期SyntaxError及B文件URL/冷启动等待/侧栏定位夹具问题已纠正，不计最终产品失败或通过数。Leader未重跑业务测试；未验真实DSH/浏览器视觉与焦点、真实用户库/PDF抽取质量、模型计费/OCR/Vault、真实磁盘权限或断电、跨进程写竞争、PG/MySQL、其他OS/Node及完整npm/CI；不作数据实际受损、宿主真机生效或全套通过声明。
 
 <!-- loop-open165-4e686c60-closed -->
+
+- **Open165终态补记（2026-12-12 18:54 +08）**：18:48最终候选去重时dev仍为固定050923a2；账本首次推送后的终态核对读到 `origin/dev=11bbe14e2d52d781d747653ffea3d155f85271d2` / tree `edb94b3f2379876bd56a2c71e39abadc6198061a`，为发布准备PR#313合入。`git diff --name-only 050923a2 origin/dev`仅CHANGELOG.md和package.json，两项候选相关业务文件未变化；动态复现与通过/失败数仍只绑定原冻结SHA，未重跑新SHA，不将发布推进算作本轮巡检成果。
+
+<!-- loop-open165-closure-observation -->
