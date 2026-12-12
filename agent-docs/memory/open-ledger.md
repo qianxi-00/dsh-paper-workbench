@@ -2071,3 +2071,19 @@
 - **Open165终态补记（2026-12-12 18:54 +08）**：18:48最终候选去重时dev仍为固定050923a2；账本首次推送后的终态核对读到 `origin/dev=11bbe14e2d52d781d747653ffea3d155f85271d2` / tree `edb94b3f2379876bd56a2c71e39abadc6198061a`，为发布准备PR#313合入。`git diff --name-only 050923a2 origin/dev`仅CHANGELOG.md和package.json，两项候选相关业务文件未变化；动态复现与通过/失败数仍只绑定原冻结SHA，未重跑新SHA，不将发布推进算作本轮巡检成果。
 
 <!-- loop-open165-closure-observation -->
+
+
+<!-- loop-v4-open:open-20261212T1130Z fingerprint:conversation-attachment-refresh-late-list-reverts-current-selection -->
+## Open166 — open-20261212T1130Z（2026-12-12 19:30 +08:00）
+
+| 指纹 (`fingerprint`) | 状态 | 关联 | 摘要与边界 | 更新日期 |
+| --- | --- | --- | --- | --- |
+| `conversation-attachment-refresh-late-list-reverts-current-selection` | REPORTED | [#318](https://github.com/qianxi-00/dsh-paper-workbench/issues/318) | P2：独立会话页附件上传触发的旧列表响应撤销已成功切换的选择，下一条显式提问进入原会话并带入原附件；磁盘仍选中目标会话。 | 2026-12-12 |
+
+- **冻结与角色**：dev@`ab36fecf79dd1b0834286a4728c4f717a2e3cd8d` / tree `fb7b1c7757235251ae6f695cd04afa1cd2a7d1b1`；专属 open-a `9013fb5b-7eb5-4c6a-8057-8d9416b33aac`、open-b `a06fb8db-b441-4b45-97a7-48e0408350d8` 两新原生 chat 均 READY done 后接正式任务；两个 turn_context 均 codex / xingchiapi/gpt-6.1-sol / xhigh，无嵌套。初始2/6、峰值4/6；贡献867/868均Done。
+- **A · NO_NEW_FINDING / fingerprint=null**：真实 vault.upsert/vault.read/library.update → store/Obsidian；同来源卡片人工字段、注释、正文保全，外部移动重命名后路径修复，LF/CRLF/BOM+CRLF，目标rename单次EACCES及健康重试，6暖+6独立冷进程。探针237P/0F/0S/0最终fixtureErrors（暖153/冷84），原test-obsidian.mjs另25P/0F，合计262P/0F。首轮147P/6F源于仓外探针把{meta}.status读成顶层status，修正断言后重跑；不计产品失败。仅覆盖上述边界，不推断#22/#179/#238开放项已修复，不登记空指纹。
+- **B · NEW_FINDING → #318**：原页面附件拖拽→真实本机HTTP/API/store/会话桥，在fetch传输边界延迟上传后的成功conv.list；原菜单成功切B、输入B草稿，再放行旧activeId=A快照，UI/流回A、下一条session.ask与合成宿主prompt均到A并含A附件，磁盘仍B。两独立组同现；暖45P/8F、独立冷10P/0F、原test-conv.mjs另73P/0F，合计128P/8F/0S/0最终fixtureErrors，8红仅1根因。正常上传/读文件期间切换、草稿、附件归属和新页面/冷读均过。首跑遗漏assert导入已修正并保留日志，不计产品失败。
+- **定位与验收**：app.js:10342/10346仅列表刷新推进代次，10348接受旧activeId；10399–10407成功选择不使在途列表失效，10502/10507上传收尾发布旧选择；10328/10317按旧选择发送；index.js:3094–3110后端遵照传入会话选择范围/附件/session。验收应覆盖成功/失败/finally迟到、按钮/Enter、ABA、反向/重复切换、重开、新旧列表交错和上传失败重试，同时保全合法刷新与持久activeId。
+- **最终去重**：2026-12-12T11:47:13Z刷新127业务Issue（53OPEN、66个CLOSED+fixed-in-dev、0needs-human）、190全状态PR、126评论与dev/agent/loop-memory两份完整ledger及LESSONS，含#78七项/#87；精确fingerprint无匹配，v4 dedupe duplicate=false。#301B/PR310为范围整体快照、#182B为切换写失败清草稿、#176为删除后刷新失败、#115为原生截图旧提交、#280为附件删除残留；#27为ID大小写规范化、#179B为文库分类旧列表，均非本根因。开放PR316/317是发布晋升/说明，未登记本项。Leader唯一建单#318。
+- **证据身份与轻量原件**：根C:/Users/15146/loop/dsh-paper-workbench/open-20261212T1130Z；a/b各probe、结果JSON、暖冷/专项日志及<=40行报告；Leader独立重算A263/263、B193/193与冻结Git blob相符，0差异。原始失败日志保留，不封卷；业务外网尝试0。A命令node a/probe.mjs run；B命令node b/probe.mjs prepare/run/facts/verify（分别执行各子命令）。
+- **日更与未测**：上次账本PR#242于2026-12-11T11:17:41Z合并，已超过24h且本支有新增；本轮创建唯一agent/loop-memory→dev汇总PR，交常规Close独立QA/CI/merge-lock队列，发布准备优先。未测真实DSH/浏览器/Obsidian视觉、真实Vault/用户库/PDF、模型/OCR、物理磁盘权限/断电、跨进程竞争、其他OS/Node、PG/MySQL、完整npm/CI；不宣称宿主真机已复现或修复，ABA/Enter等为后续验收。
