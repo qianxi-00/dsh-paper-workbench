@@ -1911,6 +1911,9 @@ async function sendChat(content, context = {}) {
         done(data) {
           if (data && typeof data.text === 'string') assistant.content = data.text
           assistant.model = (data && data.model) || ''
+          if (data?.historySaved === false && state.chat.abort === controller) {
+            state.chat.error = '这次问答未保存。关闭页面前请复制回答。'
+          }
           assistant.streaming = false
           paintLiveChat(assistant)
         },

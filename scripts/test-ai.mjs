@@ -7,6 +7,7 @@
  */
 import { promises as fsp } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import os from 'node:os'
 import path from 'node:path'
@@ -850,6 +851,51 @@ async function main() {
     const call = llm.calls[llm.calls.length - 1]
     eq(call.messages.length, 3)
     eq((await store.readChat('chat1')).messages.length, 4)
+  })
+
+  await check('chat：读取故障不覆盖旧历史，回答仍可见且明确未保存', async () => {
+    const neighbor = path.join(tmpRoot, 'data', 'papers', 'chat1', 'chat.json')
+    const neighborBefore = await fsp.readFile(neighbor, 'utf8')
+    const storeUrl = new URL('../lib/store.js', import.meta.url).href
+    for (const code of ['EIO', 'EACCES']) {
+      const id = 'chat-fault-' + code.toLowerCase()
+      await store.addPaper({ id, title: '读取故障探针' })
+      await store.writeChat(id, { messages: [
+        { id: 'm1', role: 'user', content: '之前的问题' },
+        { id: 'm2', role: 'assistant', content: '之前的回答' },
+      ] })
+      const file = path.join(tmpRoot, 'data', 'papers', id, 'chat.json')
+      const original = fsp.readFile
+      const before = await original(file, 'utf8')
+      const llm = fakeLlm(() => [
+        { type: 'text-delta', index: 0, text: '这次的回答' },
+        { type: 'finish', reason: { kind: 'stop' } },
+      ])
+      const engine = ai.createAi({ store, ...fakeServices(llm) })
+      const ask = () => collect(engine.chat({ id, messages: [
+        { role: 'assistant', content: '之前的回答' },
+        { role: 'user', content: '这次的问题' },
+      ] }))
+      let events
+      fsp.readFile = async (p, ...args) => {
+        if (p === file) throw Object.assign(new Error('fixture read failure'), { code })
+        return original(p, ...args)
+      }
+      try { events = await ask() }
+      finally { fsp.readFile = original }
+      ok(await original(file, 'utf8') === before, code + ' 不应覆盖历史文件')
+      eq(events.map(event => event.event), ['delta', 'done', 'end'])
+      eq(events[1].data.text, '这次的回答')
+      eq(events[1].data.historySaved, false)
+      eq(events[2].data.historySaved, false)
+      const cold = execFileSync(process.execPath, ['--input-type=module', '-e',
+        'const store = await import(process.argv[1]); console.log(JSON.stringify((await store.readChat(process.argv[2])).messages.map(m => m.id)))',
+        storeUrl, id], { encoding: 'utf8', timeout: 5000 })
+      eq(JSON.parse(cold), ['m1', 'm2'])
+      await ask()
+      eq(await fsp.readFile(neighbor, 'utf8'), neighborBefore)
+      eq((await store.readChat(id)).messages.map(message => message.id), ['m1', 'm2', 'm3', 'm4'])
+    }
   })
 
   await check('chat 模型报错 → error + end{ok:false}，不写 chat.json', async () => {
