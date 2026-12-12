@@ -275,6 +275,7 @@ async function main() {
       assert.equal((await rpcCall(baseUrl, 'annotations.list', { id })).annotations.length, 0)
       await rpcCall(baseUrl, 'annotations.delete', { id, annId: 'rpc-ann' })
       assert.equal((await store.readNotes(id)).annotations.length, 0)
+      await store.removePaper(id)
     })
 
     await check('持久后台翻译：SSE 客户端中途断开不中断任务，显式暂停后可继续完成', async () => {
