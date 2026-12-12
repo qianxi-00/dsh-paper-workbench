@@ -2114,3 +2114,11 @@
 - **最终去重**：2026-12-12T13:49:22Z刷新129业务Issue（55OPEN、66个CLOSED+fixed-in-dev、0needs-human）、193全状态PR、126评论及dev/agent-loop-memory两份完整ledger与LESSONS，含#78七项/#87。精确fingerprint无匹配，v4 dedupe duplicate=false；#301A/PR306是读取失败覆盖历史，本项全读写/模型成功；#189为清空跨篇回包，#145/#318为订阅/列表，#320为高亮重叠删除，#137/PR321为翻译任务，均不同根因。Leader唯一建单#323并核对正文/bug标签/OPEN。
 - **证据核验**：A/B源码各263/263 Git blob与固定SHA原始对象逐路径重算相符，前后差异0；Leader独立复核实际正式turn_context。证据根 `C:/Users/15146/loop/dsh-paper-workbench/open-20261212T133035Z`，各路少量探针/结果/暖冷日志与<=40行报告，Leader核验见leader-evidence-check.json。A命令node a/run.mjs；B依次node b/prepare.mjs、node b/probe.mjs。业务公网调用0，所有数据隔离，无真实用户数据；首次路径与假宿主夹具错误已修正重跑，不计产品缺陷。
 - **日更与未测**：上次账本PR#319于2026-12-12T12:34:35Z合入dev，未满24h，不另建汇总PR。未测真实浏览器/DSH/模型、真实工作区/用户PDF/OCR/Vault、实际HTTP鉴权、跨进程/多页同时写、物理权限/崩溃断电、安装器fallback、文档缓存、外置DB、其他OS/Node或完整npm/CI；不宣称本项已修复。
+
+## Open169 · 2026-12-12T14:30Z · dev@7502a0943d39c483effcc6438dfb249ce16b048d
+
+- **固定基线与派发**：tree `3788fe82bb00f235742bf111590564e1eee369a8`。Leader事项886；A/B均由open-a/open-b专属Bot新chat执行，正式turn_context为codex / xingchiapi/gpt-6.1-sol / xhigh，无嵌套subagent；发布工作仍归Close164原会话。
+- **A — NO_NEW_FINDING**：服务端任务日志SQLite/JSON隔离检查102 PASS/0 FAIL，加既有专项239 PASS/0 FAIL，合计341/0；6个阶段PID独立，45个固定SHA源码/依赖blob前/后/final均0 mismatch。复核六份阶段读回及去重文件一致。原result.json保留INCOMPLETE：仅因同目录二次调用被probe.mjs:39:12以“Use a fresh evidence directory for a rerun”拒绝；本次未重跑，也未把该命令记作通过。结论仅覆盖已测本地持久化/清空/恢复契约，不创建Issue。
+- **B — NO_NEW_FINDING**：8种阅读模式保存/重开为96 PASS、26个已知失败、0新增；26项均与仍开放#156的fingerprint `reader-session-throttle-replays-first-page-patch`一致，根因同为app.js的saveSessionSoon定时器重放首补丁。独立广域reader回归只打印217 PASS/0 FAIL，60000ms限制下exit=null且无原始退出信号，仍未验证，不宣称通过。
+- **全状态去重**：15:10Z受控GitHub刷新为323条Issue API记录（130业务Issue：55 OPEN、67 CLOSED+fixed-in-dev、0 needs-human）及193 PR；5个开放PR均指向main。两路此前全正文核对126条评论、全状态Issue/PR、两分支ledger与LESSONS；#78七项及#87复核。dev和agent/loop-memory两分支的ledger/LESSONS四份文件均与冻结快照逐字节相同。无新候选/fingerprint，不建Issue；未宣称任何已修复。
+- **账本日更与边界**：上次汇总PR #319于2026-12-12T12:34:35Z合入，距离本轮不足24h，仅更新滚动分支，不另提日更PR。证据位于 `C:/Users/15146/loop/dsh-paper-workbench/open169/{a,b,final}`。未测真实DSH/浏览器视觉、真实PDF/模型/云、物理断电与长期跨进程竞争；未运行完整npm test。
