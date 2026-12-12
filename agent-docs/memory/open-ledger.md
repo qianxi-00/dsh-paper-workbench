@@ -1918,3 +1918,15 @@
 - **滚动与日更**：历史原始Buffer字节前缀保留，仅追加本段，普通快进推agent/loop-memory并远端逐字回读；不改共享checkout/业务源码/版本/CHANGELOG。日更PR#242实际合入2026-12-11T11:17:41Z，下次门槛2026-12-12T11:17:41.000Z未到，不新提PR。收口释放本轮全部精确guard，不碰其他轮次。
 
 <!-- loop-v4-open:open-20261212T003027Z fingerprint:notes-annotation-jump-leaves-target-collapsed issue:294 -->
+
+## Open156 · 2026-12-12T01:30:27Z
+
+- **固定基线与调度**：`dev@91a9b0d878dc65f2268bd367593b2cd5d4b4efff`，tree `41f4d9deb73657896e144fa060f9d959104b52a4`；基线CI `48910321519` 六项success。Leader chat `abe42d44-884a-445f-af6a-fa96c91af940`，事项782；专属open-a新chat `a288f6af-f7e6-4496-a22f-4ca2c886ddb8`/贡献784，open-b新chat `1e275464-d6b5-4c17-b1f0-6aea89b6b251`/贡献783。启动与正式question原生turn_context均实核codex/xingchiapi/gpt-6.1-sol/xhigh，guard最高观测5/6；无worker或嵌套agent。
+- **A · NO_NEW_FINDING / fingerprint=null**：原AI普通翻译→usage回调→store并发累加/原子提交→stats.usage冷读；两份模块并发26calls/104tokens无漏记，直接统计提交与AI旁路提交的目标rename EACCES均保留旧统计字节，队列恢复后最终28calls/130tokens；三篇译文及邻篇笔记保持。`node a/probe.mjs`共80 PASS/0 FAIL/0 SKIP/0 fixtureErrors；SQLite暖PID27892为31P/冷34656为9P，JSON暖29816为31P/冷6472为9P，均exit0；原test-prompts另12P/0F。不登记空指纹，不外推所有持久化路径。
+- **B · NEW_FINDING / P2**：`citations-file-read-stale-completion-overwrites-new-import-draft`。BibTeX/RIS文件A读取未完时选择B，B已显示后旧A的File.text完成，无条件覆盖文本与格式；原正式导入按钮保存A，独立新PID仍无B。手动粘贴/格式修改与关闭重开后编辑同样复现。根因app.js:11467–11469缺读取所有权检查，:11488编辑与:11353关闭未失效旧读取。原完整app/DOM fixture→真实createApi/citations/store，仅控制平台File.text返回顺序，旧内容从合成磁盘读取。
+- **B证据与验收**：`node b/probe.mjs run`，SQLite暖11004为26P/9F、冷7492为9P/3F；JSON暖21872为26P/9F、冷20160为9P/3F；合计70 PASS/24 FAIL/0 SKIP/0 fixtureErrors，四业务PID/wrapper exit1，24红断言是同一根因被检出。正常串行选择、预览零写、正式导入B与源文件/邻篇保护通过；原test-citations另9P/0F。验收要求选择/文本/格式/关闭重开使旧成功和失败失效，覆盖同文件重选及正常失败重试，预览/正式提交/暖冷读一致，保留元数据确认、零写预览与数据保护，并补真浏览器File/选择器验收。
+- **Leader核验与最终去重**：复核探针/原日志/结果及根因源码，独立逐项raw Git blob核A/B各259/259一致、差异0。刷新122业务Issue（53OPEN、61CLOSED+fixed-in-dev、0needs-human）、173PR（5个依赖→main开放）、117评论，双支完整ledger/LESSONS、#78七项/#87及近期关闭一并核对。区别#224导出绑定、#222字段映射、#235并发去重、#243目标提交/附件回退与#250 WAL；v4 dedupe=false后仅创建[#296](https://github.com/qianxi-00/dsh-paper-workbench/issues/296)，附原始可运行探针与验收清单；本地v4初记issue=null，映射以本账本及GitHub为准。L-015 Seen=3已随PR293晋升根AGENTS严格读改写/部分提交规则，无重复晋升PR。
+- **证据与边界**：`C:/Users/15146/loop/dsh-paper-workbench/open156/`下a/b少量probe/result/log/report及Leader-verification；两贡献done并已释放精确guard。仅Windows/Node24、合成SQLite/JSON、A本地假LLM与B平台返回控制；业务公网0。未验证真实DSH/浏览器视觉/真实File读取延迟、用户文库/PDF/OCR/模型/Zotero、外部DB、真实权限/满盘/断电、多进程并写、其他平台或完整npm/CI。未改产品源码、版本或CHANGELOG。
+- **滚动与日更**：仅追加本段至agent/loop-memory，Git原始Buffer与hash-object --no-filters保留历史前缀，独立临时index构树，不切换共享checkout，普通快进push并远端逐字读回。最近日更PR242于2026-12-11T11:17:41Z合入，下次门槛2026-12-12T11:17:41Z未到，本轮不提汇总PR。收口释放本轮全部精确guard，不碰其他轮次。
+
+<!-- loop-v4-open:open-20261212T013027Z fingerprint:citations-file-read-stale-completion-overwrites-new-import-draft issue:296 -->
