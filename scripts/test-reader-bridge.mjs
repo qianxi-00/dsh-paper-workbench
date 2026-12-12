@@ -147,6 +147,39 @@ async function check(name, run) {
   catch (error) { console.error('FAIL  ' + name, error); failed++ }
 }
 
+await check('open log drawer follows the active paper', async () => {
+  const reads = []
+  const f = await fixture('?embed=1&native=1', async (url, init) => {
+    if (!url.endsWith('/api/logs.list')) return
+    const { id } = JSON.parse(init.body)
+    reads.push(id)
+    return { ok: true, json: async () => ({ ok: true, value: { events: [{ message: 'Existing ' + id, level: 'info' }], lastSeq: 1 } }) }
+  })
+  const toggle = async () => {
+    await f.document.getElementById('logs-toggle').emit('click')
+    await f.settle()
+  }
+  const drawerText = () => f.document.querySelector('.log-drawer')?.textContent
+  await f.open(paper.id)
+  await toggle()
+  assert.match(drawerText(), /Existing paper-a/)
+  assert.ok(f.api.state.logs.timer)
+  await f.open(other.id)
+  assert.equal(f.api.state.logs.open, true)
+  assert.match(drawerText(), /Existing paper-b/)
+  assert.doesNotMatch(drawerText(), /Existing paper-a/)
+  assert.ok(f.api.state.logs.timer)
+  await f.open(other.id)
+  assert.match(drawerText(), /Existing paper-b/)
+  assert.ok(f.api.state.logs.timer)
+  assert.deepEqual(reads, [paper.id, other.id, other.id])
+  await toggle()
+  await f.open(paper.id)
+  assert.equal(f.api.state.logs.timer, null)
+  assert.deepEqual(reads, [paper.id, other.id, other.id])
+})
+
+
 // Range.cloneContents() returns a fragment, without Element APIs or a tagName.
 const selectionFragment = (...childNodes) => ({ nodeType: 11, childNodes })
 
