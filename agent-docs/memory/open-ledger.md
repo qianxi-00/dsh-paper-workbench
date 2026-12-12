@@ -1979,3 +1979,16 @@
 - **未测与收尾**：真实浏览器/DSH窗口、pointer capture与几何/CSS、旧本地偏好冲突、跨窗口/跨进程写、提交中途退出/断电、用户文库/PDF、云模型/OCR、PG/MySQL、全量npm/CI未验；原专项仅本机合成。A/B自有贡献808/809均done并释放本人guard，Leader仅释放本轮身份，不清他轮活动guard；滚动更新保全远端旧账本全部字节并普通快进push，远端原字节读回一致后父807 done。
 
 <!-- loop-open159-4578d49a-closed -->
+
+## Open160 — open-20261212T0530Z（2026-12-12 13:30 +08:00）
+
+- **冻结基线与委派**：`dev=aa095cb320279c516bc0291990cfa6389cc7585e`、tree=`59e8ac9a81d0add70e0c3099045780b62564d0c7`。Leader `a154facf-20e1-4c12-af39-1c86bbc393fe` / 父事项815；专属A `e48028c6-8cb3-4485-947a-8f008289baf0` / 816、B `d3520056-e4e7-478e-8e56-75107466b454` / 817。新原生chat均在READY且done后正式question，正式turn_context均codex / xingchiapi/gpt-6.1-sol / xhigh；未开worker/subagent，guard最高5/6。
+- **A — NO_NEW_FINDING**：fingerprint=null；本地正常两页合成PDF按copy成功入库，保存Unicode元信息、页码、研读笔记与译文，移动源文件、同内容重导入、复用原路径后新PID重开。实际API/PyMuPDF及SQLite/JSON各暖17/冷12，共58 PASS/0 FAIL/0 SKIP/0最终fixtureErrors；原`node scripts/test-store.mjs`175 PASS/0 FAIL，共233 PASS。四进程10644/13400/15788/27808，PDF字节、身份、保存内容和邻篇保全，业务网络尝试0。
+- **A原件与边界**：`C:/Users/15146/loop/dsh-paper-workbench/open160/a/{probe.mjs,result.json,original-store.log}`，运行`node probe.mjs`；源码`a/src`。index.js:799/878/1346/1368/1613/2735；store.js:619/672/756/1079/1202。首轮56P/2F因合成文本不足pdf_tool.py:957每页50非空白字符阈值，补足文本后全绿；夹具预期失配不计产品故障。区别#160首次copy失败、#243索引提交失败、#257目录恢复，不声称已修既知问题。
+- **B — NO_NEW_FINDING**：fingerprint=null；完整原app DOM/VM与真实library/ui/store，合成A/B按分组展开→新建Gamma→保存→重开→修改取消→101字符拒绝→未分类→空localStorage/新PID重开。暖19/冷6，共25 PASS/0 FAIL/0 SKIP/0最终fixtureErrors，wrapper和两进程exit0，PID33036/18732；邻篇meta原字节、nativeChat及browseHistory保全，业务网络及外部进程尝试0。
+- **B原件与边界**：`C:/Users/15146/loop/dsh-paper-workbench/open-20261212T0530Z/b/{probe.mjs,runs.json,warm-result.json,cold-result.json,warm.log,cold.log}`，运行`node probe.mjs`；源码`b/source`。app.js:720/2025/2772/2828/2871/2883/2897/2900/3270/12546；index.js:279/1368/3135；store.js:672/1259。首轮分组节点/提示容器定位及未等前置完成的冷读属夹具问题，保留日志；最终逐步flush原400ms回调并等待RPC，不宣称真实时序覆盖。同保存窗口首次extra沿app.js:828–833保留属已登记#156同根，排除新发现。
+- **Leader取证与全状态去重**：按固定Git树独立重算A189/B261源码blob，missing=0/diff=0；两贡献已done。最终全分页125业务Issue（54 OPEN、71 CLOSED，其中63 CLOSED+fixed-in-dev、0 needs-human）、182 PR与121评论，双支ledger/LESSONS共737954字符纳入；记录正文累计扫描2375703字符（`leader-review.json`）。核对#78七项、#87及全部8开放PR：dev #303/#306同属#301A，#307属#296，另5个main依赖PR。不重复#255/#179/#103/#257/#301/#299/#296；无新候选、不登记空指纹、不创建Issue，258 PASS仅限上述子集。
+- **教训与日更**：dev59条Seen最高3，rolling50条最高2；L-015=3已随#292晋升固定AGENTS §4，包含严格JSON读改写及partial/committed规则，不重复提晋升PR。最近账本PR#242于2026-12-11T11:17:41Z合入，本轮约18.5h，未满24h，只追加agent/loop-memory。下一日更门槛2026-12-12T11:17:41Z（19:17:41+08）。
+- **未测与收口约束**：未验真实DSH/浏览器原生事件、视觉布局与真实时间调度、用户文库、付费模型/OCR/Vault、外置DB、磁盘故障/断电、跨进程并发、其他OS/Node及完整npm/CI。A/B已仅释放各自精确guard；Leader在普通快进push及远端逐字节核对后释放本轮guard并关闭父事项，不清理他轮活动身份。滚动账本历史前缀逐字节保全，无受保护分支直接push。
+
+<!-- loop-open160-a154facf-closed -->
