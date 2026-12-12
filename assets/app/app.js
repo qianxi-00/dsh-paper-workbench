@@ -176,6 +176,7 @@ const state = {
     exportError: '',
     bibFormat: 'bibtex',
     bibText: '',
+    bibReadSeq: 0,
     bibTopic: '',
     bibAllowMetadataOnly: false,
     bibBusy: false,
@@ -11217,6 +11218,7 @@ const CITATION_FORMAT_META = [
 
 function openCitationsModal(tab = 'export') {
   const m = state.citationsModal
+  if (!m.open || m.tab !== tab) m.bibReadSeq += 1
   m.exportReqSeq += 1
   m.exportBusy = false
   m.open = true
@@ -11356,14 +11358,17 @@ function renderImportSummary(res) {
   )
 }
 
+function closeCitationsModal() {
+  const m = state.citationsModal
+  m.exportReqSeq += 1
+  m.exportBusy = false
+  m.bibReadSeq += 1
+  m.open = false
+  renderModals()
+}
+
 function renderCitationsModal() {
   const m = state.citationsModal
-  const close = () => {
-    m.exportReqSeq += 1
-    m.exportBusy = false
-    m.open = false
-    renderModals()
-  }
   const activeFmt = CITATION_FORMAT_META.find((f) => f.id === m.format) || CITATION_FORMAT_META[0]
 
   let body
@@ -11460,8 +11465,8 @@ function renderCitationsModal() {
         'div',
         { class: 'field-row' },
         h('span', { class: 'muted' }, '格式：'),
-        h('button', { type: 'button', class: 'topic-pill' + (m.bibFormat === 'bibtex' ? ' active' : ''), onclick: () => { m.bibFormat = 'bibtex'; renderModals() } }, 'BibTeX (.bib)'),
-        h('button', { type: 'button', class: 'topic-pill' + (m.bibFormat === 'ris' ? ' active' : ''), onclick: () => { m.bibFormat = 'ris'; renderModals() } }, 'RIS (.ris)'),
+        h('button', { type: 'button', class: 'topic-pill' + (m.bibFormat === 'bibtex' ? ' active' : ''), onclick: () => { m.bibReadSeq += 1; m.bibFormat = 'bibtex'; renderModals() } }, 'BibTeX (.bib)'),
+        h('button', { type: 'button', class: 'topic-pill' + (m.bibFormat === 'ris' ? ' active' : ''), onclick: () => { m.bibReadSeq += 1; m.bibFormat = 'ris'; renderModals() } }, 'RIS (.ris)'),
         h('span', { class: 'spacer' }),
         h(
           'button',
@@ -11469,13 +11474,24 @@ function renderCitationsModal() {
             type: 'button',
             onclick: () => {
               const input = h('input', { type: 'file', accept: '.bib,.ris,.txt,text/plain' })
+              const pickerSeq = m.bibReadSeq
+              const isCurrent = (seq) => seq === m.bibReadSeq && m.open && m.tab === 'importBib'
               input.onchange = async () => {
                 const file = input.files && input.files[0]
-                if (!file) return
-                m.bibText = await file.text()
-                if (/\.ris$/i.test(file.name)) m.bibFormat = 'ris'
-                else if (/\.bib$/i.test(file.name)) m.bibFormat = 'bibtex'
-                m.bibError = ''
+                if (!file || !isCurrent(pickerSeq)) return
+                // A subsequent selection, edit, or modal transition supersedes this read.
+                const seq = ++m.bibReadSeq
+                try {
+                  const text = await file.text()
+                  if (!isCurrent(seq)) return
+                  m.bibText = text
+                  if (/\.ris$/i.test(file.name)) m.bibFormat = 'ris'
+                  else if (/\.bib$/i.test(file.name)) m.bibFormat = 'bibtex'
+                  m.bibError = ''
+                } catch {
+                  if (!isCurrent(seq)) return
+                  m.bibError = '读取书目文件失败，请重新选择文件。'
+                }
                 renderModals()
               }
               input.click()
@@ -11493,7 +11509,7 @@ function renderCitationsModal() {
           rows: 8,
           placeholder: '@inproceedings{vaswani2017attention, title={Attention Is All You Need}, ...}',
           value: m.bibText,
-          oninput: (event) => { m.bibText = event.target.value },
+          oninput: (event) => { m.bibReadSeq += 1; m.bibText = event.target.value },
         }),
       ),
       h(
@@ -11589,7 +11605,7 @@ function renderCitationsModal() {
 
   return h(
     'div',
-    { class: 'overlay', onclick: (event) => { if (event.target === event.currentTarget) close() } },
+    { class: 'overlay', onclick: (event) => { if (event.target === event.currentTarget) closeCitationsModal() } },
     h(
       'div',
       { class: 'modal v2-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '引用与导入导出' },
@@ -11598,7 +11614,7 @@ function renderCitationsModal() {
         { class: 'modal-head' },
         h('strong', {}, '引用 / 导入导出'),
         h('span', { class: 'spacer' }),
-        h('button', { type: 'button', onclick: close }, '关闭'),
+        h('button', { type: 'button', onclick: closeCitationsModal }, '关闭'),
       ),
       h(
         'div',
@@ -12483,7 +12499,7 @@ async function bootInner() {
       if (state.graphModal.open) { state.graphModal.open = false; renderModals(); return }
       if (state.globalSearch.open) { state.globalSearch.open = false; renderModals(); return }
       if (state.zhModal.open) { state.zhModal.open = false; renderModals(); return }
-      if (state.citationsModal.open) { state.citationsModal.exportReqSeq += 1; state.citationsModal.exportBusy = false; state.citationsModal.open = false; renderModals(); return }
+      if (state.citationsModal.open) { closeCitationsModal(); return }
       if (state.classifyModal.open && !state.classifyModal.applying) { state.classifyModal.reqSeq += 1; state.classifyModal.loading = false; state.classifyModal.open = false; renderModals(); return }
     }
     if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || String(event.key).toLowerCase() !== 'f') return
