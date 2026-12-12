@@ -2330,6 +2330,8 @@ try {
     assert.doesNotMatch(empty.markdown, /AI 讲解与研读笔记|原文标注与高亮|双语对照存档/)
     assert.equal(empty.filename, 'archive-empty-notes.md')
   })
+  const { checkLibraryRemoveFocus } = await import('./fixtures/library-remove-focus.mjs')
+  await checkLibraryRemoveFocus(check, fixture, store, annotationApi)
 } finally {
   closeDb()
   const relative = path.relative(os.tmpdir(), dataRoot)
