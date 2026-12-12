@@ -3434,22 +3434,27 @@ function renderTopbar() {
               title: '将当前论文移入回收站（原 PDF 文件不会删除）',
               onclick: async () => {
                 if (!window.confirm('把这篇文章移出文献库？（PDF 不会删除，只会移入 .trash）')) return
+                const seq = state.openSeq
                 try {
                   await rpc('library.remove', { id: meta.id })
                 } catch (error) {
                   toast('移出失败：' + error.message)
                   return
                 }
-                state.openSeq += 1
-                abortPaperWork()
-                stopLayoutPoll()
-                stopLogPoll()
-                hideFloating()
-                state.current = null
-                state.doc = null
+                // 移出仍作用于原论文；只有原打开代次才能关闭阅读器和清空恢复焦点。
+                if (seq === state.openSeq && state.current?.meta.id === meta.id) {
+                  state.openSeq += 1
+                  abortPaperWork()
+                  stopLayoutPoll()
+                  stopLogPoll()
+                  hideFloating()
+                  state.current = null
+                  state.doc = null
+                  // 在刷新列表让出控制权前保存，避免覆盖刷新期间新打开的论文。
+                  saveSession({ paperId: null })
+                }
                 await loadLibrary()
-                saveSession({ paperId: null })
-                render(true)
+                render()
               },
             },
             '移出',
