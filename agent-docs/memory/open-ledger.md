@@ -1948,3 +1948,20 @@
 - **账本日更**：最近汇总PR #242 合入2026-12-11T11:17:41Z；本轮收口距其约16小时，未满24h，仅追加滚动分支，不新提日更PR。
 
 <!-- loop-open157-e187173d-closed -->
+
+## Open158 — open-20261212T033030Z（2026-12-12 11:30 +08:00）
+
+- **冻结基线/调度**：`dev@0a50677614b486cf89245166ec00cf378210d00f`，tree `ac27a6acef84dd09c2f5c47f251d8be452004fc2`；六矩阵 CI `48925115095` success。Leader `b9828b9c-ca07-4c41-9790-d71ba95bda79` / 事项799；A `4230238f-81a0-41db-b8a2-4bc365f1d2fe` / 801 done，B `8deebe2e-d198-4282-b119-3c9e7767de36` / 800 done。专属Bot新chat，READY且原生done后投正式question；实际turn_context均codex/xingchiapi/gpt-6.1-sol/xhigh，无嵌套agent，最高guard5/6。
+- **全状态去重**：建单前刷新124业务Issue（55OPEN、61CLOSED+fixed-in-dev、0needs-human）、176PR、120评论及dev/rolling账本+LESSONS四份全文，Leader扫描2338128字符；#78七项、关闭#87与所有开放PR（含#298/#300）均纳入。两指纹无精确命中，相近问题逐条区分。
+- **唯一新单**：[#301 本地聊天追加丢历史与连续移除论文恢复会话范围：2项独立发现](https://github.com/qianxi-00/dsh-paper-workbench/issues/301)，两个独立P2、分别验收。远端标题与22579字符正文读回一致，正文含两份原始probe及Git blob导出bootstrap；首次列表尚未展示刚创建单据，次轮先查到同一#301后读回，未重复创建。v4两指纹首次dedupe均false且指向301。
+- **A NEW_FINDING**：fingerprint=`local-chat-append-read-error-overwrites-persisted-history`。独立兼容页某篇已有m1–m4，正常回答输出后追加chat.json读取一次EIO/EACCES，被store.js:119–128/readChat:1231/1233当空历史；ai.js:1947/1973重启m1/m2并覆盖旧文件，SSE仍done/end(ok:true)，独立冷读只剩新两条。四红为两错误各暖/冷保全失败；正常追加m5/m6、rename写失败/模型失败保全原字节、邻篇隔离均过。
+- **A证据/计数**：probe `35PASS/4FAIL/0SKIP/0fixtureErrors`、exit1；五个冷读PID不同；原test-ai `43PASS/0FAIL/exit0`，合计78PASS/4FAIL。原件根 `C:/Users/15146/AppData/Local/Temp/open158-a-b9703552f73c42d2b016bb6abfc78b1d/`，`node probe.mjs`、`node verify.mjs`；result.json/original-ai-result.json/REPORT.txt。预备去重命令一次SyntaxError另列，不计产品失败；共享readJson正确行号119–128（原回邮误写135–146，已更正）。
+- **B NEW_FINDING**：fingerprint=`conversation-paper-removal-overlapping-ui-snapshots-reintroduce-removed-scope`。独立/app会话含A/B，先移除A已提交[B]仅成功回包延后，再点仍可用的B×；app.js:10436/10439/10441从旧activeConv生成[A]，10644按钮未禁用。整体paperIds契约conv.js:137/144使旧范围覆盖先前操作；A→B最终[A]、B→A最终[B]，标签/API/磁盘/冷读/下次真实session.ask提示词均残留先移除论文。
+- **B证据/计数**：36PASS/15FAIL/0SKIP/0fixtureErrors、exit1；两组顺序对照全过，三组重叠各五项产品红断言，邻会话保全。原完整app/DOM→真实createApi/store/会话桥，仅延后第一次已提交的成功fetch回包，无业务/磁盘故障或提交倒序；提示词核至合成controller收件，未声称真实模型作答。原件 `C:/Users/15146/AppData/Local/Temp/open158-b-8deebe2e/{probe.mjs,result.json,probe.log,verification.json}`；`node probe.mjs`。初轮未等conv.list就绪的5夹具错误/5无效初始化断言另存，不计产品红。
+- **独立完整性核验**：两路各259原始Git blob执行前后相符；Leader从冻结Git树独立重算两导出全259文件，差异均0。Leader仅核原件/源码/结果与Issue bootstrap语法，未重复运行业务测试或完整测试；review及收据在 `C:/Users/15146/AppData/Local/Temp/open158-leader/`。A网络尝试0；B本地传输夹具无外部服务调用。
+- **近邻区别**：A #109为chats.json原生注册表、#126为ui.json、#186为config.json，#189磁盘完好的迟到清空错显；本项paper/<id>/chat.json正文实际覆盖，无切篇/清空。B #205容量截断、#144文库picked计数、#145/#176删会话、#182切换失败草稿、#280附件、#8设置并发及#87标注串篇均不同；#299/#296/#294/#291/#289与closed#292/#196/#61亦不覆盖两根因。
+- **收口运行边界**：Leader回邮时guard曾遇`Orca terminal identity unknown; guard deferred`，所属close-qa独立核纯PS提示符/无agent后正常关闭本人新QA空终端、保留workspace；Leader重入成功3/6，未改他轮工作区/guard。A/B精确guard已各自释放并读回，贡献均done；Leader最终释放本人槽位，不清理他轮活动会话。
+- **未测**：真实浏览器/DSH宿主、付费模型/OCR、用户文库、物理磁盘故障、外部数据库、跨进程并发写、其他OS/Node、完整npm/CI；A结论仅本地兼容聊天，不声称宿主原生会话正文丢失。两项尚未修复。
+- **日更门槛**：最近账本汇总PR#242合入2026-12-11T11:17:41Z，本轮约16.6h，未满24h；只追加agent/loop-memory，不新提日更PR。下一门槛2026-12-12T11:17:41Z（北京时间19:17:41）。
+
+<!-- loop-open158-b9828b9c-closed -->
