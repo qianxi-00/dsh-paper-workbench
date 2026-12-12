@@ -2099,3 +2099,18 @@
 - **轻量证据与边界**：A `C:/Users/15146/loop/dsh-paper-workbench/open-20261212T123034Z/a/{probe.mjs,results.json,probe.log}`；B `C:/Users/15146/AppData/Roaming/orca/chat-scratch/de81235643a4bc26467fcf6698729019/open167-b/{probe.mjs,result.json,run.log}`；Leader同scratch的open167含source-verification/final-dedupe/native-verification及Issue/账本读回。A命令`node a/probe.mjs run`，B命令`node open167-b/probe.mjs run`。未测真实DSH/浏览器、用户PDF/解析质量、真实OCR/模型、真实HTTP全链路、远端job过期、OS崩溃/断电、跨进程并写、物理存储故障、外置DB、其他OS/Node及完整npm/CI；未改业务/版本/CHANGELOG。贡献875/876 done且各自守卫已释放，父事项于账本远端读回后done。
 
 <!-- loop-v4-open:open-20261212T123034Z fingerprint:page-highlight-overlapping-delete-full-snapshot-resurrects-deleted-item issue:320 -->
+
+
+## Open168 · 2026-12-12T13:30Z · dev@967579d01bf24e76e22f13473b6e4c553167dbcb
+
+- **固定身份与派发**：tree `93537c55513a69b29e53197e28f52d59d57f868f`；Leader chat `24019d0b-022f-47e0-8742-a8090d5ca64e`，父事项881。两专属Bot新chat A `2f41ea52-80e4-47f0-bdd8-087ca188b814` / B `61a56cca-9a24-4abb-b20f-81d73c7d53c3` 均READY终态后登记原生guard并正式派发；实际正式turn_context与原生agent证据确认 `codex / xingchiapi/gpt-6.1-sol / xhigh`，无嵌套。原始派发并发4/6，收口重入5/6，未超限；两贡献事项882/883均Done，无重试/needs_you。
+- **A NO_NEW_FINDING**：fingerprint=null，不登记空指纹。工作区技能部署在第二个目标读取或rename失败后保留各文件完整字节，排队的真实session.prepare及普通重试恢复全部模板；LF/CRLF、BOM/中文、AGENTS区外文本、自有技能/笔记、会话身份、重复部署mtime和独立冷读均保全。8组16个业务PID，230 PASS / 0 FAIL / 0 SKIP / 0最终fixtureErrors；原技能专项95 PASS / 0 FAIL，计数分列。仅此已测边界无新增，不宣称跨文件事务原子性。
+
+| fingerprint | 状态 | Issue | 证据与边界 |
+| --- | --- | --- | --- |
+| `local-chat-regenerate-display-branch-not-persisted` | REPORTED / P2 | [#323](https://github.com/qianxi-00/dsh-paper-workbench/issues/323) | 独立兼容页本地聊天重新生成仅截断显示，后端恢复旧上下文并向旧chat.json追加。Q1/A1/Q2/A2重生成首轮后显示Q1/A3，磁盘与重开仍为六条，后续模型输入含旧A1/A2；仅一轮/末轮亦复现。完整未改应用+真实AI/SSE/API/store/磁盘与新PID冷读，31 PASS / 17 FAIL / 0 SKIP / 0最终fixtureErrors，exit1检出不一致；原阅读器专项216 PASS / 0 FAIL。模型为合成流，未验证真实宿主。 |
+
+- **B 调用链与验收**：app.js:2004/2017/2018 regenerate经sendChat；:1895未传分支替换意图；ai.js:1864仅一条输入时接回旧历史，:1926/1949/1974/1975始终读旧列表追加；app.js:2335从chat.get重开。验收需覆盖仅一轮/末轮/早期轮、当次及后续模型输入、API/磁盘/同新PID重开一致，保全普通追加、邻篇、失败回答/未保存提示、重试与宿主原生契约。
+- **最终去重**：2026-12-12T13:49:22Z刷新129业务Issue（55OPEN、66个CLOSED+fixed-in-dev、0needs-human）、193全状态PR、126评论及dev/agent-loop-memory两份完整ledger与LESSONS，含#78七项/#87。精确fingerprint无匹配，v4 dedupe duplicate=false；#301A/PR306是读取失败覆盖历史，本项全读写/模型成功；#189为清空跨篇回包，#145/#318为订阅/列表，#320为高亮重叠删除，#137/PR321为翻译任务，均不同根因。Leader唯一建单#323并核对正文/bug标签/OPEN。
+- **证据核验**：A/B源码各263/263 Git blob与固定SHA原始对象逐路径重算相符，前后差异0；Leader独立复核实际正式turn_context。证据根 `C:/Users/15146/loop/dsh-paper-workbench/open-20261212T133035Z`，各路少量探针/结果/暖冷日志与<=40行报告，Leader核验见leader-evidence-check.json。A命令node a/run.mjs；B依次node b/prepare.mjs、node b/probe.mjs。业务公网调用0，所有数据隔离，无真实用户数据；首次路径与假宿主夹具错误已修正重跑，不计产品缺陷。
+- **日更与未测**：上次账本PR#319于2026-12-12T12:34:35Z合入dev，未满24h，不另建汇总PR。未测真实浏览器/DSH/模型、真实工作区/用户PDF/OCR/Vault、实际HTTP鉴权、跨进程/多页同时写、物理权限/崩溃断电、安装器fallback、文档缓存、外置DB、其他OS/Node或完整npm/CI；不宣称本项已修复。
