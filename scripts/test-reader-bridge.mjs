@@ -897,6 +897,168 @@ const { EventEmitter } = await import('node:events')
 const annotationApi = createApi()
 const response = value => ({ ok: true, json: async () => ({ ok: true, value }) })
 
+
+async function bibliographyFixture() {
+  const f = await fixture(undefined, async (url, init) => {
+    const method = url.split('/api/')[1]
+    if (method === 'citations.importBib' || method === 'library.list') {
+      return response(await annotationApi[method](JSON.parse(init.body)))
+    }
+  })
+  const create = f.document.createElement
+  let picker
+  f.document.createElement = tag => {
+    const node = create(tag)
+    if (tag === 'input') node.click = () => { picker = node }
+    return node
+  }
+  f.api.openCitationsModal('importBib')
+  const text = () => f.document.getElementById('citations-bib-text')
+  return {
+    ...f,
+    text,
+    async choose(name, read) {
+      picker = undefined
+      await f.button('选择 .bib / .ris 文件').emit('click')
+      assert.equal(picker?.getAttribute('type'), 'file')
+      picker.files = name ? [{ name, text: read }] : []
+      // Observe rejection before manipulating the completion order.
+      const done = picker.onchange().then(() => null, error => error)
+      return { done }
+    },
+    async edit(value) {
+      const input = text()
+      input.value = value
+      await input.emit('input')
+    },
+    async submit(dryRun) {
+      const allow = f.document.querySelector('input[type="checkbox"]')
+      allow.checked = true
+      await allow.emit('change')
+      await f.document.getElementById(dryRun ? 'citations-bib-preview' : 'citations-bib-import').emit('click')
+      for (let i = 0; f.api.state.citationsModal.bibBusy && i < 200; i++) {
+        await new Promise(resolve => setTimeout(resolve, 5))
+      }
+      assert.equal(f.api.state.citationsModal.bibBusy, false)
+      return f.api.state.citationsModal.bibResult
+    },
+  }
+}
+
+const bibliographyBib = (key, title) => `@article{${key}, title={${title}}, author={Example, Alice}, year={2026}}`
+const bibliographyRis = (key, title) => `TY  - JOUR\nTI  - ${title}\nAU  - Example, Bob\nPY  - 2026\nDO  - 10.5555/reader-${key}\nER  -\n`
+for (const outcome of ['success', 'failure']) for (const change of ['new file', 'manual text', 'format only', 'close and reopen', 'overlay and reopen', 'Escape and reopen', 'switch tabs', 'same filename', 'ABA selection']) {
+  await check(`bibliography ignores late ${outcome} after ${change}`, async () => {
+    const f = await bibliographyFixture()
+    const key = outcome + '-' + change.replaceAll(' ', '-').toLowerCase()
+    const first = bibliographyBib(key + '-first', 'Older citation ' + key)
+    const last = bibliographyRis(key, 'Newer citation ' + key)
+    const firstFile = path.join(dataRoot, key + '-a.bib')
+    const lastFile = path.join(dataRoot, key + '-b.ris')
+    await fsp.writeFile(firstFile, first)
+    await fsp.writeFile(lastFile, last)
+    await (await f.choose('initial.ris', () => fsp.readFile(lastFile, 'utf8'))).done
+    let complete
+    const gate = new Promise(resolve => { complete = resolve })
+    const pending = await f.choose(change === 'format only' ? 'older.ris' : 'same.bib', async () => {
+      const text = await fsp.readFile(firstFile, 'utf8')
+      await gate
+      if (outcome === 'failure') throw new Error('stale file read failed')
+      return text
+    })
+    if (['new file', 'ABA selection'].includes(change)) await (await f.choose('later.ris', () => fsp.readFile(lastFile, 'utf8'))).done
+    if (change === 'manual text') await f.edit(last + '\n')
+    if (change === 'format only') await f.button('BibTeX (.bib)').emit('click')
+    if (change === 'close and reopen') {
+      await f.button('关闭').emit('click')
+      assert.equal(f.text(), null)
+      f.api.openCitationsModal('importBib')
+    }
+    if (change === 'Escape and reopen') {
+      await f.document.emit('keydown', { key: 'Escape' })
+      assert.equal(f.text(), null)
+      f.api.openCitationsModal('importBib')
+    }
+    if (change === 'overlay and reopen') {
+      const overlay = f.document.querySelector('.overlay')
+      await overlay.emit('click')
+      assert.equal(f.text(), null)
+      f.api.openCitationsModal('importBib')
+    }
+    if (change === 'switch tabs') {
+      await f.button('从 Zotero 导入').emit('click')
+      assert.equal(f.text(), null)
+      await f.button('导入 BibTeX / RIS').emit('click')
+    }
+    const same = bibliographyBib(key, 'Newer citation ' + key)
+    if (['same filename', 'ABA selection'].includes(change)) await (await f.choose('same.bib', async () => same)).done
+    complete()
+    assert.equal(await pending.done, null)
+    const isBib = ['same filename', 'ABA selection', 'format only'].includes(change)
+    assert.equal(f.text().value, ['same filename', 'ABA selection'].includes(change) ? same : change === 'manual text' ? last + '\n' : last)
+    assert.equal(f.api.state.citationsModal.bibFormat, isBib ? 'bibtex' : 'ris')
+    assert.equal(f.document.querySelector('[role="alert"]'), null)
+    assert.equal(await fsp.readFile(firstFile, 'utf8'), first)
+    assert.equal(await fsp.readFile(lastFile, 'utf8'), last)
+    if (change === 'new file') {
+      const title = 'Newer citation ' + key
+      await store.addPaper({ id: 'bib-neighbor-' + outcome, title: 'Protected bibliography neighbor ' + outcome })
+      const neighborFile = path.join(store.paperDir('bib-neighbor-' + outcome), 'meta.json')
+      const neighborBefore = await fsp.readFile(neighborFile)
+      const before = (await annotationApi['library.list']({})).items
+      const indexBefore = await fsp.readFile(store.INDEX_FILE)
+      const paperFilesBefore = (await fsp.readdir(store.PAPERS_DIR, { recursive: true })).sort()
+      assert.equal((await f.submit(true)).items[0]?.title, title)
+      assert.deepEqual((await annotationApi['library.list']({})).items, before, 'preview must not persist')
+      assert.deepEqual(await fsp.readFile(store.INDEX_FILE), indexBefore)
+      assert.deepEqual((await fsp.readdir(store.PAPERS_DIR, { recursive: true })).sort(), paperFilesBefore)
+      const imported = await f.submit(false)
+      assert.equal(imported.imported, 1)
+      assert.equal(imported.items[0]?.title, title)
+      const warm = (await annotationApi['library.list']({})).items.map(paper => paper.title)
+      assert.ok(warm.includes(title))
+      assert.ok(!warm.includes('Older citation ' + key))
+      const metaFile = path.join(store.paperDir(imported.items[0].paperId), 'meta.json')
+      assert.equal(JSON.parse(await fsp.readFile(metaFile, 'utf8')).title, title)
+      assert.deepEqual(await fsp.readFile(neighborFile), neighborBefore)
+      const cold = spawnSync(process.execPath, ['--input-type=module', '-e',
+        `import {createApi} from ${JSON.stringify(new URL('../lib/index.js', import.meta.url).href)};const {closeDb}=await import(${JSON.stringify(new URL('../lib/db.js', import.meta.url).href)});try{console.log(JSON.stringify((await createApi()['library.list']({})).items.map(paper => paper.title)))}finally{closeDb()}`],
+      { env: process.env, encoding: 'utf8', windowsHide: true, timeout: 15000 })
+      assert.equal(cold.status, 0, cold.stderr || cold.error?.message)
+      assert.deepEqual(JSON.parse(cold.stdout), warm)
+      closeDb()
+      assert.deepEqual((await annotationApi['library.list']({})).items.map(paper => paper.title), warm, 'same-process cold read')
+      assert.deepEqual(await fsp.readFile(neighborFile), neighborBefore)
+    }
+  })
+}
+
+await check('bibliography reports only the current read failure and permits reselection after cancel', async () => {
+  const f = await bibliographyFixture()
+  let reject
+  const stale = await f.choose('old.bib', () => new Promise((_, fail) => { reject = fail }))
+  const draft = bibliographyRis('pasted', 'Pasted citation')
+  await f.button('RIS (.ris)').emit('click')
+  await f.edit(draft)
+  reject(new Error('stale read error'))
+  assert.equal(await stale.done, null)
+  assert.equal(f.document.querySelector('[role="alert"]'), null)
+  const current = await f.choose('unreadable.bib', async () => { throw new Error('read failed') })
+  assert.equal(await current.done, null)
+  assert.match(f.document.querySelector('[role="alert"]').textContent, /读取书目文件失败/)
+  assert.equal(f.text().value, draft)
+  assert.equal(f.api.state.citationsModal.bibFormat, 'ris')
+  let resolve
+  const retry = await f.choose('unreadable.bib', () => new Promise(done => { resolve = done }))
+  await (await f.choose('', null)).done
+  const recovered = bibliographyBib('recovered', 'Recovered citation')
+  resolve(recovered)
+  assert.equal(await retry.done, null)
+  assert.equal(f.text().value, recovered)
+  assert.equal(f.api.state.citationsModal.bibFormat, 'bibtex')
+  assert.equal(f.document.querySelector('[role="alert"]'), null)
+})
+
 // Real boot, buttons, ui RPC and disk; only browser storage and document APIs are doubled.
 const preferenceKeys = Object.fromEntries([...source.matchAll(/const (SESSION|AI|LAYOUT|TREE|DARK)_KEY = '([^']+)'/g)].map(m => [m[1], m[2]]))
 async function preferenceFixture(seed = [], remote = 'normal') {
