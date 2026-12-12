@@ -947,16 +947,26 @@ async function bibliographyFixture() {
 
 const bibliographyBib = (key, title) => `@article{${key}, title={${title}}, author={Example, Alice}, year={2026}}`
 const bibliographyRis = (key, title) => `TY  - JOUR\nTI  - ${title}\nAU  - Example, Bob\nPY  - 2026\nDO  - 10.5555/reader-${key}\nER  -\n`
-for (const change of ['new file', 'manual text', 'format only', 'close and reopen', 'Escape and reopen', 'switch tabs', 'same filename']) {
-  await check('bibliography ignores late text and format after ' + change, async () => {
+for (const outcome of ['success', 'failure']) for (const change of ['new file', 'manual text', 'format only', 'close and reopen', 'overlay and reopen', 'Escape and reopen', 'switch tabs', 'same filename', 'ABA selection']) {
+  await check(`bibliography ignores late ${outcome} after ${change}`, async () => {
     const f = await bibliographyFixture()
-    const key = change.replaceAll(' ', '-').toLowerCase()
+    const key = outcome + '-' + change.replaceAll(' ', '-').toLowerCase()
     const first = bibliographyBib(key + '-first', 'Older citation ' + key)
     const last = bibliographyRis(key, 'Newer citation ' + key)
-    await (await f.choose('initial.ris', async () => last)).done
-    let resolve
-    const pending = await f.choose(change === 'format only' ? 'older.ris' : 'same.bib', () => new Promise(done => { resolve = done }))
-    if (change === 'new file') await (await f.choose('later.ris', async () => last)).done
+    const firstFile = path.join(dataRoot, key + '-a.bib')
+    const lastFile = path.join(dataRoot, key + '-b.ris')
+    await fsp.writeFile(firstFile, first)
+    await fsp.writeFile(lastFile, last)
+    await (await f.choose('initial.ris', () => fsp.readFile(lastFile, 'utf8'))).done
+    let complete
+    const gate = new Promise(resolve => { complete = resolve })
+    const pending = await f.choose(change === 'format only' ? 'older.ris' : 'same.bib', async () => {
+      const text = await fsp.readFile(firstFile, 'utf8')
+      await gate
+      if (outcome === 'failure') throw new Error('stale file read failed')
+      return text
+    })
+    if (['new file', 'ABA selection'].includes(change)) await (await f.choose('later.ris', () => fsp.readFile(lastFile, 'utf8'))).done
     if (change === 'manual text') await f.edit(last + '\n')
     if (change === 'format only') await f.button('BibTeX (.bib)').emit('click')
     if (change === 'close and reopen') {
@@ -969,33 +979,56 @@ for (const change of ['new file', 'manual text', 'format only', 'close and reope
       assert.equal(f.text(), null)
       f.api.openCitationsModal('importBib')
     }
+    if (change === 'overlay and reopen') {
+      const overlay = f.document.querySelector('.overlay')
+      await overlay.emit('click')
+      assert.equal(f.text(), null)
+      f.api.openCitationsModal('importBib')
+    }
     if (change === 'switch tabs') {
       await f.button('从 Zotero 导入').emit('click')
       assert.equal(f.text(), null)
       await f.button('导入 BibTeX / RIS').emit('click')
     }
     const same = bibliographyBib(key, 'Newer citation ' + key)
-    if (change === 'same filename') await (await f.choose('same.bib', async () => same)).done
-    resolve(first)
+    if (['same filename', 'ABA selection'].includes(change)) await (await f.choose('same.bib', async () => same)).done
+    complete()
     assert.equal(await pending.done, null)
-    assert.equal(f.text().value, change === 'same filename' ? same : change === 'manual text' ? last + '\n' : last)
-    assert.equal(f.api.state.citationsModal.bibFormat, ['same filename', 'format only'].includes(change) ? 'bibtex' : 'ris')
+    const isBib = ['same filename', 'ABA selection', 'format only'].includes(change)
+    assert.equal(f.text().value, ['same filename', 'ABA selection'].includes(change) ? same : change === 'manual text' ? last + '\n' : last)
+    assert.equal(f.api.state.citationsModal.bibFormat, isBib ? 'bibtex' : 'ris')
+    assert.equal(f.document.querySelector('[role="alert"]'), null)
+    assert.equal(await fsp.readFile(firstFile, 'utf8'), first)
+    assert.equal(await fsp.readFile(lastFile, 'utf8'), last)
     if (change === 'new file') {
       const title = 'Newer citation ' + key
-      const before = (await annotationApi['library.list']({})).items.length
+      await store.addPaper({ id: 'bib-neighbor-' + outcome, title: 'Protected bibliography neighbor ' + outcome })
+      const neighborFile = path.join(store.paperDir('bib-neighbor-' + outcome), 'meta.json')
+      const neighborBefore = await fsp.readFile(neighborFile)
+      const before = (await annotationApi['library.list']({})).items
+      const indexBefore = await fsp.readFile(store.INDEX_FILE)
+      const paperFilesBefore = (await fsp.readdir(store.PAPERS_DIR, { recursive: true })).sort()
       assert.equal((await f.submit(true)).items[0]?.title, title)
-      assert.equal((await annotationApi['library.list']({})).items.length, before, 'preview must not persist')
+      assert.deepEqual((await annotationApi['library.list']({})).items, before, 'preview must not persist')
+      assert.deepEqual(await fsp.readFile(store.INDEX_FILE), indexBefore)
+      assert.deepEqual((await fsp.readdir(store.PAPERS_DIR, { recursive: true })).sort(), paperFilesBefore)
       const imported = await f.submit(false)
       assert.equal(imported.imported, 1)
       assert.equal(imported.items[0]?.title, title)
       const warm = (await annotationApi['library.list']({})).items.map(paper => paper.title)
       assert.ok(warm.includes(title))
       assert.ok(!warm.includes('Older citation ' + key))
+      const metaFile = path.join(store.paperDir(imported.items[0].paperId), 'meta.json')
+      assert.equal(JSON.parse(await fsp.readFile(metaFile, 'utf8')).title, title)
+      assert.deepEqual(await fsp.readFile(neighborFile), neighborBefore)
       const cold = spawnSync(process.execPath, ['--input-type=module', '-e',
-        `import {createApi} from ${JSON.stringify(new URL('../lib/index.js', import.meta.url).href)};console.log(JSON.stringify((await createApi()['library.list']({})).items.map(paper => paper.title)))`],
+        `import {createApi} from ${JSON.stringify(new URL('../lib/index.js', import.meta.url).href)};const {closeDb}=await import(${JSON.stringify(new URL('../lib/db.js', import.meta.url).href)});try{console.log(JSON.stringify((await createApi()['library.list']({})).items.map(paper => paper.title)))}finally{closeDb()}`],
       { env: process.env, encoding: 'utf8', windowsHide: true, timeout: 15000 })
       assert.equal(cold.status, 0, cold.stderr || cold.error?.message)
       assert.deepEqual(JSON.parse(cold.stdout), warm)
+      closeDb()
+      assert.deepEqual((await annotationApi['library.list']({})).items.map(paper => paper.title), warm, 'same-process cold read')
+      assert.deepEqual(await fsp.readFile(neighborFile), neighborBefore)
     }
   })
 }
