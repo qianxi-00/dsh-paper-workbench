@@ -8,7 +8,9 @@
  *   - 安全与竞态：XSS 字符（<img onerror> / <script>）不被当成 HTML 注入、openSeq 切论文丢弃过期结果
  */
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import vm from 'node:vm'
 
 const source = await readFile(new URL('../assets/app/app.js', import.meta.url), 'utf8')
@@ -136,7 +138,7 @@ async function createFixture(extraHandlers = {}, opts = {}) {
   document.append(html)
 
   const parent = { postMessage(data, targetOrigin) { messages.push({ data: structuredClone(data), origin: targetOrigin }) } }
-  const location = new URL('/paper-workbench/app?embed=1&native=1', origin)
+  const location = new URL(opts.standalone ? '/paper-workbench/app' : '/paper-workbench/app?embed=1&native=1', origin)
   const windowObj = Object.assign(new Element('window'), {
     parent,
     location,
@@ -219,7 +221,7 @@ async function createFixture(extraHandlers = {}, opts = {}) {
   await settle()
   assert.deepEqual(errors, [])
   // 模拟宿主原生会话可用
-  await windowObj.emit('message', { data: { __pb: true, v: 2, type: 'native-state', available: true, open: true, conversationId: 'c-1' }, source: parent, origin })
+  if (!opts.standalone) await windowObj.emit('message', { data: { __pb: true, v: 2, type: 'native-state', available: true, open: true, conversationId: 'c-1' }, source: parent, origin })
   await settle()
   return { window: windowObj, document, toast, downloads, calls, messages, studyNotes, ls, pb: windowObj.__pb, settle }
 }
@@ -1136,6 +1138,70 @@ await check('P2-14 底部框选操作条向上定位避免越界遮挡，上部�
   assert.equal(topBar.classList.contains('place-above'), false)
   assert.equal(topBar.style.bottom, undefined)
   assert.equal(topBar.style.top, '41.50%')
+})
+
+await check('独立会话：重叠移除在写入回包和刷新回包延迟时仍保留两次意图', async () => {
+  const dataRoot = await mkdtemp(path.join(os.tmpdir(), 'pb-scope-overlap-'))
+  const previousRoot = process.env.DSH_PAPER_WORKBENCH_DATA
+  process.env.DSH_PAPER_WORKBENCH_DATA = dataRoot
+  try {
+    const { createApi } = await import('../lib/index.js')
+    const api = createApi()
+    for (const delayAt of ['update', 'list']) {
+      const conv = await api['conv.create']({ title: '重叠移除', paperIds: ['paper-a', 'paper-b'] })
+      let snapshotFirst, releaseFirst
+      const snapshotReady = new Promise(resolve => { snapshotFirst = resolve })
+      const holdFirst = new Promise(resolve => { releaseFirst = resolve })
+      let updates = 0
+      let held = false
+      const f = await createFixture({
+        'conv.list': async args => {
+          const snapshot = await api['conv.list'](args)
+          if (delayAt === 'list' && updates === 1 && !held) {
+            held = true
+            snapshotFirst(snapshot.items.find(item => item.id === conv.id))
+            await holdFirst
+          }
+          return snapshot
+        },
+        'conv.update': async args => {
+          const first = ++updates === 1
+          const result = await api['conv.update'](args)
+          if (first && delayAt === 'update') {
+            snapshotFirst(result)
+            await holdFirst
+          }
+          return result
+        },
+      }, { standalone: true })
+      for (let i = 0; i < 60 && f.document.querySelectorAll('.conv-chip-x').length !== 2; i++) {
+        await new Promise(resolve => setTimeout(resolve, 5))
+      }
+      const buttons = f.document.querySelectorAll('.conv-chip-x')
+      assert.equal(buttons.length, 2, '使用真实的两枚论文移除按钮')
+      const first = delayAt === 'update' ? 0 : 1
+      const removalA = buttons[first].emit('click')
+      try {
+        const firstSnapshot = await Promise.race([snapshotReady, removalA.then(() => null)])
+        assert.deepEqual(firstSnapshot?.paperIds, [first === 0 ? 'paper-b' : 'paper-a'], '第一笔写已提交，回包仍在途中')
+        await buttons[1 - first].emit('click')
+      } finally {
+        releaseFirst()
+        await removalA
+      }
+      assert.equal(updates, 2)
+      const persisted = (await api['conv.list']({})).items.find(item => item.id === conv.id)
+      assert.deepEqual(persisted.paperIds, [], '两次移除后会话范围必须为空')
+      const onDisk = JSON.parse(await readFile(path.join(dataRoot, 'chats.json'), 'utf8'))
+      assert.deepEqual(onDisk.items.find(item => item.id === conv.id).paperIds, [])
+      assert.equal(f.document.querySelectorAll('.conv-chip-x').length, 0, '旧刷新结果不能恢复论文标签')
+      assert.deepEqual((await api['paper.context.get']({ conversationId: conv.id })).paperIds, [])
+    }
+  } finally {
+    if (previousRoot === undefined) delete process.env.DSH_PAPER_WORKBENCH_DATA
+    else process.env.DSH_PAPER_WORKBENCH_DATA = previousRoot
+    await rm(dataRoot, { recursive: true, force: true })
+  }
 })
 
 console.log('\nPASS ' + passed + ' / FAIL 0')

@@ -888,7 +888,7 @@ process.env.PYTHONUTF8 = '1'
 process.env.PB_FORCE_SYNTH_SAMPLE = '1'
 process.env.PADDLE_OCR_TOKEN = ''
 const store = await import('../lib/store.js')
-const { createApi } = await import('../lib/index.js')
+const { createApi, setSessionRuntime } = await import('../lib/index.js')
 const { closeDb } = await import('../lib/db.js')
 const { childEnvironment } = await import('./loop/env.mjs')
 const { createAi } = await import('../lib/ai.js')
@@ -1217,6 +1217,8 @@ async function conversationFixture(count = 1, { failRemove = false } = {}) {
 }
 
 try {
+  const { checkConversationScope } = await import('./fixtures/conversation-scope.mjs')
+  await checkConversationScope(check, fixture, store, annotationApi, setSessionRuntime)
   for (const fault of ['read', 'write', 'model', 'normal']) await check('local chat consumes real SSE and recovers after ' + fault, async () => {
     await store.addPaper(paper)
     const old = [
