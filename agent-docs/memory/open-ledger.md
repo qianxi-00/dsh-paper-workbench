@@ -1905,3 +1905,16 @@
 - **滚动与日更**：本段以远端原始Buffer保留历史字节前缀，普通快进推至agent/loop-memory并远端逐字节回读；不改主checkout、业务源码、版本或CHANGELOG。日更PR#242实际合入2026-12-11T11:17:41Z，24h门槛2026-12-12T11:17:41Z尚未到，不提新汇总PR。Leader收口后释放本轮精确guard，不触碰其他轮次。
 
 <!-- loop-v4-open:open-20261211T233027Z fingerprint:annotation-mirror-notes-read-error-overwrites-saved-page-highlights issue:292 -->
+
+
+### Open155 · open-20261212T003027Z · 固定基线双路巡检
+
+- **基线与参数**：dev SHA 47676b261d779eec3680b16670605d7c5c79b67b / tree 0b965122812fd7aaddd126d2d165dae10fb91d0f；两专属Bot新chat均codex/xingchiapi/gpt-6.1-sol/xhigh，原生turn_context实核，无嵌套；全轮并发守卫≤6。
+- **A初次与自动恢复**：原chat 0d8399bb因安全检查停止，无正式证据不采用；释放其精确guard后新chat a2e887c8以正常本地顺序路径自动重试1次，NO_NEW_FINDING / fingerprint=null。正常重建→唯一原文定位→真实浮窗编辑最新备注→再次重建→重开，SQLite/JSON各暖18P冷8P，共52 PASS/0 FAIL/0 SKIP，四业务PID；原test-doc-layout另13P/0F。原文hash/block/offset、API/镜像/阅读器、独立页高亮与冷读一致。初次file URL夹具加载ENOENT已修正，日志保留不计产品失败。
+- **B — NEW_FINDING**：fingerprint notes-annotation-jump-leaves-target-collapsed → [#294](https://github.com/qianxi-00/dsh-paper-workbench/issues/294)。正常保存原文批注/译文高亮后，经普通收起原文/译文/整体折叠→笔记卡跳回，正确唯一段落已滚动和flash，但正文仍因collapsed-orig/zh/all隐藏；目标引文在68字摘要外。app.js:5652–5664未调state.collapsed，:4471–4486和:4760–4772维持隐藏，原style.css:1974–1977明确display:none!important；不是误选实例或数据丢失。
+- **B证据与验收**：完整原app/原reader-bridge平台→真实handler/createApi/store；SQLite暖23P/3F、独立冷23P/3F，JSON相同，共92 PASS/12 FAIL/0 SKIP/0 fixtureErrors；12红为同根因跨折叠层/引擎/进程重复观测。未折叠、正确实例、手动展开、notes/标注/邻篇字节对照通过，冷进程重新普通折叠，不声称折叠持久化。原reader-bridge另166P/0F。验收应揭示目标侧与整体所需折叠层，保留其他段落阅读状态及原数据。
+- **Leader核验与全量去重**：独立重算A-R1/B各258/258 raw Git blob均匹配固定SHA，回读probe与原结果，未代跑业务测试；建单前121业务Issue/172PR(6开放)/117评论、60 CLOSED+fixed-in-dev/0 needs-human、双分支完整ledger/LESSONS与#78七项/#87均核。区别#98/PR108重复正文实例、#177章节上下文、#197Markdown引用和#289/#291/#292范围/导出/镜像读取；PR293不含本前端路径。仅建#294，原样探针随正文保存并逐字回读；v4已关联本指纹和Issue。A空指纹不登记。
+- **精简证据与边界**：A-R1为open155-20261212T0030Z/a-r1的probe.mjs/result.json/report.txt/暖冷原日志/原专项日志，B为open155-b-20261212T0030Z的probe.mjs/results.json/probe.log/original-reader.log，均位于C:/Users/15146/loop/dsh-paper-workbench/。两贡献done且各释放精确guard。B业务networkAttempts/subprocessAttempts均0；仅合成库。未验真实浏览器绘制/滚动/焦点、DSH、真实用户数据/PDF/OCR/模型/网络、外部DB、多进程竞争、其他OS和完整npm/CI。
+- **滚动与日更**：历史原始Buffer字节前缀保留，仅追加本段，普通快进推agent/loop-memory并远端逐字回读；不改共享checkout/业务源码/版本/CHANGELOG。日更PR#242实际合入2026-12-11T11:17:41Z，下次门槛2026-12-12T11:17:41.000Z未到，不新提PR。收口释放本轮全部精确guard，不碰其他轮次。
+
+<!-- loop-v4-open:open-20261212T003027Z fingerprint:notes-annotation-jump-leaves-target-collapsed issue:294 -->
