@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import fsp from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import vm from 'node:vm'
+import { checkTrashPurgeUi } from './fixtures/trash-purge-consistency.mjs'
 
 const source = await readFile(new URL('../assets/app/app.js', import.meta.url), 'utf8')
 const origin = 'http://paper.test'
@@ -119,7 +120,7 @@ async function fixture(search = '?embed=1&native=1', transport = async () => und
     if (!Object.hasOwn(data, method)) throw new Error('Unexpected request: ' + url)
     return { ok: true, json: async () => ({ ok: true, value: data[method] }) }
   }
-  const context = vm.createContext({ window, document, location, Node: Element, Element, URL: DownloadURL, Blob, URLSearchParams, AbortController, TextDecoder,
+  const context = vm.createContext({ window, document, location, Node: Element, Element, URL: DownloadURL, Blob, URLSearchParams, AbortController, TextDecoder, structuredClone,
     crypto: window.crypto, navigator: { clipboard: { writeText: async () => {} } }, fetch,
     localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
     setTimeout: (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id },
@@ -997,6 +998,7 @@ async function conversationFixture(count = 1, { failRemove = false } = {}) {
 }
 
 try {
+  await checkTrashPurgeUi(check, fixture, store, annotationApi)
   for (const kind of ['snapshot', 'message', 'delta', 'error', 'done', 'transport-error', 'read-error', 'eof']) {
     await check('last conversation deletion rejects queued ' + kind + ' and preserves empty controls', async () => {
       const f = await conversationFixture(), old = f.streams.at(-1), seq = f.api.state.session.seq

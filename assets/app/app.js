@@ -10020,6 +10020,7 @@ async function purgeTrashItem(name) {
     await openTrash()
   } catch (error) {
     toast('删除失败：' + error.message)
+    await openTrash()
   }
 }
 
@@ -10059,8 +10060,8 @@ function renderTrashModal() {
                   h('div', { class: 'trash-title' }, item.title || item.id),
                   h('div', { class: 'muted' }, item.id + ' · ' + String(item.trashedAt || '').slice(0, 19).replace('T', ' ')),
                   h('span', { class: 'spacer' }),
-                  h('button', { onclick: () => restoreTrashItem(item.name) }, '恢复'),
-                  h('button', { class: 'danger', onclick: () => purgeTrashItem(item.name) }, '彻底删除'),
+                  h('button', { disabled: Boolean(item.pendingPurge), onclick: () => restoreTrashItem(item.name) }, '恢复'),
+                  h('button', { class: 'danger', onclick: () => purgeTrashItem(item.name) }, item.pendingPurge ? '重试彻底删除' : '彻底删除'),
                 ),
               ),
             ),
