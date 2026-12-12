@@ -13,6 +13,7 @@ import os from 'node:os'
 import path from 'node:path'
 import * as ai from '../lib/ai.js'
 import { pipeSse, sseError } from '../lib/sse.js'
+import { childEnvironment } from './loop/env.mjs'
 
 const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'pb-ai-test-'))
 process.env.DSH_PAPER_WORKBENCH_DATA = path.join(tmpRoot, 'data')
@@ -820,6 +821,10 @@ async function main() {
 
   await check('chat：delta 聚合、done、chat.json 落盘与历史接续', async () => {
     await store.addPaper({ id: 'chat1', title: '聊天论文', abstract: '这是摘要。' })
+    await fsp.access(store.paperFile('chat1', 'chat.json')).then(
+      () => { throw new Error('首次发送前不应已有历史') },
+      error => eq(error.code, 'ENOENT'),
+    )
     const llm = fakeLlm(() => [
       { type: 'text-delta', index: 0, text: '你好，' },
       { type: 'text-delta', index: 0, text: '这篇论文讲提示微调。' },
@@ -853,49 +858,79 @@ async function main() {
     eq((await store.readChat('chat1')).messages.length, 4)
   })
 
-  await check('chat：读取故障不覆盖旧历史，回答仍可见且明确未保存', async () => {
+  for (const fault of ['EIO', 'EACCES', 'parse', 'rename']) await check('chat：' + fault + ' 不覆盖历史，解除故障后延续旧 ID', async () => {
     const neighbor = path.join(tmpRoot, 'data', 'papers', 'chat1', 'chat.json')
     const neighborBefore = await fsp.readFile(neighbor, 'utf8')
     const storeUrl = new URL('../lib/store.js', import.meta.url).href
-    for (const code of ['EIO', 'EACCES']) {
-      const id = 'chat-fault-' + code.toLowerCase()
-      await store.addPaper({ id, title: '读取故障探针' })
-      await store.writeChat(id, { messages: [
-        { id: 'm1', role: 'user', content: '之前的问题' },
-        { id: 'm2', role: 'assistant', content: '之前的回答' },
-      ] })
-      const file = path.join(tmpRoot, 'data', 'papers', id, 'chat.json')
-      const original = fsp.readFile
-      const before = await original(file, 'utf8')
-      const llm = fakeLlm(() => [
-        { type: 'text-delta', index: 0, text: '这次的回答' },
-        { type: 'finish', reason: { kind: 'stop' } },
-      ])
-      const engine = ai.createAi({ store, ...fakeServices(llm) })
-      const ask = () => collect(engine.chat({ id, messages: [
-        { role: 'assistant', content: '之前的回答' },
-        { role: 'user', content: '这次的问题' },
-      ] }))
-      let events
-      fsp.readFile = async (p, ...args) => {
-        if (p === file) throw Object.assign(new Error('fixture read failure'), { code })
-        return original(p, ...args)
+    const id = 'chat-fault-' + fault.toLowerCase()
+    await store.addPaper({ id, title: '读取故障探针' })
+    await store.writeChat(id, { messages: [
+      { id: 'm1', role: 'user', content: '之前的问题' },
+      { id: 'm2', role: 'assistant', content: '之前的回答' },
+    ] })
+    const file = path.join(tmpRoot, 'data', 'papers', id, 'chat.json')
+    const original = fsp.readFile
+    const originalRename = fsp.rename
+    const valid = await original(file, 'utf8')
+    if (fault === 'parse') await fsp.writeFile(file, valid.slice(0, -5))
+    const before = await original(file, 'utf8')
+    let hits = 0
+    const llm = fakeLlm(() => [
+      { type: 'text-delta', index: 0, text: '这次的回答' },
+      { type: 'finish', reason: { kind: 'stop' } },
+    ])
+    const engine = ai.createAi({ store, ...fakeServices(llm) })
+    const ask = () => collect(engine.chat({ id, messages: [
+      { role: 'assistant', content: '之前的回答' },
+      { role: 'user', content: '这次的问题' },
+    ] }))
+    let events
+    fsp.readFile = async (p, ...args) => {
+      if (p === file && ['EIO', 'EACCES'].includes(fault)) {
+        hits++
+        throw Object.assign(new Error('fixture read failure'), { code: fault })
       }
-      try { events = await ask() }
-      finally { fsp.readFile = original }
-      ok(await original(file, 'utf8') === before, code + ' 不应覆盖历史文件')
-      eq(events.map(event => event.event), ['delta', 'done', 'end'])
-      eq(events[1].data.text, '这次的回答')
-      eq(events[1].data.historySaved, false)
-      eq(events[2].data.historySaved, false)
-      const cold = execFileSync(process.execPath, ['--input-type=module', '-e',
-        'const store = await import(process.argv[1]); console.log(JSON.stringify((await store.readChat(process.argv[2])).messages.map(m => m.id)))',
-        storeUrl, id], { encoding: 'utf8', timeout: 5000 })
-      eq(JSON.parse(cold), ['m1', 'm2'])
-      await ask()
-      eq(await fsp.readFile(neighbor, 'utf8'), neighborBefore)
-      eq((await store.readChat(id)).messages.map(message => message.id), ['m1', 'm2', 'm3', 'm4'])
+      return original(p, ...args)
     }
+    fsp.rename = async (from, to, ...args) => {
+      if (to === file && fault === 'rename') {
+        hits++
+        throw Object.assign(new Error('fixture commit failure'), { code: 'EACCES' })
+      }
+      return originalRename(from, to, ...args)
+    }
+    try { events = await ask() }
+    finally { fsp.readFile = original; fsp.rename = originalRename }
+    eq(hits, fault === 'parse' ? 0 : 1, '故障必须命中精确追加边界')
+    eq(await original(file, 'utf8'), before, fault + ' 不应覆盖历史文件')
+    eq(events.map(event => event.event), ['delta', 'done', 'end'])
+    eq(events[1].data.text, '这次的回答')
+    eq(events[1].data.historySaved, false)
+    eq(events[2].data.historySaved, false)
+    eq(events[2].data.ok, true)
+    if (fault === 'parse') {
+      const cold = execFileSync(process.execPath, ['--input-type=module', '-e',
+        'const s=await import(process.argv[1]);try{await s.readChat(process.argv[2],{strict:true});process.exitCode=1}catch(e){if(!(e instanceof SyntaxError))throw e}',
+        storeUrl, id], { env: { ...childEnvironment({}), DSH_PAPER_WORKBENCH_DATA: process.env.DSH_PAPER_WORKBENCH_DATA, PYTHONUTF8: '1', PB_FORCE_SYNTH_SAMPLE: '1', PADDLE_OCR_TOKEN: '' }, encoding: 'utf8', windowsHide: true, timeout: 15000 })
+      eq(cold, '')
+      eq(await original(file, 'utf8'), before)
+      await fsp.writeFile(file, valid)
+    }
+    const cold = execFileSync(process.execPath, ['--input-type=module', '-e',
+      'const {createApi}=await import(process.argv[1]);console.log(JSON.stringify({pid:process.pid,...await createApi()["chat.get"]({id:process.argv[2]})}))',
+      new URL('../lib/index.js', import.meta.url).href, id], { env: { ...childEnvironment({}), DSH_PAPER_WORKBENCH_DATA: process.env.DSH_PAPER_WORKBENCH_DATA, PYTHONUTF8: '1', PB_FORCE_SYNTH_SAMPLE: '1', PADDLE_OCR_TOKEN: '' }, encoding: 'utf8', windowsHide: true, timeout: 15000 })
+    ok(JSON.parse(cold).pid !== process.pid, '冷读必须是另一进程')
+    eq(JSON.parse(cold).messages.map(m => m.id), ['m1', 'm2'])
+    eq((await store.readChat(id)).messages.map(m => m.id), ['m1', 'm2'])
+    const retry = await ask()
+    eq(retry.at(-1).data.ok, true)
+    ok(retry.at(-1).data.historySaved !== false, '正常保存不报告失败')
+    eq(await fsp.readFile(neighbor, 'utf8'), neighborBefore)
+    eq((await store.readChat(id)).messages.map(message => message.id), ['m1', 'm2', 'm3', 'm4'])
+    const reopened = execFileSync(process.execPath, ['--input-type=module', '-e',
+      'const {createApi}=await import(process.argv[1]);console.log(JSON.stringify((await createApi()["chat.get"]({id:process.argv[2]})).messages.map(m=>m.id)))',
+      new URL('../lib/index.js', import.meta.url).href, id], { env: { ...childEnvironment({}), DSH_PAPER_WORKBENCH_DATA: process.env.DSH_PAPER_WORKBENCH_DATA, PYTHONUTF8: '1', PB_FORCE_SYNTH_SAMPLE: '1', PADDLE_OCR_TOKEN: '' }, encoding: 'utf8', windowsHide: true, timeout: 15000 })
+    eq(JSON.parse(reopened), ['m1', 'm2', 'm3', 'm4'])
   })
 
   await check('chat 模型报错 → error + end{ok:false}，不写 chat.json', async () => {

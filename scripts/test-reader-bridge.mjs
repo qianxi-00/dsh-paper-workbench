@@ -891,6 +891,9 @@ const store = await import('../lib/store.js')
 const { createApi } = await import('../lib/index.js')
 const { closeDb } = await import('../lib/db.js')
 const { childEnvironment } = await import('./loop/env.mjs')
+const { createAi } = await import('../lib/ai.js')
+const { pipeSse } = await import('../lib/sse.js')
+const { EventEmitter } = await import('node:events')
 const annotationApi = createApi()
 const response = value => ({ ok: true, json: async () => ({ ok: true, value }) })
 
@@ -1052,6 +1055,101 @@ async function conversationFixture(count = 1, { failRemove = false } = {}) {
 }
 
 try {
+  for (const fault of ['read', 'write', 'model', 'normal']) await check('local chat consumes real SSE and recovers after ' + fault, async () => {
+    await store.addPaper(paper)
+    const old = [
+      { id: 'm1', role: 'user', content: '原问题' },
+      { id: 'm2', role: 'assistant', content: '原回答' },
+    ]
+    await store.writeChat(paper.id, { messages: old })
+    const target = store.paperFile(paper.id, 'chat.json')
+    const before = await fsp.readFile(target, 'utf8')
+    let broken = fault !== 'normal', calls = 0, hits = 0
+    const wire = []
+    const engine = createAi({ store, getServices: () => ({
+      agentDefaultModel: { currentSelection: () => ({ provider: 'fixture', model: 'chat' }) },
+      llm: { async *stream() {
+        calls++
+        yield { type: 'text-delta', text: '仍可见的回答' }
+        yield { type: 'finish', reason: broken && fault === 'model'
+          ? { kind: 'error', failure: { message: '模型暂时失败' } } : { kind: 'stop' } }
+      } },
+    }) })
+    const f = await fixture('?embed=1', async (url, init) => {
+      if (url.endsWith('/api/health')) return response({ phase: 'p3', session: { available: false }, ai: { adhoc: true } })
+      if (url.endsWith('/api/chat.get')) return response(await annotationApi['chat.get'](JSON.parse(init.body)))
+      if (url !== '/paper-workbench/ai/chat') return
+      const originalRead = fsp.readFile, originalRename = fsp.rename
+      fsp.readFile = async (file, ...args) => {
+        if (broken && fault === 'read' && file === target) {
+          hits++; throw Object.assign(new Error('synthetic history read failure'), { code: 'EIO' })
+        }
+        return originalRead(file, ...args)
+      }
+      fsp.rename = async (from, to, ...args) => {
+        if (broken && fault === 'write' && to === target) {
+          hits++; throw Object.assign(new Error('synthetic history commit failure'), { code: 'EACCES' })
+        }
+        return originalRename(from, to, ...args)
+      }
+      const req = new EventEmitter(), res = new EventEmitter(), parts = []
+      req.complete = true
+      res.writeHead = () => {}
+      res.write = chunk => { parts.push(chunk); return true }
+      res.end = () => {}
+      try { await pipeSse(req, res, signal => engine.chat(JSON.parse(init.body), { signal })) }
+      finally { fsp.readFile = originalRead; fsp.rename = originalRename }
+      wire.push(parts.join(''))
+      // Split UTF-8 and SSE frames across reads; use the application's actual parser.
+      const bytes = new TextEncoder().encode(parts.join(''))
+      let offset = 0
+      return { ok: true, headers: { get: () => 'text/event-stream' }, body: { getReader: () => ({
+        read: async () => offset < bytes.length ? { done: false, value: bytes.subarray(offset, offset += 7) } : { done: true },
+      }) } }
+    })
+    await f.open()
+    const send = async () => {
+      const input = f.document.getElementById('chat-input')
+      input.value = '说明这段'; await input.emit('input')
+      await f.button('发送').emit('click')
+      for (let n = 0; n < 1000 && f.api.state.chat.busy; n++) {
+        await new Promise(resolve => setTimeout(resolve, 1)); await f.settle()
+      }
+      assert.equal(f.api.state.chat.busy, false, 'busy must be released')
+      assert.equal(f.api.state.chat.abort, null, 'controller must be released')
+      assert.equal(f.api.state.chat.messages.at(-1).streaming, false)
+    }
+    await send()
+    assert.equal(calls, 1)
+    assert.equal(hits, ['read', 'write'].includes(fault) ? 1 : 0)
+    assert.match(f.document.querySelector('.chat-messages').textContent, /仍可见的回答/)
+    if (fault === 'read' || fault === 'write') {
+      assert.match(f.document.querySelector('.chat-error')?.textContent || '', /未保存/)
+      assert.match(wire[0], /event: done\ndata: .*"historySaved":false/)
+      assert.match(wire[0], /event: end\ndata: .*"ok":true.*"historySaved":false/)
+    } else if (fault === 'model') {
+      assert.match(f.api.state.chat.messages.at(-1).error, /模型暂时失败/)
+      assert.match(wire[0], /event: end\ndata: .*"ok":false/)
+    } else {
+      assert.equal(f.api.state.chat.error, '')
+      assert.equal((await annotationApi['chat.get']({ id: paper.id })).messages.length, 4)
+      assert.doesNotMatch(wire[0], /"historySaved":false/)
+    }
+    if (fault !== 'normal') {
+      assert.equal(await fsp.readFile(target, 'utf8'), before)
+      assert.deepEqual((await annotationApi['chat.get']({ id: paper.id })).messages, old)
+      broken = false
+      await f.button('重新生成').emit('click')
+      for (let n = 0; n < 1000 && f.api.state.chat.busy; n++) await new Promise(resolve => setTimeout(resolve, 1))
+      await f.settle()
+      assert.equal(calls, 2)
+      assert.equal(f.api.state.chat.busy, false)
+      assert.equal(f.api.state.chat.abort, null)
+      assert.equal(f.api.state.chat.error, '')
+      assert.equal(f.api.state.chat.messages.at(-1).error, undefined)
+      assert.deepEqual((await annotationApi['chat.get']({ id: paper.id })).messages.map(m => m.id), ['m1', 'm2', 'm3', 'm4'])
+    }
+  })
   const { checkTrashPurgeUi } = await import('./fixtures/trash-purge-consistency.mjs')
   await checkTrashPurgeUi(check, fixture, store, annotationApi)
   for (const kind of ['snapshot', 'message', 'delta', 'error', 'done', 'transport-error', 'read-error', 'eof']) {
