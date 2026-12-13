@@ -33,11 +33,11 @@ export async function checkSessionSave(check, fixture, store, api) {
         }
       } finally { pending-- }
     }, [], options)
-    f.drain = async () => {
+    f.drain = async (allowHeld = false) => {
       const deadline = Date.now() + 10000
       do {
         await f.settle()
-        if (!pending && !f.api.state.busy && !f.api.state.docBusy) return
+        if (pending === (allowHeld && hold?.used ? 1 : 0) && !f.api.state.busy && !f.api.state.docBusy) return
         assert.ok(Date.now() < deadline, 'reader and real persistence must settle')
         await new Promise(resolve => setTimeout(resolve, 1))
       } while (true)
@@ -82,6 +82,98 @@ export async function checkSessionSave(check, fixture, store, api) {
     const fresh = await mount()
     try { await fresh.flush(); await saved(fresh, paperId, page, theme) }
     finally { fresh.dispose() }
+  }
+  for (const scenario of ['latest input', 'next', 'retired render', 'tab ABA', 'paper ABA', 'wheel', 'pointerdown', 'touchstart', 'keydown']) {
+    await check(`page navigation: ${scenario} owns observer and delayed text completion`, async () => {
+      await reset()
+      const f = await mount()
+      let release
+      try {
+        await nav(f, 2); await f.flush()
+        const spy = f.api.state.pageSpy
+        const stage = f.document.querySelector('.page-scroll')
+        const wrap = stage.querySelector('.page-wrap[data-page="2"]')
+        const notify = (observer = spy, target = wrap) => observer.callback([{ target, isIntersecting: true }])
+        hold = { id: 'paper-a', promise: new Promise(resolve => { release = resolve }), used: false }
+        // Start a real page-2 request and hold its text response. Deliver the
+        // old stage's notification after the newer input, as Chromium does.
+        const first = f.document.querySelector('.pager input'); first.value = '2'; await first.emit('change'); await f.settle()
+        assert.equal(hold.used, true)
+        let page = scenario === 'next' ? 3 : 4
+        if (scenario === 'next') await f.button('›').emit('click')
+        else { const input = f.document.querySelector('.pager input'); input.value = '4'; await input.emit('change') }
+        notify()
+        assert.equal(f.api.state.page, page, 'a queued old observer cannot replace a newer navigation')
+        await f.drain(true)
+        if (scenario === 'tab ABA') {
+          await f.document.querySelector('[data-tab="notes"]').emit('click')
+          await f.button('原文页').emit('click'); await f.drain(true)
+        } else if (scenario === 'paper ABA') {
+          await f.api.openPaper('paper-b', { session: { paperId: 'paper-b', tab: 'page', page: 5 } })
+          await f.api.openPaper('paper-a', { session: { paperId: 'paper-a', tab: 'page', page } })
+          await f.drain(true)
+        } else if (scenario === 'retired render') {
+          await f.document.getElementById('ui-theme-toggle').emit('click'); await f.drain(true)
+        } else if (['wheel', 'pointerdown', 'touchstart', 'keydown'].includes(scenario)) {
+          const activeStage = f.document.querySelector('.page-scroll')
+          await activeStage.emit(scenario, scenario === 'keydown' ? { key: 'PageDown' } : {})
+          page = 5
+          notify(f.api.state.pageSpy, activeStage.querySelector('.page-wrap[data-page="5"]'))
+        }
+        notify()
+        assert.equal(f.api.state.page, page, 'retired observer stays retired after render or lifecycle changes')
+        const activeStage = f.document.querySelector('.page-scroll')
+        release(); hold = null; await f.drain()
+        assert.equal(f.api.state.page, page, 'late text response cannot retarget navigation or user scroll')
+        assert.equal(f.document.querySelector('.page-scroll'), activeStage, 'discarded completion does not render')
+        await f.flush()
+        const theme = scenario === 'retired render' ? 'dark' : 'light'
+        await saved(f, 'paper-a', page, theme)
+        await restart('paper-a', page, theme)
+      } finally { release?.(); hold = null; await f.drain(); f.dispose() }
+    })
+  }
+  for (const scenario of ['tab', 'tab ABA', 'paper', 'paper ABA', 'scroll']) {
+    await check(`page navigation: ${scenario} cancels the currently pending page load`, async () => {
+      await reset(); const f = await mount()
+      let release
+      try {
+        await f.flush()
+        hold = { id: 'paper-a', promise: new Promise(resolve => { release = resolve }), used: false }
+        const input = f.document.querySelector('.pager input'); input.value = '2'; await input.emit('change'); await f.settle()
+        assert.equal(hold.used, true)
+        let id = 'paper-a', page = 2
+        if (scenario.startsWith('tab')) {
+          await f.document.querySelector('[data-tab="notes"]').emit('click')
+          if (scenario === 'tab ABA') await f.button('原文页').emit('click')
+        } else if (scenario.startsWith('paper')) {
+          id = 'paper-b'; page = 5
+          await f.api.openPaper(id, { session: { paperId: id, tab: 'page', page } })
+          if (scenario === 'paper ABA') {
+            id = 'paper-a'; page = 4
+            await f.api.openPaper(id, { session: { paperId: id, tab: 'page', page } })
+          }
+        } else {
+          const stage = f.document.querySelector('.page-scroll')
+          await stage.emit('wheel')
+          page = 5
+          f.api.state.pageSpy.callback([{ target: stage.querySelector('.page-wrap[data-page="5"]'), isIntersecting: true }])
+        }
+        await f.drain(true)
+        const stage = f.document.querySelector('.page-scroll'), tab = f.api.state.tab
+        const updates = f.requests.filter(r => r.url.endsWith('/api/library.update')).length
+        release(); hold = null; await f.drain()
+        assert.equal(f.api.state.current.meta.id, id)
+        assert.equal(f.api.state.page, page)
+        assert.equal(f.api.state.tab, tab)
+        assert.equal(f.api.state.pendingPage, 0)
+        assert.equal(f.document.querySelector('.page-scroll'), stage, 'cancelled completion cannot render')
+        assert.equal(f.requests.filter(r => r.url.endsWith('/api/library.update')).length, updates, 'cancelled request cannot update metadata')
+        await f.flush()
+        assert.equal(coldState().page, page)
+        assert.equal(coldState().paperId, id)
+      } finally { release?.(); hold = null; await f.drain(); f.dispose() }
+    })
   }
   for (const scenario of ['single', 'spaced', '2-to-4', '2-next', 'spy', 'scroll', 'switch', 'page-theme-switch', 'late-text', 'old-paper', 'wall-clock']) {
     await check(`session save: ${scenario} keeps latest page through DOM/RPC/disk/restart`, async () => {

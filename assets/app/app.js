@@ -73,6 +73,7 @@ const state = {
   compareAnchor: null, // 对照页视口顶锚定段落 { key, offset }，避免 content-visibility 估计高度漂移
   pageScrollTop: 0, // 原文连续滚动的位置（切页签/重绘后还原）
   pendingPage: 0, // 重绘后要滚到的页码（跳转/缩放时用）
+  pageNavigation: 0, // 页码输入、用户滚动及阅读生命周期共用的导航代次
   pageObserver: null,
   pageSpy: null,
   blocks: [],
@@ -2116,6 +2117,8 @@ async function openPaper(id, options = {}) {
   // 请求代次：快速切论文时，旧请求（library.get / pdf.text / doc.get / chat.get）可能后回来，
   // 每个 await 之后都对一次代次，对不上就整段丢弃（不写 state、不 render、不 saveSession）。
   const seq = ++state.openSeq
+  state.pageNavigation += 1
+  state.pendingPage = 0
   let loaded = false
   abortPaperWork()
   stopLayoutPoll()
@@ -2246,20 +2249,23 @@ async function openPaper(id, options = {}) {
 }
 
 /** 取一页页图/文本块；不负责 render，调用方决定何时重绘（避免打开论文时闪屏多次）。 */
-async function loadPage(page, seq) {
+async function loadPage(page, seq = state.openSeq) {
   if (!state.current) return
   const meta = state.current.meta
-  // seq 由 openPaper 传入：await 回来时论文已经换掉，就别再往新论文上写旧页的数据
-  const stale = () => (seq !== undefined && seq !== state.openSeq) || !state.current || state.current.meta.id !== meta.id
+  const navigation = ++state.pageNavigation
+  const tab = state.tab
+  const stale = () => navigation !== state.pageNavigation || seq !== state.openSeq || state.tab !== tab || state.current?.meta.id !== meta.id
   const total = meta.pageCount || 0
-  state.page = Math.max(1, Math.min(Number(page) || 1, total || Number(page) || 1))
+  let target = Math.max(1, Math.min(Number(page) || 1, total || Number(page) || 1))
+  state.page = target
+  state.pendingPage = target
   try {
-    const text = await rpc('pdf.text', { id: meta.id, pages: [state.page] })
+    const text = await rpc('pdf.text', { id: meta.id, pages: [target] })
     if (stale()) return
     const pageData = (text.pages || [])[0]
     if (pageData) {
       state.pageInfo = { w: pageData.w, h: pageData.h }
-      state.pageDims[state.page] = { w: pageData.w, h: pageData.h }
+      state.pageDims[target] = { w: pageData.w, h: pageData.h }
       state.blocks = pageData.blocks || []
     } else {
       state.pageInfo = null
@@ -2269,18 +2275,21 @@ async function loadPage(page, seq) {
     if (stale()) return
     if (info && info.pages) {
       meta.pageCount = info.pages
-      state.page = Math.min(state.page, info.pages)
+      target = Math.min(target, info.pages)
+      state.page = target
     }
-    await rpc('library.update', { id: meta.id, patch: { lastReadPage: state.page } }).catch(() => {})
+    await rpc('library.update', { id: meta.id, patch: { lastReadPage: target } }).catch(() => {})
     if (stale()) return
     saveSessionSoon({ page: state.page })
     // 连续滚动视图：重绘后滚到这一页（打开论文、跳转、搜索命中都靠它定位）
-    state.pendingPage = state.page
+    state.pendingPage = target
+    return true
   } catch (error) {
     if (stale()) return
     state.blocks = []
     state.pageInfo = null
     toast('取文本层失败：' + error.message)
+    return true
   }
 }
 
@@ -2532,6 +2541,11 @@ function render(force = false) {
   }
   const compareEl = document.querySelector('.compare-scroll')
   const pageEl = document.querySelector('.page-scroll')
+  // 阅读桥、搜索和标注也会直接切页签，统一取消离开的原文加载。
+  if (pageEl && state.tab !== 'page') {
+    state.pageNavigation += 1
+    state.pendingPage = 0
+  }
   if (pendingScrollReset) {
     state.compareScrollTop = 0
     state.compareAnchor = null
@@ -3501,6 +3515,10 @@ function renderTopbar() {
 }
 
 function switchTab(key) {
+  if (key !== state.tab) {
+    state.pageNavigation += 1
+    state.pendingPage = 0
+  }
   const compareEl = document.querySelector('.compare-scroll')
   if (compareEl) {
     state.compareScrollTop = compareEl.scrollTop
@@ -3513,7 +3531,7 @@ function switchTab(key) {
     loadCard().then(() => render())
   }
   if (key === 'page' && state.current && !state.pageInfo) {
-    loadPage(state.page).then(() => render())
+    loadPage(state.page).then(loaded => { if (loaded) render() })
   }
   if (key === 'formulas' && state.current) {
     void loadFormulas(state.formulas.query)
@@ -3677,7 +3695,7 @@ function jumpToSection(section) {
     saveSessionSoon()
     paintOutlineActive()
   } else if (state.tab === 'page') {
-    loadPage(section.page || 1).then(() => render())
+    loadPage(section.page || 1).then(loaded => { if (loaded) render() })
   }
 }
 
@@ -4901,7 +4919,7 @@ function jumpToPage(page) {
   state.tab = 'page'
   state.page = target
   state.pendingPage = target
-  loadPage(target).then(() => render(true))
+  loadPage(target).then(loaded => { if (loaded) render(true) })
 }
 
 function renderDocMissing() {
@@ -5418,8 +5436,12 @@ function setupPageScroll(stage) {
   if (state.pageSpy) state.pageSpy.disconnect()
   if (typeof IntersectionObserver !== 'function') return
   const meta = state.current && state.current.meta
+  const seq = state.openSeq
+  let navigation = state.pageNavigation
+  const current = () => seq === state.openSeq && state.current?.meta.id === meta?.id && state.tab === 'page' && document.querySelector('.page-scroll') === stage
   const loader = new IntersectionObserver(
     (entries) => {
+      if (!current() || state.pageObserver !== loader) return
       for (const entry of entries) {
         if (!entry.isIntersecting) continue
         const img = entry.target.querySelector('img[data-src]')
@@ -5437,10 +5459,14 @@ function setupPageScroll(stage) {
   )
   const spy = new IntersectionObserver(
     (entries) => {
+      // disconnect() 不撤回已经排队的通知；旧 DOM / 旧导航的通知没有写权限。
+      if (!current() || state.pageSpy !== spy || navigation !== state.pageNavigation) return
       for (const entry of entries) {
         if (!entry.isIntersecting) continue
         const page = Number(entry.target.getAttribute('data-page'))
         if (!page || page === state.page) continue
+        navigation = ++state.pageNavigation
+        state.pendingPage = 0
         state.page = page
         const input = document.querySelector('.pager input')
         if (input) input.value = String(page)
@@ -5459,9 +5485,19 @@ function setupPageScroll(stage) {
   }
   state.pageObserver = loader
   state.pageSpy = spy
+  // 主动滚动可以取消尚未完成的页码加载，不等网络回包才交还控制权。
+  for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
+    stage.addEventListener(type, () => {
+      if (!current() || state.pageSpy !== spy) return
+      spy.takeRecords?.()
+      navigation = ++state.pageNavigation
+      state.pendingPage = 0
+    }, { passive: true })
+  }
   stage.addEventListener(
     'scroll',
     () => {
+      if (!current() || state.pageSpy !== spy) return
       state.pageScrollTop = stage.scrollTop
       saveSessionSoon()
     },
@@ -5581,7 +5617,7 @@ function renderPagePane() {
           return
         }
         state.page = value.hits[0].page
-        loadPage(value.hits[0].page).then(() => render())
+        loadPage(value.hits[0].page).then(loaded => { if (loaded) render() })
         toast('共 ' + value.hits.length + ' 处命中，已跳到第 ' + value.hits[0].page + ' 页')
       })
       .catch((error) => toast(error.message))
