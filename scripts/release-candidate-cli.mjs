@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync
 import path from 'node:path'
 import os from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { REPO, PROTOCOL, WORKFLOW, FRESH_SMOKE, REQUIRED_CHECKS, isMainSyncBranch, canonical, digest, dispatchIdentity, envelopeDigest, packageIntegrity, parseVersion, signEnvelope, verifyEnvelope, createCandidate, appendEvidence, validateReleaseEnvelope, validateChecks, validateMainTreeDiff, validateControllerTreeDiff, validatePromotion, validateTag, comparePayloads, publishPackage, publicCommandEnv, sanitizeNpmText } from './release-candidate.mjs'
+import { REPO, PROTOCOL, WORKFLOW, FRESH_SMOKE, REQUIRED_CHECKS, isMainSyncBranch, canonical, digest, dispatchIdentity, envelopeDigest, packageIntegrity, parseVersion, signEnvelope, verifyEnvelope, createCandidate, appendEvidence, validateEvidenceAssetInventory, validateReleaseEnvelope, validateChecks, validateMainTreeDiff, validateControllerTreeDiff, validatePromotion, validateTag, comparePayloads, publishPackage, publicCommandEnv, sanitizeNpmText } from './release-candidate.mjs'
 
 const need = (value, message) => { if (!value) throw new Error(message) }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -405,8 +405,11 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
     verifyEnvelope(state.candidate, keys(), 'candidate')
     need(release.tag_name === `v${state.candidate.payload.canaryVersion}` && release.name === `orca-rc:${state.candidate.payload.id}`, 'candidate release identity mismatch')
     tag(state.candidate.payload.canaryVersion, state.candidate.payload.prodSha)
-    const assets = pages(`repos/${REPO}/releases/${release.id}/assets`).filter(a => a.name.startsWith('e-'))
-    assets.sort((a, b) => a.name.localeCompare(b.name))
+    const inventory = pages(`repos/${REPO}/releases/${release.id}/assets`)
+    // persistEvent reuses the immutable base; refresh metadata after uploading.
+    const current = gh(`repos/${REPO}/releases/${release.id}`)
+    need(current?.id === release.id && current.name === release.name && current.tag_name === release.tag_name && current.body === release.body && current.draft === true && current.prerelease === true, 'candidate release metadata identity changed')
+    const assets = validateEvidenceAssetInventory(current, inventory)
     for (const asset of assets) {
       need(/^e-\d{6}-[a-f0-9]{64}\.json$/.test(asset.name) && asset.size <= 1024 * 1024, 'unknown evidence asset')
       const event = json('gh', ['api', `repos/${REPO}/releases/assets/${asset.id}`, '-H', 'Accept: application/octet-stream'], { env })
@@ -538,10 +541,10 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
       while (current.sha !== base.sha) {
         need(++count <= 128 && current.parents.length === 1, 'controller branch must linearly descend from exact main base')
         const parent = commit(current.parents[0]?.sha)
-        validateControllerTreeDiff(treeEntries(parent.tree.sha), treeEntries(current.tree.sha))
+        validateControllerTreeDiff(treeEntries(parent.tree.sha), treeEntries(current.tree.sha), { baseSha: base.sha, prNumber: pr.number })
         current = parent
       }
-      need(validateControllerTreeDiff(treeEntries(base.tree.sha), treeEntries(head.tree.sha)).length > 0, 'empty controller repair')
+      need(validateControllerTreeDiff(treeEntries(base.tree.sha), treeEntries(head.tree.sha), { baseSha: base.sha, prNumber: pr.number }).length > 0, 'empty controller repair')
       repairs.push(proof)
       mergeCommit = base
     }
@@ -555,6 +558,9 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
         mainEntries: treeEntries(mergeCommit.tree?.sha),
         prodEntries: treeEntries(identity.testedTree),
         baseEntries: treeEntries(baseCommit.tree?.sha),
+        // Only a fully verified PR345 repair authorizes its old-main anchor's
+        // exact fixture transition. Final tip/prod equality stays strict below.
+        historicalControllerMigration: { baseSha: mergeCommit.sha, prNumber: repairs.find(r => r.baseSha === mergeCommit.sha)?.pr },
       }
       controllerHotfixPaths = validateMainTreeDiff(mainTreeDiff)
     }

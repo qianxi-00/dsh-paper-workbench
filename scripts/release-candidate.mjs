@@ -37,6 +37,30 @@ export function canonical(value) {
 }
 export const digest = value => createHash('sha256').update(typeof value === 'string' || Buffer.isBuffer(value) ? value : canonical(value)).digest('hex')
 export const envelopeDigest = envelope => digest(envelope)
+
+// A valid signed prefix says nothing about unseen trailing events. Compare the
+// separate native Release metadata with the entire paginated asset inventory.
+export function validateEvidenceAssetInventory(release, assets) {
+  need(Array.isArray(release?.assets) && Array.isArray(assets), 'complete evidence asset inventory metadata required')
+  const index = rows => {
+    const result = new Map()
+    for (const asset of rows) {
+      need(Number.isSafeInteger(asset?.id) && asset.id > 0 && typeof asset.name === 'string' && asset.name.length > 0 && Number.isSafeInteger(asset.size) && asset.size >= 0 && !result.has(asset.id), 'invalid/duplicate evidence asset inventory identity')
+      result.set(asset.id, asset)
+    }
+    return result
+  }
+  const metadata = index(release.assets), paginated = index(assets)
+  need(metadata.size === paginated.size && [...metadata].every(([id, asset]) => {
+    const listed = paginated.get(id)
+    return listed?.name === asset.name && listed.size === asset.size
+  }), 'incomplete or inconsistent evidence asset inventory metadata')
+  const events = assets.filter(asset => asset.name.startsWith('e-')).sort((a, b) => a.name.localeCompare(b.name))
+  for (const [index, asset] of events.entries()) {
+    need(/^e-\d{6}-[a-f0-9]{64}\.json$/.test(asset.name) && asset.name.startsWith(`e-${String(index + 1).padStart(6, '0')}-`) && asset.size <= 1024 * 1024, 'unknown or non-contiguous evidence asset inventory')
+  }
+  return events
+}
 export const packageIntegrity = data => 'sha512-' + createHash('sha512').update(data).digest('base64')
 
 // Runtime persists operationId and this entire request before dispatch. The
@@ -139,7 +163,15 @@ function indexTreeEntries(entries, label) {
 
 // Reconciled prod -> main merges may keep trusted-main controller fixes only if
 // every differing path is a controller file matching the PR's base tree.
-export function validateMainTreeDiff({ mainEntries, prodEntries, baseEntries } = {}) {
+// Proposed PR345 migration: Owner must deploy this rule to trusted main. It
+// recognizes one historical fixture edge, never a new mutable controller path.
+const fixtureMigration = (file, before, after, { baseSha, prNumber } = {}) =>
+  prNumber === 345 && baseSha === 'bc2cc67e9498f7e29676f4c44210063e94fa9a2b'
+  && file === 'scripts/test-loop-release.mjs'
+  && before === 'blob:100644:7f443fc05a5221a16aa6b61406646556ff28f304'
+  && after === 'blob:100644:c254342a2d3e5b9e72999dfd0b8e605bef61d8ca'
+
+export function validateMainTreeDiff({ mainEntries, prodEntries, baseEntries, historicalControllerMigration } = {}) {
   const mainMap = indexTreeEntries(mainEntries, 'main')
   const prodMap = indexTreeEntries(prodEntries, 'prod')
   const baseMap = indexTreeEntries(baseEntries, 'main base')
@@ -147,7 +179,7 @@ export function validateMainTreeDiff({ mainEntries, prodEntries, baseEntries } =
   for (const filePath of new Set([...mainMap.keys(), ...prodMap.keys()])) {
     const mainVal = mainMap.get(filePath), prodVal = prodMap.get(filePath)
     if (mainVal === prodVal) continue
-    need(TRUSTED_MAIN_CONTROLLER_PATHS.includes(filePath), `prod/main non-controller path drift: ${filePath}`)
+    need(TRUSTED_MAIN_CONTROLLER_PATHS.includes(filePath) || fixtureMigration(filePath, mainVal, prodVal, historicalControllerMigration), `prod/main non-controller path drift: ${filePath}`)
     const baseVal = baseMap.get(filePath)
     need(baseVal !== undefined && mainVal === baseVal, `prod/main controller path must match prior trusted main: ${filePath}`)
     preserved.push(filePath)
@@ -157,13 +189,13 @@ export function validateMainTreeDiff({ mainEntries, prodEntries, baseEntries } =
 
 // A controller repair is allowed only on already present ordinary blobs. Check
 // each historical commit edge, so a business edit followed by a revert fails.
-export function validateControllerTreeDiff(beforeEntries, afterEntries) {
+export function validateControllerTreeDiff(beforeEntries, afterEntries, { baseSha, prNumber } = {}) {
   const before = indexTreeEntries(beforeEntries, 'controller base')
   const after = indexTreeEntries(afterEntries, 'controller result')
   const changed = []
   for (const file of new Set([...before.keys(), ...after.keys()])) {
     if (before.get(file) === after.get(file)) continue
-    need(TRUSTED_MAIN_CONTROLLER_PATHS.includes(file), `controller non-controller path drift: ${file}`)
+    need(TRUSTED_MAIN_CONTROLLER_PATHS.includes(file) || fixtureMigration(file, before.get(file), after.get(file), { baseSha, prNumber }), `controller non-controller path drift: ${file}`)
     need(before.get(file)?.startsWith('blob:100644:') && after.get(file)?.startsWith('blob:100644:'), `controller blob/mode/type mismatch: ${file}`)
     changed.push(file)
   }
