@@ -1347,9 +1347,31 @@ try {
       runCdnLagFixture({ viewMisses: 2, packMisses: 1 })
       runCdnLagFixture({ viewMisses: 30 })
     })
+    check('PR345 fixture migration: 仅精确历史base/PR/blob/mode可迁移，不扩同步白名单', () => {
+      const rc = awaitableReleaseModule, file = 'scripts/test-loop-release.mjs'
+      const context = { baseSha: 'bc2cc67e9498f7e29676f4c44210063e94fa9a2b', prNumber: 345 }
+      const before = [{ path: file, type: 'blob', mode: '100644', sha: '7f443fc05a5221a16aa6b61406646556ff28f304' }]
+      const after = [{ ...before[0], sha: 'c254342a2d3e5b9e72999dfd0b8e605bef61d8ca' }]
+      assert.deepEqual(rc.validateControllerTreeDiff(before, after, context), [file])
+      assert.ok(!rc.TRUSTED_MAIN_CONTROLLER_PATHS.includes(file))
+      for (const ctx of [undefined, {}, { ...context, baseSha: 'a'.repeat(40) }, { ...context, prNumber: 346 }, { ...context, prNumber: '345' }]) assert.throws(() => rc.validateControllerTreeDiff(before, after, ctx), /non-controller/)
+      for (const change of [v => { v.sha = 'a'.repeat(40) }, v => { v.mode = '100755' }, v => { v.mode = '120000' }, v => { v.type = 'commit'; v.mode = '160000' }, v => { v.path = 'lib/index.js' }]) {
+        for (const side of ['before', 'after']) {
+          const b = structuredClone(before), a = structuredClone(after)
+          change((side === 'before' ? b : a)[0])
+          assert.throws(() => rc.validateControllerTreeDiff(b, a, context))
+        }
+      }
+      for (const [b, a] of [[[], after], [before, []], [after, before]]) assert.throws(() => rc.validateControllerTreeDiff(b, a, context), /non-controller/)
+      // Neither prod->main preservation nor signed close may hide fixture drift.
+      assert.throws(() => rc.validateMainTreeDiff({ mainEntries: after, prodEntries: before, baseEntries: after }), /non-controller/)
+      assert.deepEqual(rc.validateMainTreeDiff({ mainEntries: after, prodEntries: after, baseEntries: before }), [])
+      assert.deepEqual(rc.validateMainTreeDiff({ mainEntries: before, prodEntries: after, baseEntries: before, historicalControllerMigration: context }), [file])
+      assert.throws(() => rc.validateMainTreeDiff({ mainEntries: after, prodEntries: before, baseEntries: after, historicalControllerMigration: context }), /non-controller/)
+    })
     check('main history: 原生受保护 controller PR 必须沿第一父链回到精确业务同步锚', () => {
       const rc = awaitableReleaseModule, repo = rc.REPO, oid = n => n.toString(16).padStart(40, '0')
-      const prod = oid(1), base = oid(2), sync = oid(3), anchor = oid(4), fix = oid(5), tip = oid(6)
+      const prod = oid(1), base = oid(2), sync = oid(3), anchor = 'bc2cc67e9498f7e29676f4c44210063e94fa9a2b', fix = oid(5), tip = oid(6)
       const blob = (file, n) => ({ path: file, type: 'blob', mode: '100644', sha: oid(n) })
       const business = blob('lib/index.js', 31), control = 'scripts/release-candidate-cli.mjs'
       const entries = { 11: [business, blob(control, 32)], 12: [blob('lib/index.js', 30), blob(control, 33)], 13: [business, blob(control, 33)], 14: [business, blob(control, 34)] }
@@ -1385,6 +1407,30 @@ try {
       const result = observe()
       assert.equal(result.mainSha, tip); assert.equal(result.anchor.mergeSha, anchor); assert.equal(result.anchor.pr, 174)
       assert.deepEqual(result.repairs, [{ pr: 175, headSha: fix, baseSha: anchor, mergeSha: tip, runId: 200, runAttempt: 2 }])
+      const fixture = sha => ({ path: 'scripts/test-loop-release.mjs', type: 'blob', mode: '100644', sha })
+      const fixtureBefore = fixture('7f443fc05a5221a16aa6b61406646556ff28f304'), fixtureAfter = fixture('c254342a2d3e5b9e72999dfd0b8e605bef61d8ca')
+      const migration = (route, value) => {
+        if (route === `commits/${tip}/pulls`) value[0].number = 345
+        if (route === 'pulls/345') return { ...structuredClone(prs[175]), number: 345 }
+        if (route === 'actions/runs/200') value.pull_requests[0].number = 345
+        if (route.startsWith('git/trees/') && Array.isArray(value?.tree)) value.tree.push(structuredClone([`git/trees/${oid(11)}`, `git/trees/${oid(14)}`].includes(route) ? fixtureAfter : fixtureBefore))
+        return value
+      }
+      assert.equal(observe(migration).repairs[0].pr, 345)
+      const rejectMigration = (mutate, expected) => assert.throws(() => observe((route, value, page) => {
+        value = migration(route, value)
+        return mutate(route, value, page) ?? value
+      }), expected)
+      rejectMigration((route, value) => { if (route === `git/trees/${oid(14)}`) value.tree.at(-1).sha = oid(99) }, /controller non-controller/)
+      rejectMigration((route, value) => { if (route === `git/trees/${oid(14)}`) value.tree.at(-1).mode = '100755' }, /controller non-controller/)
+      rejectMigration((route, value) => { if (route === `git/trees/${oid(11)}`) value.tree.at(-1).sha = fixtureBefore.sha }, /prod\/main non-controller/)
+      // A bad intermediate fixture edit cannot disappear behind the final exact blob.
+      rejectMigration((route, value) => {
+        if (route === `git/commits/${fix}`) value.parents = [{ sha: oid(7) }]
+        if (route === `git/commits/${oid(7)}`) return commit(oid(7), 15, [anchor])
+        if (route === `git/trees/${oid(15)}`) return { sha: oid(15), truncated: false, tree: [...entries[13], fixture(oid(99))] }
+        return value
+      }, /controller non-controller/)
       const reject = (route, mutate) => assert.throws(() => observe((name, value) => { if (name === route) mutate(value) }))
       for (const route of [`commits/${tip}/pulls`, `commits/${anchor}/pulls`]) {
         const filler = Array.from({ length: 100 }, (_, i) => ({ number: 10000 + i }))
@@ -1502,7 +1548,7 @@ try {
       addEv('stable-intent', { operationId: rc.digest({ candidateId: durable.candidate.payload.id, phase: 'stable' }), registryBefore: { formalAbsent: true, latest: '0.0.1' }, packageIntegrity: pack.packageIntegrity.stable, prodSha: realProdSha, testedTree: realProdTree, checks }, stableAt)
       addEv('stable', { intentDigest: rc.envelopeDigest(durable.events.at(-1)), registryIntegrity: pack.packageIntegrity.stable, businessDigest: pack.businessDigest, tagSha: realProdSha, githubRelease: true, install: true, windowsSmoke: true }, stableAt + 1000)
 
-      assert.throws(() => rc.appendEvidence(durable, rc.signEnvelope('close', { candidateId: durable.candidate.payload.id, sequence: durable.events.length + 1, previousEventDigest: rc.envelopeDigest(durable.events.at(-1)), observedAt: stableAt + 2000, registryIntegrity: pack.packageIntegrity.stable, tagSha: realProdSha, githubRelease: true, prodSha: realProdSha, mainTree: mainTree, testedTree: realProdTree, controllerHotfixPaths: ['lib/index.js'], mainPrMerged: true }, { keyId: 'release', issuer, privateKey: relKey.privateKey }), { phase: 'probe', repo, prodSha: realProdSha, testedTree: realProdTree, checks, trustedKeys, now: stableAt + 2000 }), /close/)
+      for (const file of ['lib/index.js', 'scripts/test-loop-release.mjs']) assert.throws(() => rc.appendEvidence(durable, rc.signEnvelope('close', { candidateId: durable.candidate.payload.id, sequence: durable.events.length + 1, previousEventDigest: rc.envelopeDigest(durable.events.at(-1)), observedAt: stableAt + 2000, registryIntegrity: pack.packageIntegrity.stable, tagSha: realProdSha, githubRelease: true, prodSha: realProdSha, mainTree: mainTree, testedTree: realProdTree, controllerHotfixPaths: [file], mainPrMerged: true }, { keyId: 'release', issuer, privateKey: relKey.privateKey }), { phase: 'probe', repo, prodSha: realProdSha, testedTree: realProdTree, checks, trustedKeys, now: stableAt + 2000 }), /close/)
 
       let dispatchReq = rc.dispatchIdentity({ operationId: rc.digest({ test: 'main-sync-close' }), phase: 'verify-close', ref: realProdSha, candidate: canary })
       const failedReq = rc.dispatchIdentity({ operationId: rc.digest({ test: 'failed-main-sync-close' }), phase: 'verify-close', ref: realProdSha, candidate: canary })

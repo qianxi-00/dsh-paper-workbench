@@ -541,10 +541,10 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
       while (current.sha !== base.sha) {
         need(++count <= 128 && current.parents.length === 1, 'controller branch must linearly descend from exact main base')
         const parent = commit(current.parents[0]?.sha)
-        validateControllerTreeDiff(treeEntries(parent.tree.sha), treeEntries(current.tree.sha))
+        validateControllerTreeDiff(treeEntries(parent.tree.sha), treeEntries(current.tree.sha), { baseSha: base.sha, prNumber: pr.number })
         current = parent
       }
-      need(validateControllerTreeDiff(treeEntries(base.tree.sha), treeEntries(head.tree.sha)).length > 0, 'empty controller repair')
+      need(validateControllerTreeDiff(treeEntries(base.tree.sha), treeEntries(head.tree.sha), { baseSha: base.sha, prNumber: pr.number }).length > 0, 'empty controller repair')
       repairs.push(proof)
       mergeCommit = base
     }
@@ -558,6 +558,9 @@ export function createReleaseClient({ run = commandRun, env = process.env, clock
         mainEntries: treeEntries(mergeCommit.tree?.sha),
         prodEntries: treeEntries(identity.testedTree),
         baseEntries: treeEntries(baseCommit.tree?.sha),
+        // Only a fully verified PR345 repair authorizes its old-main anchor's
+        // exact fixture transition. Final tip/prod equality stays strict below.
+        historicalControllerMigration: { baseSha: mergeCommit.sha, prNumber: repairs.find(r => r.baseSha === mergeCommit.sha)?.pr },
       }
       controllerHotfixPaths = validateMainTreeDiff(mainTreeDiff)
     }
