@@ -5439,6 +5439,41 @@ function setupPageScroll(stage) {
   const seq = state.openSeq
   let navigation = state.pageNavigation
   const current = () => seq === state.openSeq && state.current?.meta.id === meta?.id && state.tab === 'page' && document.querySelector('.page-scroll') === stage
+  let lastVisiblePage = state.page
+  const pageAtReadingLine = () => {
+    const viewport = stage.getBoundingClientRect()
+    if (!Number.isFinite(viewport.top) || !Number.isFinite(viewport.height) || viewport.height <= 0) return lastVisiblePage
+    const line = viewport.top + viewport.height / 2
+    let nearestPage = 0
+    let nearestDistance = Infinity
+    for (const wrap of stage.querySelectorAll('.page-wrap')) {
+      const page = Number(wrap.getAttribute('data-page'))
+      const rect = wrap.getBoundingClientRect()
+      if (!Number.isSafeInteger(page) || page < 1 || !Number.isFinite(rect.top) || !Number.isFinite(rect.bottom)) continue
+      const distance = line < rect.top ? rect.top - line : line > rect.bottom ? line - rect.bottom : 0
+      if (distance === 0) return page
+      if (distance < nearestDistance) {
+        nearestPage = page
+        nearestDistance = distance
+      }
+    }
+    return nearestPage || lastVisiblePage
+  }
+  const commitPage = page => {
+    if (!current() || state.pageSpy !== spy || !Number.isSafeInteger(page) || page < 1) return
+    lastVisiblePage = page
+    state.pendingPage = 0
+    if (state.page !== page) {
+      state.page = page
+      const input = document.querySelector('.pager input')
+      if (input) input.value = String(page)
+      const label = document.querySelector('.statusbar .cur-page')
+      if (label) label.textContent = '第 ' + page + ' 页'
+      state.native.blockId = ''
+      notifyReaderState()
+    }
+    saveSessionSoon({ page })
+  }
   const loader = new IntersectionObserver(
     (entries) => {
       if (!current() || state.pageObserver !== loader) return
@@ -5464,17 +5499,11 @@ function setupPageScroll(stage) {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue
         const page = Number(entry.target.getAttribute('data-page'))
-        if (!page || page === state.page) continue
+        if (!page) continue
+        lastVisiblePage = page
+        if (page === state.page) continue
         navigation = ++state.pageNavigation
-        state.pendingPage = 0
-        state.page = page
-        const input = document.querySelector('.pager input')
-        if (input) input.value = String(page)
-        const label = document.querySelector('.statusbar .cur-page')
-        if (label) label.textContent = '第 ' + page + ' 页'
-        state.native.blockId = ''
-        notifyReaderState()
-        saveSessionSoon({ page })
+        commitPage(page)
       }
     },
     { root: stage, rootMargin: '-45% 0px -45% 0px' },
@@ -5489,9 +5518,11 @@ function setupPageScroll(stage) {
   for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
     stage.addEventListener(type, () => {
       if (!current() || state.pageSpy !== spy) return
+      const page = state.pendingPage ? pageAtReadingLine() : 0
       spy.takeRecords?.()
       navigation = ++state.pageNavigation
       state.pendingPage = 0
+      if (page) commitPage(page)
     }, { passive: true })
   }
   stage.addEventListener(

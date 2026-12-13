@@ -24,7 +24,7 @@ export async function checkSessionSave(check, fixture, store, api) {
       pending++
       try {
         if (method === 'pdf.text') {
-          if (hold && args.id === hold.id && args.pages[0] === 2 && !hold.used) { hold.used = true; await hold.promise }
+          if (hold && args.id === hold.id && args.pages[0] === (hold.page || 2) && !hold.used) { hold.used = true; await hold.promise }
           return response({ pages: [{ n: args.pages[0], w: 600, h: 800, blocks: [] }] })
         }
         if (['ui.get', 'ui.set', 'library.get', 'library.update', 'settings.get', 'ai.settings.get'].includes(method)) {
@@ -175,6 +175,61 @@ export async function checkSessionSave(check, fixture, store, api) {
       } finally { release?.(); hold = null; await f.drain(); f.dispose() }
     })
   }
+  await check('page navigation: cancelling a pending target commits the visible page without an observer update', async () => {
+    await reset(); const f = await mount()
+    let release
+    try {
+      await nav(f, 2); await f.flush()
+      const stage = f.document.querySelector('.page-scroll')
+      stage.clientHeight = 600
+      stage.getBoundingClientRect = () => ({ top: 0, bottom: 600, height: 600 })
+      for (const wrap of stage.querySelectorAll('.page-wrap')) {
+        wrap.getBoundingClientRect = () => {
+          const top = (Number(wrap.getAttribute('data-page')) - 1) * 800 - stage.scrollTop
+          return { top, bottom: top + 800, height: 800 }
+        }
+      }
+      stage.scrollTop = 850
+      const spy = f.api.state.pageSpy
+      let observerUpdates = 0
+      const observe = spy.callback
+      spy.callback = (...args) => { observerUpdates += 1; return observe(...args) }
+      for (const [type, event, scrollDelta] of [
+        ['wheel', { deltaY: 10 }, 10],
+        ['wheel', { deltaY: 0 }, 0],
+        ['pointerdown', {}, 0],
+        ['touchstart', {}, 0],
+        ['keydown', { key: 'PageDown' }, 0],
+      ]) {
+        hold = { id: 'paper-a', page: 5, promise: new Promise(resolve => { release = resolve }), used: false }
+        const input = f.document.querySelector('.pager input'); input.value = '5'; await input.emit('change'); await f.drain(true)
+        assert.equal(hold.used, true)
+        assert.equal(f.api.state.pendingPage, 5)
+        stage.scrollTop += scrollDelta
+        await stage.emit(type, event)
+        if (scrollDelta) await stage.emit('scroll')
+        assert.equal(observerUpdates, 0, 'the cancellation path cannot depend on a new IntersectionObserver notification')
+        assert.equal(f.api.state.page, 2)
+        assert.equal(f.api.state.pendingPage, 0)
+        assert.equal(Number(f.document.querySelector('.pager input').value), 2)
+        assert.equal(f.document.querySelector('.statusbar .cur-page').textContent, '第 2 页')
+        await f.drain(true)
+        const updates = f.requests.filter(r => r.url.endsWith('/api/library.update')).length
+        release(); hold = null; await f.drain()
+        assert.equal(f.api.state.page, 2, 'the cancelled response cannot reclaim the target page')
+        assert.equal(observerUpdates, 0)
+        assert.equal(f.document.querySelector('.page-scroll'), stage, 'the cancelled response cannot redraw or reposition the page')
+        assert.equal(f.requests.filter(r => r.url.endsWith('/api/library.update')).length, updates)
+        await f.flush()
+        await saved(f, 'paper-a', 2)
+      }
+      assert.equal((await store.getMeta('paper-a')).lastReadPage, 2)
+      assert.equal(coldState().page, 2)
+      await restart('paper-a', 2)
+      const next = f.document.querySelector('.pager input'); next.value = '4'; await next.emit('change'); await f.drain()
+      await f.flush(); await saved(f, 'paper-a', 4)
+    } finally { release?.(); hold = null; await f.drain(); f.dispose() }
+  })
   for (const scenario of ['single', 'spaced', '2-to-4', '2-next', 'spy', 'scroll', 'switch', 'page-theme-switch', 'late-text', 'old-paper', 'wall-clock']) {
     await check(`session save: ${scenario} keeps latest page through DOM/RPC/disk/restart`, async () => {
       await reset()
