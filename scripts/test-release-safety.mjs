@@ -495,20 +495,47 @@ try {
       assert.throws(() => rc.comparePayloads(readFileSync(a.archive), readFileSync(b.archive)), /business|业务/)
     })
     const { createReleaseClient } = await import('./release-candidate-cli.mjs')
+    check('evidence inventory: 完整 ID/name/size 集合与连续事件序列必须一致', () => {
+      const events = mature().events.map((event, i) => ({ id: i + 1, name: `e-${String(i + 1).padStart(6, '0')}-${rc.envelopeDigest(event)}.json`, size: Buffer.byteLength(JSON.stringify(event)) }))
+      const assets = [...events, { id: 1000, name: 'candidate-note.txt', size: 1 }]
+      assert.deepEqual(rc.validateEvidenceAssetInventory({ assets }, [...assets].reverse()), events)
+      assert.deepEqual(rc.validateEvidenceAssetInventory({ assets: [] }, []), [])
+      for (const field of ['id', 'name', 'size']) {
+        const changed = structuredClone(assets)
+        changed[0][field] = field === 'name' ? 'other.json' : changed[0][field] + 100
+        assert.throws(() => rc.validateEvidenceAssetInventory({ assets }, changed), /incomplete or inconsistent/)
+      }
+      for (const rows of [assets.slice(0, -1), [...assets, { id: 1001, name: 'extra.txt', size: 1 }]]) assert.throws(() => rc.validateEvidenceAssetInventory({ assets }, rows), /incomplete or inconsistent/)
+      for (const rows of [[...assets, assets[0]], [{ ...assets[0], size: -1 }], [{ ...assets[0], id: 0 }]]) assert.throws(() => rc.validateEvidenceAssetInventory({ assets: rows }, rows), /invalid\/duplicate/)
+      for (const rows of [events.slice(1), [events[0], events[2]], [events[0], { ...events[0], id: 1001 }]]) assert.throws(() => rc.validateEvidenceAssetInventory({ assets: rows }, rows), /non-contiguous/)
+      assert.throws(() => rc.validateEvidenceAssetInventory({}, assets), /metadata required/)
+    })
     check('durable candidate: 原生草稿/内容寻址资产恢复相同投影，分叉或来源伪造拒绝', () => {
       const state = mature()
       const canaryTag = `v${state.candidate.payload.canaryVersion}`
       const stored = { id: 77, name: `orca-rc:${state.candidate.payload.id}`, draft: true, prerelease: true, tag_name: canaryTag, body: JSON.stringify({ ...state, events: [] }) }
       const assets = state.events.map((e, i) => ({ id: i + 1, name: `e-${String(i + 1).padStart(6, '0')}-${rc.envelopeDigest(e)}.json`, size: 1000 }))
-      let tamper = false, inventoryMode = 'single'
+      let tamper = false, inventoryMode = 'single', metadataMode = 'complete'
       const inventoryPages = []
       const client = createReleaseClient({ clock: () => start + 86400000, env: { GH_TOKEN: 'synthetic', RELEASE_TRUSTED_KEYS: JSON.stringify(trustedKeys) }, run: (bin, args) => {
         const endpoint = args[1]
         if (endpoint.includes('/git/ref/tags/')) return { status: 0, stdout: 'HTTP/2.0 200 OK\n\n' + JSON.stringify({ ref: `refs/tags/${canaryTag}`, object: { type: 'commit', sha } }) }
+        const filler = Array.from({ length: inventoryMode === 'exact-full' ? 100 - assets.length : 100 }, (_, i) => ({ id: 1000 + i, name: `other-${i}`, size: 1 }))
+        if (endpoint === `repos/${issuer.repo}/releases/77`) {
+          const current = { ...stored, assets: ['paged', 'exact-full', 'missing-page'].includes(inventoryMode) ? [...filler, ...assets] : assets }
+          if (metadataMode !== 'complete') {
+            current.assets = structuredClone(current.assets)
+            if (metadataMode === 'absent') delete current.assets
+            else if (metadataMode === 'identity') current.body += ' '
+            else current.assets[0][metadataMode] = metadataMode === 'name' ? 'other.json' : current.assets[0][metadataMode] + 100
+          }
+          return { status: 0, stdout: JSON.stringify(current) }
+        }
         if (endpoint.includes('/releases/77/assets?')) {
           const page = Number(new URL(`https://api.github.com/${endpoint}`).searchParams.get('page')); inventoryPages.push(page)
-          const filler = Array.from({ length: inventoryMode === 'exact-full' ? 100 - assets.length : 100 }, (_, i) => ({ id: 1000 + i, name: `other-${i}` }))
           let rows = inventoryMode === 'single' ? assets : [...filler, ...assets].slice((page - 1) * 100, page * 100)
+          if (inventoryMode === 'missing-tail') rows = assets.slice(0, -1)
+          if (inventoryMode === 'missing-page' && page === 2) rows = []
           if (inventoryMode === 'duplicate') rows = [...assets, assets[0]]
           if (inventoryMode === 'repeat' && page === 2) rows = filler
           if (inventoryMode === 'object') rows = { total_count: assets.length, assets }
@@ -527,7 +554,12 @@ try {
         assert.deepEqual(inventoryPages, [1, 2])
       }
       for (inventoryMode of ['duplicate', 'repeat', 'object']) assert.throws(() => client.readCandidate(stored, identity), /GitHub/)
+      for (inventoryMode of ['missing-tail', 'missing-page']) assert.throws(() => client.readCandidate(stored, identity), /incomplete.*inventory/)
       inventoryMode = 'single'
+      for (metadataMode of ['id', 'name', 'size', 'absent']) assert.throws(() => client.readCandidate(stored, identity), /inventory/)
+      metadataMode = 'identity'
+      assert.throws(() => client.readCandidate(stored, identity), /metadata identity changed/)
+      metadataMode = 'complete'
       tamper = true
       assert.throws(() => client.readCandidate(stored, identity), /content identity|signature/)
       assert.throws(() => client.readCandidate({ ...stored, draft: false }, identity), /origin/)
@@ -563,6 +595,7 @@ try {
           if (mode === 'annotation-error') return { status: 1, stdout: '{"message":"unknown"}' }
           return { status: 0, stdout: JSON.stringify(annotations.get(endpoint.split('/').at(-1)) || null) }
         }
+        if (endpoint === `repos/${issuer.repo}/releases/77`) return { status: 0, stdout: JSON.stringify({ ...stored, assets: [] }) }
         assert.equal(endpoint, `repos/${issuer.repo}/releases/77/assets?per_page=100&page=1`)
         return { status: 0, stdout: '[]' }
       } })
@@ -1145,7 +1178,7 @@ try {
         const promotionHeads = [sha, 'a'.repeat(40), 'b'.repeat(40), 'd'.repeat(40)], promotionBases = ['prod', 'test', 'dev'], promotionSources = ['test', 'dev', 'agent/fixture'], promotionBaseHeads = ['1', '2', '3'].map(s => s.repeat(40))
         const releases = [], stored = new Map(), tags = new Map([['v0.0.1', 'e'.repeat(40)]]), registry = new Map([['0.0.1', { version: '0.0.1', name: 'dsh-paper-workbench', dist: { integrity: pack.packageIntegrity.stable } }]])
         const sleeps = []
-        let postDone = false, postReads = 0, publishes = 0, nextAsset = 1
+        let postDone = false, postReads = 0, publishes = 0, nextAsset = 1, metadataAfterUpload = 0
         const nativeRun = () => ({ id: 123, repository: { full_name: issuer.repo }, path: issuer.workflow, event: 'workflow_dispatch', head_branch: 'main', head_sha: issuer.sha, run_attempt: 1, display_title: dispatchRequest.marker, created_at: '2026-01-01T00:00:00Z', status: 'in_progress', conclusion: null })
         const client = createReleaseClient({ env, clock: () => start + 1000, sleep: ms => sleeps.push(ms), run: (bin, args, options = {}) => {
           const ok = value => ({ status: 0, stdout: typeof value === 'string' ? value : JSON.stringify(value), stderr: '' })
@@ -1172,6 +1205,7 @@ try {
             else if (url.includes('/releases/assets/')) { const bytes = stored.get(Number(url.split('/').at(-1))); return ok(bytes.toString('utf8')) }
             else if (/\/releases\/\d+\/assets$/.test(url)) value = releases.find(r => r.id === Number(url.split('/').at(-2))).assets
             else if (url.endsWith('/releases') && method === 'POST') { value = { ...body, id: 99, assets: [] }; releases.push(value); postDone = true }
+            else if (/\/releases\/\d+$/.test(url)) { value = releases.find(r => r.id === Number(url.split('/').at(-1))); if (stored.size) metadataAfterUpload++ }
             else if (url.endsWith('/releases')) { if (postDone) { postReads++; value = postReads <= lagReads ? [] : releases } else value = releases }
             else throw new Error(`Unexpected synthetic GitHub endpoint ${endpoint}`)
             if (args.includes('--include')) return value === null ? { status: 1, stdout: 'HTTP/2.0 404 Not Found\n\n{}' } : ok('HTTP/2.0 200 OK\n\n' + JSON.stringify(value))
@@ -1215,6 +1249,7 @@ try {
           assert.throws(runWorkflow, /canary registry\/install\/Windows smoke failed/)
         }
         assert.equal(publishes, 1)
+        assert.ok(metadataAfterUpload > 0, 'uploaded evidence must be compared with freshly fetched Release metadata')
         assert.equal(postReads, lagReads + 1)
         assert.deepEqual(sleeps, Array(lagReads).fill(1500))
       }
@@ -1266,6 +1301,7 @@ try {
             else if (url.includes('/releases/assets/')) { const bytes = stored.get(Number(url.split('/').at(-1))); return ok(bytes.toString('utf8')) }
             else if (/\/releases\/\d+\/assets$/.test(url)) value = releases.find(r => r.id === Number(url.split('/').at(-2))).assets
             else if (url.endsWith('/releases') && method === 'POST') { value = { ...body, id: 99, assets: [] }; releases.push(value) }
+            else if (/\/releases\/\d+$/.test(url)) value = releases.find(r => r.id === Number(url.split('/').at(-1)))
             else if (url.endsWith('/releases')) value = releases
             else throw new Error(`Unexpected synthetic GitHub endpoint ${endpoint}`)
             if (args.includes('--include')) return value === null ? { status: 1, stdout: 'HTTP/2.0 404 Not Found\n\n{}' } : ok('HTTP/2.0 200 OK\n\n' + JSON.stringify(value))
@@ -1532,6 +1568,7 @@ try {
           else if (url.endsWith(`/releases/${stableRel.id}/assets`)) v = stableRel.assets
           else if (url.endsWith(`/releases/tags/v${formal}`)) v = stableRel
           else if (url.endsWith(`/releases/${stableRel.id}`)) v = stableRel
+          else if (url.endsWith(`/releases/${candRel.id}`)) v = candRel
           else if (url.endsWith('/releases')) v = [candRel, stableRel]
           else throw new Error(`Unexpected sync mock endpoint ${url}`)
           if (args.includes('--include')) return ok('HTTP/2.0 200 OK\n\n' + JSON.stringify(v))
