@@ -741,6 +741,10 @@ function loadSession() {
 }
 
 let sessionSaveTimer = 0
+let sessionSavePreferences = false
+function hasSessionPreferences(patch) {
+  return ['paperId', 'layout', 'expanded', 'readerAi', 'dark', 'uiTheme', 'onlineNavCollapsed'].some((k) => Object.hasOwn(patch, k))
+}
 function saveSession(patch = {}, opts = {}) {
   if (sessionRestoring) return
   const meta = state.current && state.current.meta
@@ -771,7 +775,7 @@ function saveSession(patch = {}, opts = {}) {
   }
   // 同时写一份到插件自己的数据目录：桌面端重启后端口会变，localStorage 按站点隔离会丢，
   // 服务端这份能让「退出再进」跨重启也回到原处。
-  const hasPrefPatch = ['paperId', 'layout', 'expanded', 'readerAi', 'dark', 'uiTheme', 'onlineNavCollapsed'].some((k) => Object.hasOwn(patch, k))
+  const hasPrefPatch = opts.preferences || hasSessionPreferences(patch)
   if (state.current || hasPrefPatch) {
     const remoteState = {
       paperId: next.paperId,
@@ -825,12 +829,15 @@ function pickSession(local, remote) {
   return remoteTime > localTime ? remote : local
 }
 
-/** 滚动很密，别每帧写 localStorage。 */
-function saveSessionSoon(extra) {
+/** 调用方已更新 state：只合并保存意图，到期读取当前快照，不能重放旧论文/旧偏好补丁。 */
+function saveSessionSoon(extra = {}) {
+  sessionSavePreferences ||= hasSessionPreferences(extra)
   if (sessionSaveTimer) return
   sessionSaveTimer = setTimeout(() => {
     sessionSaveTimer = 0
-    saveSession(extra)
+    const preferences = sessionSavePreferences
+    sessionSavePreferences = false
+    saveSession({}, { preferences })
   }, 400)
 }
 

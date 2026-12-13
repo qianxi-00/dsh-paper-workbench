@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-I156：延迟保存只保留意图，执行时从当前状态取得同属快照
+- **Seen**：1（2026-12-13 #156，含 Open149 的 uiTheme 同根补充；`assets/app/app.js`、`scripts/fixtures/session-save.mjs`）
+- **现象**：400ms 节流回调持有首个补丁，最后展开覆盖当前快照；连续页码与主题保存首值，A 的旧页码还会套到后来打开的 B。独立主题缓存与控件正确不代表会话或磁盘正确。
+- **规避做法**：审计全部调用方确认其先更新 state；节流只累积需要保存偏好的意图，到期从当前 state 与 DOM 获取完整快照，不跨时间重放字段值。保留直接 saveSession 的显式 patch、400ms 频率及无论文偏好的远端保存。默认阅读器回归执行原入口/按钮/spy/scroll、真实 ui/library API 与原子磁盘写入，核对空 origin 重开和独立 PID 冷读；覆盖页码 2→4/下一页、切篇、主题三态、单次/间隔、旧回包、整数/同源拒绝及 EIO 后恢复，并以真实 setTimeout 复核页码和主题。旧产品实现原专项 233 PASS / 11 FAIL；补齐混合切篇和空论文真实主题定时器后，最终 246 PASS / 0 FAIL。夹具首次取错缓存键及误断言默认对照页的失败单独排除。DOM/VM、合成 PDF 传输及临时盘不替代真实浏览器、DSH、用户数据或物理故障验收。
+
 ### L-I329：动态运行标题不等于工作流身份，最新成功也不代表依赖已收口
 - **Seen**：1（2026-12-13 #329；`scripts/cleanup-actions.mjs`、`scripts/test-actions-retention.mjs`）
 - **现象**：Actions API 缺 `workflow_name`、`name` 为动态 operation marker，按 `Release` 字符串匹配漏掉 14 天保护；仅保留最新/最新成功会删除仍被候选引用的 QA、canary 和多次 probe。运行删除连带丢失原生产物，持久签名状态不能恢复这些历史。
