@@ -2617,3 +2617,13 @@
 - 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮仅追加滚动账本。
 
 <!-- loop-v4-open:open-20261214T213546Z result:NEW_FINDING issue:386 -->
+
+## Open224 · 2026-12-14T22:33:40Z · 两项 P2 · [#389](https://github.com/qianxi-00/dsh-paper-workbench/issues/389)
+
+- 固定 `origin/dev@249812e2d40f67d7f26af29b666b332c5a65995d`，tree `89d281b4e05ef306b98e9af8594e4e0aa15595cb`。[CI 49397605201](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49397605201) 六项通过。两路专属新会话登记时为 5/6、6/6，均已完成。
+- A · OPEN · `reader-usage-stats-cache-shows-previous-paper-after-switch`。A 切到 B 后重开设置，“当前论文”仍显示 A 的 111 tokens、1 次请求，手动刷新才恢复 B 的 444 tokens、2 次请求。零调用论文也会沿用上篇数值，延迟回包可复现。新进程读取正确，统计文件字节相同。两轮各 48 项通过、10 项失败，原界面与提示词专项 77/77。#315 涉及读取失败覆盖历史，本例读写均成功。
+- B · OPEN · `rag-rich-annotations-shadow-page-highlights`。同篇保存原文页高亮后再添加独立富批注，每次重建索引，原高亮备注在界面、API 和 Agent 均从命中 1 条变为 0 条，删除富批注后恢复 1 条。笔记页与普通 Markdown 保留两者。SQLite/FTS5、JSON/BM25 两轮各合计 110 项通过、48 项失败，原检索与界面专项 44/44。#291 是学术导出，#223、#371、#383 是索引同步，#233 依赖读取失败，本例在成功重建时只索引一类标注。
+- 建单前核对两支账本和教训、157 个 Issue（66 开放、91 关闭，其中 83 个带 `fixed-in-dev`，`needs-human` 0 个）、138 条 Issue 评论、231 个 PR（8 个开放），含 #78 七项、#87 和 #122 重复 #121。两指纹首次登记，建单后在 158 个 Issue 中均只命中 #389。Windows、Node v24.22.3、隔离库和 DOM/VM，真实 DSH、浏览器、PDF 选区、在线模型与外置数据库待验。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮仅追加滚动账本。
+
+<!-- loop-v4-open:open-20261214T223340Z result:NEW_FINDING issue:389 -->
