@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.1.5] - 2026-12-14
+
+- **插件市场更新** 补丁正式版通过发布核验后，默认向 Awesome DSH Plugin 提交版本更新 PR。可用 `--skip-patch` 跳过补丁版，预发布版和灰度版继续跳过。Refs #367。
+- **Loop 自动化** Loop v4.2 的默认执行配置统一为 `codex`、`xingchiapi/gpt-6.3-astra` 和 `ultra` 推理强度。Refs #366。
+
 ## [2.1.4] - 2026-12-14
 
 - **DSH 0.3.0-rc.1 兼容与旧版共存**：适配 DSH `0.3.0-rc.1`（Cordis 4 + React 19 + 严格兼容门禁），通过可选子注入 `connection.authentication` 修复全站路由 `503`，并为嵌入式 `conversation.content` 补齐 `onWorkspaceSelected` 回调；同时保留对 DSH `0.2.0-rc.2 ~ 0.2.2-rc.5` 的向后兼容。
