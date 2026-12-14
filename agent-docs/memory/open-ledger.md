@@ -2597,3 +2597,13 @@
 - 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮仅追加滚动账本。
 
 <!-- loop-v4-open:open-20261214T193335Z result:INCOMPLETE -->
+
+## Open222 · 2026-12-14T20:33:41Z · 两项 P2 · [#385](https://github.com/qianxi-00/dsh-paper-workbench/issues/385)
+
+- 固定 `dev@2d7ec31338926e6da232600cf653cddbbdbd30a2`，tree `492b6bd9d75f90c231020c27ce1ebb35e2b6fcc6`。[CI 49360229301](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49360229301) 六项通过。两个专属新会话在并发守卫放行后并行巡检，均使用 Windows、Node v24.22.3 和独立合成数据，原阅读器专项各 291/291。
+- A · OPEN · `reader-study-note-composer-repeated-submit-creates-duplicates`。同一新草稿在保存中再次提交，按钮连点、Ctrl+Enter 连按和混合操作都会生成两个 ID。SQLite 与 JSON 重开及 JSON、Markdown 导出均重复。原界面 DOM/VM 经 HTTP 实测两轮，每轮 48 通过、40 失败。#341 需提交后读回失败再重试，本例两次请求均成功。保留主动分两次新建同文笔记的能力。
+- B · OPEN · `reader-search-silent-120-hit-truncation`。七页 PDF 中有 121 处匹配，Ctrl+F 只列前 120 处，下一处回到首页。末页单独检索和提高查询限额都能命中第 121 处。Chrome 158、Edge 159 各 26 通过、3 失败。#121 涉及旧查询回包，#188 涉及浮层高亮，#198 涉及 Esc。验收需覆盖 119、120、121 和超过 200 处的导航与范围提示。
+- 建单前核对两支账本和教训、155 个 Issue（65 开放、90 关闭，其中 82 个 `fixed-in-dev`，`needs-human` 0 个）、134 条 Issue 评论和 229 个 PR（7 个开放），含 #78 七项、#87、#122 重复 #121。两指纹首次登记，建单后在 156 个 Issue 中各仅命中 #385。真实 DSH 宿主、实体按键、外部数据库和超过 200 处的搜索待验。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮仅追加滚动账本。
+
+<!-- loop-v4-open:open-20261214T203341Z result:NEW_FINDING issue:385 -->
