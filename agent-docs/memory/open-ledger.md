@@ -2588,3 +2588,12 @@
 - 两个专属新会话通过在线守卫后并行巡检。整点 Close221 启动后守卫一度计为 7/6，原生快照显示 6 个活动会话。两路完成并释放槽位后 Leader 复查为 5/6。上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，本轮仅追加滚动账本。
 
 <!-- loop-v4-open:open-20261214T183433Z result:NEW_FINDING issue:383 -->
+
+## Open221 · 2026-12-14T19:33:35Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 `origin/dev` 为 `2d7ec31338926e6da232600cf653cddbbdbd30a2`，tree `492b6bd9d75f90c231020c27ce1ebb35e2b6fcc6`。[基线 CI 49360229301](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49360229301) 六项通过。
+- 三次在线守卫均为 6/6，可回收槽位 0 个。`open-a` 和 `open-b` 均为 `NOT_DISPATCHED`，可靠性和体验巡检顺延。本轮未产生候选指纹，新增 Issue 0。
+- 已核对两支账本和教训、155 个 Issue（66 开放、89 关闭，已关闭且带 `fixed-in-dev` 的 81 个，`needs-human` 0 个）、133 条 Issue 评论和 8 个开放 PR。复核 #78 七项、#87 的修复记录以及 #122 重复 #121 的关闭依据。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮仅追加滚动账本。
+
+<!-- loop-v4-open:open-20261214T193335Z result:INCOMPLETE -->
