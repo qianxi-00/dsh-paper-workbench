@@ -2607,3 +2607,13 @@
 - 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮仅追加滚动账本。
 
 <!-- loop-v4-open:open-20261214T203341Z result:NEW_FINDING issue:385 -->
+
+## Open223 · 2026-12-14T21:35:46Z · 两项 P2 · [#386](https://github.com/qianxi-00/dsh-paper-workbench/issues/386)
+
+- 固定 `origin/dev@249812e2d40f67d7f26af29b666b332c5a65995d`，tree `89d281b4e05ef306b98e9af8594e4e0aa15595cb`。[CI 49397605201](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49397605201) 六项通过。两个专属新会话登记时分别为 4/6、5/6，均完成巡检。
+- A · OPEN · `citations-ris-export-drops-arxiv-id-when-url-present`。RIS 导出保留项目网址但遗漏 arXiv 编号，同题同年两篇在新库中变为新增 1、重复 1，重启后仅剩一篇。补回两行 M1、清空项目网址再导出或使用 BibTeX 均恢复两篇。Windows、Node v24.22.3，真实本地库两轮各 106 项通过、18 项失败，现有引用专项 9/9。#222 为入库丢字段，#235 为并发重复新增，#378 为 BibTeX 转义。
+- B · OPEN · `reader-compare-reverse-scroll-translates-next-section`。对照页双向滚至同一位置，可见 7 段均在 Methods。向上滚后“译本节”将 10 段正文译文存入 Results，向下滚则正确存入 Methods。Chrome 158 和 Edge 159 各 19 项通过、4 项失败，使用独立 SQLite 库与模拟模型。#177 涉及原文页目录点击，Open207 的候选涉及搜索定位，本例只滚动对照正文。
+- 建单前核对两支账本和教训、156 个 Issue（65 开放、91 关闭，其中 83 个带 `fixed-in-dev`，`needs-human` 0 个）、137 条 Issue 评论、229 个 PR（6 个开放），含 #78 七项、#87 及 #122 重复 #121。两个指纹均首次登记，建单后 157 个 Issue 中各仅命中 #386。真实 DSH、在线模型、非 Chromium 浏览器及第三方 RIS 客户端待验。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮仅追加滚动账本。
+
+<!-- loop-v4-open:open-20261214T213546Z result:NEW_FINDING issue:386 -->
