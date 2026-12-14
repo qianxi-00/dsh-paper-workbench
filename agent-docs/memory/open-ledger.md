@@ -2627,3 +2627,13 @@
 - 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮仅追加滚动账本。
 
 <!-- loop-v4-open:open-20261214T223340Z result:NEW_FINDING issue:389 -->
+
+## Open225 · 2026-12-14T23:34:39Z · 两项 P2 · [#391](https://github.com/qianxi-00/dsh-paper-workbench/issues/391)
+
+- 固定 `origin/dev@faa72e1f71e5d44d834551dbf3ca5199b67871a1`，tree `0f3da7d8636b06468cf905a7c86073de43ef463b`。[CI 49416442535](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49416442535) 六项通过。两路专属新会话登记时为 5/6、6/6，均已完成。至 `8241aaed` 仅更新了 `CHANGELOG.md`。
+- A · OPEN · `trash-restore-duplicates-reimported-paper`。移出论文、串行重导同一 DOI、恢复旧条目后，文库、摘要检索和全库 BibTeX 下载各得两条，重启后两个 ID 各有自己的笔记。同路径链接和异路径同内容副本也重复。两轮各 356 项通过、52 项失败，存储专项 175 项通过。#235 涉及并发导入，#243、#171 涉及索引提交失败，本例各步均成功。
+- B · OPEN · `reader-rich-annotation-cross-paragraph-selection-rebased-to-start`。对照阅读同页跨段拖选后，首段偏移回到 0，高亮保存了段首摘录，清除会删除选区外的批注并保留选区内的高亮。Chrome 158 四种模式正反拖选，16 个同段对照全过，跨段错存及误删各 16 例，冷读与重开一致。#61 涉及选区清洗，#87 涉及切篇回包，#98 涉及重复正文，#128 涉及原文页跨页矩形。
+- 建单前核对两支账本与教训、158 个 Issue（66 开放、92 关闭，其中 84 个带 `fixed-in-dev`，`needs-human` 0 个）、140 条评论和 232 个 PR（7 个开放），含 #78 七项及 #122 重复 #121。两指纹首次登记，建单后在 159 个 Issue 中各只命中 #391。Windows、Node v24.22.3、隔离库，覆盖 SQLite 和 JSON。A 使用 DOM/VM，B 使用浏览器与真实 API。真实 DSH、外置数据库和跨进程并发待验。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮追加滚动账本。
+
+<!-- loop-v4-open:open-20261214T233439Z result:NEW_FINDING issue:391 -->
