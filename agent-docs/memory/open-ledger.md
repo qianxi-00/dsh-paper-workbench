@@ -2578,3 +2578,13 @@
 - 核对两支账本、LESSONS、133 条 Issue 评论和 226 个 PR（6 个开放）。建单前 153 个 Issue，其中已关闭且带 `fixed-in-dev` 的有 81 个，`needs-human` 为 0。#78 的跨库迁移、#87 的切篇回包、#122 与 #121 的重复记录、#289 的批量清空、#291 的学术模板和 #337 的段落语言均已排除。两个指纹首次登记，GitHub 回读只命中 #380。
 
 <!-- loop-v4-open:open-20261214T173321Z result:NEW_FINDING issue:380 -->
+
+## Open220 · 2026-12-14T18:34:33Z · 两项 P2 · [#383](https://github.com/qianxi-00/dsh-paper-workbench/issues/383)
+
+- 固定 `dev@2d7ec31338926e6da232600cf653cddbbdbd30a2`，tree `492b6bd9d75f90c231020c27ce1ebb35e2b6fcc6`。[基线 CI 49360229301](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49360229301) 六项通过。两路均在 Windows / Node v24.22.3 的独立导出目录用合成数据、原界面 DOM/VM 及真实存储 API 验证 SQLite 与 JSON。
+- A · OPEN · `db-import-restored-study-notes-missing-from-library-search`。研读笔记导出、删除再合并恢复后，列表和再次导出均保留原笔记，界面、全库 notes/all 和 Agent 均漏检，重启仍为 0 条，手动重建后恢复 1 条。两轮 `node probe.mjs run` 各 52 通过、16 失败，原检索与图谱专项 12/12 通过。与 #223 删批注、#233 重建读失败、#371 首次生成正文和 #380 高亮缺包分开跟踪。
+- B · OPEN · `zotero-collection-name-matches-unrelated-id-or-key`。限定集合名称为 `1` 时，另一集合 ID 为 1 的题录也被预览、入库并归到主题 `1`，重启与全库 RIS 都有两篇。只改另一集合 ID 后仅命中目标篇，名称与键同值时也可复现。`node probe.mjs` 两种引擎各 21 通过、9 失败，引用与界面专项 9/9、32/32 通过。#243、#250 分别涉及附件与旧快照。
+- 两项均附最小复现和验收标准。真实 DSH、浏览器、Zotero 客户端及外置数据库待验。建单前核对 154 个 Issue（65 开放、89 关闭，已关闭且带 `fixed-in-dev` 的 81 个，`needs-human` 0 个）、133 条 Issue 评论、228 个 PR（7 个开放）、#78 七项、#87、#122 重复 #121 和两支账本与教训。两个指纹首次登记，建单后 155 个 Issue 中均只命中 #383。
+- 两个专属新会话通过在线守卫后并行巡检。整点 Close221 启动后守卫一度计为 7/6，原生快照显示 6 个活动会话。两路完成并释放槽位后 Leader 复查为 5/6。上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，本轮仅追加滚动账本。
+
+<!-- loop-v4-open:open-20261214T183433Z result:NEW_FINDING issue:383 -->
