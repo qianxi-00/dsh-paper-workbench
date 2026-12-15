@@ -21,7 +21,7 @@ export const AUTOMATIONS = {
 }
 export const EXECUTION_DEFAULTS = Object.freeze({
   agent: 'codex',
-  model: 'xingchiapi/gpt-6.3-astra',
+  model: 'group/xingchi-loop',
   effort: 'ultra',
   maxConcurrency: 6,
   upstreamConcurrencyLimit: 10,
