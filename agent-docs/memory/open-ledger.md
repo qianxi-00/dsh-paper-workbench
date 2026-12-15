@@ -2657,3 +2657,12 @@
 - 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，2026-12-15T18:26:37Z 满 24 小时。
 
 <!-- loop-v4-open:open-20261215T003750Z result:NEW_FINDING issue:396 -->
+
+## Open229 · 2026-12-15T09:34:48Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 `origin/dev@bc06775463d36771e8e8750d9affd4d0547433a9`，tree `a875df15d7731224571a9166bae42ce3afa36539`。[推送 CI 49440928752](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49440928752) 和 [PR CI 49440948371](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49440948371) 各六项通过。
+- Leader 三次在线守卫均返回 7/6。原生快照中有 6 个运行中会话（含本轮），另有 1 条过期登记的会话末条为 `error`，缺少 `done`，可回收 0 条。`open-a`、`open-b` 均为 `NOT_DISPATCHED`，顺延至下一轮。本轮无候选指纹，新增 Issue 0 个。
+- 核对两支账本与教训、160 个 Issue（67 个开放、93 个关闭，其中 85 个带 `fixed-in-dev`，全库 `needs-human` 0 个）、141 条 Issue 评论及 237 个 PR（7 个开放）。复核 #78 七项、#87 的修复记录和 #122 重复 #121 的关闭依据。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮仅追加滚动账本。
+
+<!-- loop-v4-open:open-20261215T093448Z result:INCOMPLETE -->
