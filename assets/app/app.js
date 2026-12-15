@@ -26,12 +26,14 @@ const AI_KEY = 'pb.ai.v1'
 // 当前论文、页签、页码、滚动位置都记在这儿，回来时还原成离开时的样子。
 const SESSION_KEY = 'pb.session.v1'
 const UI_THEME_KEY = 'paper-workbench.uiTheme'
-const LAYOUT_DEFAULT = { side: 272, outline: 200, chat: 340, sideOpen: true, outlineOpen: true, chatOpen: true }
-// 三条分隔条：min/max 与默认值（与 CSS 的视觉宽度一致，拖到 <120 松手即收起）
+const defaultCommentsOpen = () => (typeof window !== 'undefined' && Number(window.innerWidth) > 0 ? window.innerWidth >= 1180 : true)
+const LAYOUT_DEFAULT = { side: 272, outline: 200, chat: 340, comments: 320, sideOpen: true, outlineOpen: true, chatOpen: true, commentsOpen: defaultCommentsOpen() }
+// 四条分隔条：min/max 与默认值（与 CSS 的视觉宽度一致，拖到 <120 松手即收起）
 const LAYOUT_LIMITS = {
   side: { min: 200, max: 520, def: 272, label: '文献库' },
   outline: { min: 160, max: 420, def: 200, label: '目录' },
   chat: { min: 280, max: 560, def: 340, label: '对话' },
+  comments: { min: 260, max: 520, def: 320, label: '批注' },
 }
 const COLLAPSE_THRESHOLD = 120
 
@@ -76,6 +78,7 @@ const state = {
   pageNavigation: 0, // 页码输入、用户滚动及阅读生命周期共用的导航代次
   pageObserver: null,
   pageSpy: null,
+  pageResize: null,
   blocks: [],
   zoom: 1,
   fitScale: 2,
@@ -98,6 +101,7 @@ const state = {
   card: null,
   settings: null,
   fullConfig: null,
+  configSaveSeq: 0, // 设置保存和快捷订阅共用，已确认的写入使旧读取失效
   settingsDraft: null,
   aiDraft: null,
   showSettings: false,
@@ -123,6 +127,7 @@ const state = {
   studyNotes: [],
   annFilter: 'all',
   annPopover: null,
+  commentsPanel: { filter: 'current', composer: null, focusId: '' },
   ocr: null,
   ocrBusy: '',
   ocrToken: '',
@@ -399,6 +404,269 @@ function toast(message, ms = 3200) {
   toastTimer = setTimeout(() => {
     toastEl.hidden = true
   }, duration)
+}
+
+function normalizeUserPath(raw) {
+  let s = String(raw ?? '').trim()
+  while (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) {
+    s = s.slice(1, -1).trim()
+  }
+  return s
+}
+
+function existingTopicNames() {
+  const fromTopics = (Array.isArray(state.topics) ? state.topics : [])
+    .map((item) => (typeof item === 'string' ? item : item && (item.name || item.topic || item.id)))
+    .filter(Boolean)
+  const fromPapers = (Array.isArray(state.papers) ? state.papers : [])
+    .flatMap((paper) => (Array.isArray(paper.topics) ? paper.topics : []))
+    .filter(Boolean)
+  return [...new Set([...fromTopics, ...fromPapers])].filter((name) => name !== '未分类').sort()
+}
+
+let inputModalSeq = 0
+function openInputModal(options = {}) {
+  const {
+    title = '请输入',
+    description = '',
+    fields = [],
+    confirmText = '确定',
+    cancelText = '取消',
+    validate = null,
+  } = options
+  return new Promise((resolve) => {
+    const seq = ++inputModalSeq
+    const values = {}
+    const controls = new Map()
+    const errorEl = h('div', { class: 'input-modal-error', role: 'alert', hidden: true })
+    let settled = false
+    let firstFocusable = null
+
+    const showError = (msg) => {
+      errorEl.textContent = String(msg || '')
+      errorEl.hidden = !msg
+    }
+
+    const cleanupAndResolve = (result) => {
+      if (settled) return
+      settled = true
+      document.removeEventListener('keydown', onDocKeydown)
+      overlay.remove()
+      resolve(result)
+    }
+
+    const readValues = () => {
+      const out = {}
+      for (const field of fields) {
+        const ctrl = controls.get(field.name)
+        if (field.type === 'checkbox') {
+          const checked = ctrl && typeof ctrl.checked === 'boolean' ? ctrl.checked : Boolean(values[field.name])
+          out[field.name] = checked
+        } else {
+          const raw = ctrl && ctrl.value !== undefined ? String(ctrl.value) : String(values[field.name] ?? '')
+          out[field.name] = typeof field.normalize === 'function' ? field.normalize(raw) : raw
+        }
+      }
+      return out
+    }
+
+    const submit = () => {
+      const out = readValues()
+      for (const field of fields) {
+        if (field.required && field.type !== 'checkbox') {
+          if (!String(out[field.name] ?? '').trim()) {
+            showError('请填写' + (field.label || field.name))
+            const ctrl = controls.get(field.name)
+            ctrl?.focus?.()
+            return
+          }
+        }
+      }
+      if (typeof validate === 'function') {
+        const err = validate(out)
+        if (err) {
+          showError(err)
+          return
+        }
+      }
+      cleanupAndResolve(out)
+    }
+
+    const onDocKeydown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault?.()
+        cleanupAndResolve(null)
+      }
+    }
+
+    const fieldNodes = fields.map((field, index) => {
+      const fieldId = 'pb-im-' + seq + '-' + index
+      const type = field.type || 'text'
+      if (type === 'checkbox') {
+        values[field.name] = Boolean(field.value)
+        const input = h('input', {
+          id: fieldId,
+          type: 'checkbox',
+          'data-field': field.name,
+          checked: Boolean(field.value),
+          onchange: (event) => {
+            values[field.name] = Boolean(event.target.checked)
+            showError('')
+          },
+        })
+        input.checked = Boolean(field.value)
+        controls.set(field.name, input)
+        if (!firstFocusable) firstFocusable = input
+        return h(
+          'label',
+          { class: 'field-check', for: fieldId },
+          input,
+          h('span', {}, field.label || field.name),
+        )
+      }
+      if (type === 'select') {
+        const opts = Array.isArray(field.options) ? field.options : []
+        const initVal = field.value !== undefined ? String(field.value) : opts[0] ? String(opts[0].value) : ''
+        values[field.name] = initVal
+        const select = h(
+          'select',
+          {
+            id: fieldId,
+            'data-field': field.name,
+            onchange: (event) => {
+              values[field.name] = String(event.target.value)
+              showError('')
+            },
+          },
+          opts.map((opt) =>
+            h('option', { value: String(opt.value), selected: String(opt.value) === initVal }, opt.label || String(opt.value)),
+          ),
+        )
+        select.value = initVal
+        controls.set(field.name, select)
+        if (!firstFocusable) firstFocusable = select
+        return h(
+          'div',
+          { class: 'field' },
+          field.label ? h('label', { for: fieldId }, field.label) : null,
+          select,
+          field.hint ? h('div', { class: 'field-hint' }, field.hint) : null,
+        )
+      }
+      if (type === 'textarea') {
+        const initVal = String(field.value ?? '')
+        values[field.name] = initVal
+        const textarea = h('textarea', {
+          id: fieldId,
+          'data-field': field.name,
+          rows: field.rows || 4,
+          placeholder: field.placeholder || '',
+          value: initVal,
+          oninput: (event) => {
+            values[field.name] = String(event.target.value)
+            showError('')
+          },
+          onkeydown: (event) => {
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+              event.preventDefault?.()
+              submit()
+            } else if (event.key === 'Escape') {
+              event.preventDefault?.()
+              cleanupAndResolve(null)
+            }
+          },
+        })
+        controls.set(field.name, textarea)
+        if (!firstFocusable) firstFocusable = textarea
+        return h(
+          'div',
+          { class: 'field' },
+          field.label ? h('label', { for: fieldId }, field.label) : null,
+          textarea,
+          field.hint ? h('div', { class: 'field-hint' }, field.hint) : null,
+        )
+      }
+      const initVal = String(field.value ?? '')
+      values[field.name] = initVal
+      const listId = Array.isArray(field.datalist) && field.datalist.length > 0 ? fieldId + '-list' : null
+      const input = h('input', {
+        id: fieldId,
+        type: 'text',
+        'data-field': field.name,
+        list: listId,
+        placeholder: field.placeholder || '',
+        value: initVal,
+        oninput: (event) => {
+          values[field.name] = String(event.target.value)
+          showError('')
+        },
+        onkeydown: (event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault?.()
+            submit()
+          } else if (event.key === 'Escape') {
+            event.preventDefault?.()
+            cleanupAndResolve(null)
+          }
+        },
+      })
+      controls.set(field.name, input)
+      if (!firstFocusable) firstFocusable = input
+      return h(
+        'div',
+        { class: 'field' },
+        field.label ? h('label', { for: fieldId }, field.label) : null,
+        input,
+        listId ? h('datalist', { id: listId }, field.datalist.map((item) => h('option', { value: String(item) }, String(item)))) : null,
+        field.hint ? h('div', { class: 'field-hint' }, field.hint) : null,
+      )
+    })
+
+    const overlay = h(
+      'div',
+      {
+        class: 'overlay input-modal-overlay',
+        'data-input-modal': '1',
+        onclick: (event) => {
+          if (event.target === event.currentTarget) cleanupAndResolve(null)
+        },
+      },
+      h(
+        'div',
+        {
+          class: 'modal input-modal',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': title,
+          onclick: (event) => event.stopPropagation?.(),
+        },
+        h(
+          'div',
+          { class: 'modal-head' },
+          h('h3', {}, title),
+          h('span', { class: 'spacer' }),
+          h('button', { type: 'button', class: 'ghost', 'aria-label': '关闭', 'data-modal-cancel': '1', onclick: () => cleanupAndResolve(null) }, '✕'),
+        ),
+        h(
+          'div',
+          { class: 'modal-body' },
+          description ? h('p', { class: 'input-modal-desc' }, description) : null,
+          ...fieldNodes,
+          errorEl,
+        ),
+        h(
+          'div',
+          { class: 'modal-foot' },
+          h('button', { type: 'button', class: 'ghost', 'data-modal-cancel': '1', onclick: () => cleanupAndResolve(null) }, cancelText),
+          h('button', { type: 'button', class: 'primary', 'data-modal-confirm': '1', onclick: submit }, confirmText),
+        ),
+      ),
+    )
+
+    document.addEventListener('keydown', onDocKeydown)
+    document.body.append(overlay)
+    setTimeout(() => firstFocusable?.focus?.(), 0)
+  })
 }
 
 function escapeHtml(text) {
@@ -710,12 +978,14 @@ function loadLayout() {
       side: clampNumber(raw.side, LAYOUT_LIMITS.side.min, LAYOUT_LIMITS.side.max, LAYOUT_DEFAULT.side),
       outline: clampNumber(raw.outline, LAYOUT_LIMITS.outline.min, LAYOUT_LIMITS.outline.max, LAYOUT_DEFAULT.outline),
       chat: clampNumber(raw.chat, LAYOUT_LIMITS.chat.min, LAYOUT_LIMITS.chat.max, LAYOUT_DEFAULT.chat),
+      comments: clampNumber(raw.comments, LAYOUT_LIMITS.comments.min, LAYOUT_LIMITS.comments.max, LAYOUT_DEFAULT.comments),
       sideOpen: raw.sideOpen !== false,
       outlineOpen: raw.outlineOpen !== false,
       chatOpen: raw.chatOpen !== false,
+      commentsOpen: raw.commentsOpen === undefined ? defaultCommentsOpen() : raw.commentsOpen !== false,
     }
   } catch {
-    return { ...LAYOUT_DEFAULT }
+    return { ...LAYOUT_DEFAULT, commentsOpen: defaultCommentsOpen() }
   }
 }
 
@@ -893,14 +1163,28 @@ const shellColumns = (layout) => {
   return tracks.join(' ')
 }
 
-const outlineColumns = (layout) => (layout.outlineOpen ? layout.outline + 'px 6px minmax(0,1fr)' : 'minmax(0,1fr)')
+const commentsDrawerSupported = () => state.tab === 'compare' || state.tab === 'page'
+
+const readerColumns = (layout, opts = {}) => {
+  const outlineOpen = opts.outlineOpen !== undefined ? Boolean(opts.outlineOpen) : Boolean(layout.outlineOpen)
+  const commentsOpen = opts.commentsOpen !== undefined ? Boolean(opts.commentsOpen) : Boolean(layout.commentsOpen)
+  const tracks = []
+  if (outlineOpen) tracks.push(layout.outline + 'px', '6px')
+  tracks.push('minmax(0,1fr)')
+  if (commentsOpen) tracks.push('6px', (layout.comments || LAYOUT_DEFAULT.comments) + 'px')
+  return tracks.join(' ')
+}
 
 /** 拖拽过程中直接改 inline grid，避免每次 pointermove 都整页重渲染。 */
 function applyLayoutWidth(kind, width) {
   const draft = { ...state.layout, [kind]: width }
-  if (kind === 'outline') {
+  if (kind === 'outline' || kind === 'comments') {
     const reader = document.querySelector('.reader')
-    if (reader) reader.style.gridTemplateColumns = outlineColumns(draft)
+    if (reader) {
+      const outlineOpen = state.layout.outlineOpen && sectionsOf().length > 0
+      const commentsOpen = state.layout.commentsOpen && commentsDrawerSupported()
+      reader.style.gridTemplateColumns = readerColumns(draft, { outlineOpen, commentsOpen })
+    }
   } else {
     const shell = document.querySelector('.shell')
     if (shell) shell.style.gridTemplateColumns = shellColumns(draft)
@@ -973,9 +1257,10 @@ function makeSplitter(kind) {
   })
   element.addEventListener('pointermove', (event) => {
     if (!drag) return
-    // 对话列在右侧：分隔条往左拖才是变宽，方向和左列相反
+    // 对话列与批注列在右侧：分隔条往左拖才是变宽，方向和左列相反
     const delta = event.clientX - drag.startX
-    setWidth(drag.start + (kind === 'chat' ? -delta : delta))
+    const isRight = kind === 'chat' || kind === 'comments'
+    setWidth(drag.start + (isRight ? -delta : delta))
   })
   element.addEventListener('pointerup', () => finishDrag(true))
   element.addEventListener('pointercancel', () => finishDrag(true))
@@ -989,9 +1274,10 @@ function makeSplitter(kind) {
   })
   element.addEventListener('keydown', (event) => {
     const step = 16
+    const isRight = kind === 'chat' || kind === 'comments'
     let next = null
-    if (event.key === 'ArrowRight') next = state.layout[kind] + (kind === 'chat' ? -step : step)
-    else if (event.key === 'ArrowLeft') next = state.layout[kind] + (kind === 'chat' ? step : -step)
+    if (event.key === 'ArrowRight') next = state.layout[kind] + (isRight ? -step : step)
+    else if (event.key === 'ArrowLeft') next = state.layout[kind] + (isRight ? step : -step)
     else if (event.key === 'Home') next = cfg.min
     else if (event.key === 'End') next = cfg.max
     else return
@@ -1125,10 +1411,11 @@ async function loadAi(force = false) {
     state.aiModels = { ready: false, reason: 'AI 接口不可用：' + error.message, providers: [], models: [], follow: null, translateModel: null, chatModel: null }
   }
   try {
+    const saveSeq = state.configSaveSeq
     const value = await rpc('ai.settings.get')
     const config = value.config || {}
     state.aiConfig = config.ai || config // 兼容 {ai:{…}} 与直接返回 AI 配置两种宿主实现
-    if (config && (config.obsidian || config.topics || config.database)) state.fullConfig = config
+    if (saveSeq === state.configSaveSeq && (config.obsidian || config.topics || config.database)) state.fullConfig = config
     if (config && config.prompts && typeof config.prompts === 'object') {
       state.promptsData.config = config.prompts
     }
@@ -2084,6 +2371,13 @@ async function loadLibrary() {
     const value = await rpc('library.list')
     state.papers = value.items || []
     state.topics = value.topics || []
+    // 按完整文库校准选择，保留搜索和折叠分组隐藏的论文。
+    if (state.picked.size) {
+      const libraryIds = new Set(state.papers.map(paper => paper.id))
+      for (const id of state.picked) {
+        if (!libraryIds.has(id)) state.picked.delete(id)
+      }
+    }
     if (state.current) {
       const fresh = state.papers.find((paper) => paper.id === state.current.meta.id)
       if (fresh) state.current.meta = fresh
@@ -2168,6 +2462,7 @@ async function openPaper(id, options = {}) {
     state.annotations = []
     state.studyNotes = []
     state.annPopover = null
+    state.commentsPanel = { filter: (state.commentsPanel && state.commentsPanel.filter) || 'current', composer: null, focusId: '' }
     state.sectionId = (restore && restore.sectionId) || null
     state.chat.messages = []
     state.chat.error = ''
@@ -2586,6 +2881,7 @@ function render(force = false) {
   const previousScroll = state.compareScrollTop || 0
   const previousAnchor = previousScroll > 0 && state.compareAnchor ? { ...state.compareAnchor } : null
   const previousPageScroll = state.pageScrollTop || 0
+  const previousPageLeft = pendingScrollReset ? 0 : pageEl?.scrollLeft || 0
   const previousOutline = (document.querySelector('.outline') || {}).scrollTop || 0
   // 重绘会换掉输入框节点：正在对话里打字时把焦点与光标还回去
   const focusChat = !!(document.activeElement && document.activeElement.id === 'chat-input')
@@ -2671,17 +2967,15 @@ function render(force = false) {
   if (outline && previousOutline) outline.scrollTop = previousOutline
   const pageScroller = document.querySelector('.page-scroll')
   if (pageScroller) {
-    // 跳转/缩放：滚到目标页顶部；普通重绘：回到原来的滚动位置
     if (state.pendingPage) {
-      const target = pageScroller.querySelector('[data-page="' + state.pendingPage + '"]')
-      if (target) pageScroller.scrollTop += target.getBoundingClientRect().top - pageScroller.getBoundingClientRect().top
-      state.pageScrollTop = pageScroller.scrollTop
+      alignPage(pageScroller, state.pendingPage)
       state.pendingPage = 0
-    } else if (previousPageScroll) {
+    } else {
       pageScroller.scrollTop = previousPageScroll
+      pageScroller.scrollLeft = previousPageLeft
     }
-    setupPageScroll(pageScroller)
   }
+  setupPageScroll(pageScroller)
   const chatList = document.querySelector('.chat-messages')
   if (chatList) chatList.scrollTop = chatList.scrollHeight
   setupSectionObserver()
@@ -3473,6 +3767,27 @@ function renderTopbar() {
       { class: 'topbar-actions' },
       paneButton('side', '文献库'),
       h('button', { class: 'ghost' + (state.layout.outlineOpen ? ' active' : ''), disabled: sections.length === 0, 'data-pane': 'outline', onclick: () => togglePane('outline'), title: '目录（与拖动目录分隔条是同一个开关）' }, '目录'),
+      h(
+        'button',
+        {
+          class: 'ghost' + (meta && state.layout.commentsOpen && commentsDrawerSupported() ? ' active' : ''),
+          disabled: !meta,
+          'data-pane': 'comments',
+          title: meta ? (state.layout.commentsOpen ? '收起右侧批注栏（可拖动左边缘调宽）' : '展开右侧批注与笔记栏') : '打开论文后可用',
+          onclick: () => {
+            if (!meta) return
+            if (!commentsDrawerSupported()) {
+              state.layout.commentsOpen = true
+              saveLayout()
+              switchTab('compare')
+              return
+            }
+            togglePane('comments')
+          },
+        },
+        '批注',
+        notesBadge > 0 ? h('span', { class: 'topbar-badge' }, String(notesBadge)) : null,
+      ),
       paneButton('chat', '对话'),
       h('span', { class: 'topbar-sep', 'aria-hidden': 'true' }),
       meta ? h('button', { class: 'ghost', 'data-act': 'search', disabled: !hostReady(), title: hostReady() ? '文内搜索（Ctrl+F）' : '重启桌面端后可用', onclick: openSearch }, '🔍') : null,
@@ -3589,13 +3904,15 @@ function renderEmpty() {
 function renderReader() {
   const sections = sectionsOf()
   const outlineOpen = state.layout.outlineOpen && sections.length > 0
+  const commentsOpen = state.layout.commentsOpen && commentsDrawerSupported()
   const children = []
   if (outlineOpen) children.push(renderOutline(sections), makeSplitter('outline'))
   children.push(renderTabBody())
+  if (commentsOpen) children.push(makeSplitter('comments'), renderCommentsDrawer())
   return h(
     'div',
     { class: 'content' },
-    h('div', { class: 'reader', style: { gridTemplateColumns: outlineColumns({ ...state.layout, outlineOpen }) } }, ...children),
+    h('div', { class: 'reader', style: { gridTemplateColumns: readerColumns(state.layout, { outlineOpen, commentsOpen }) } }, ...children),
     renderLogDrawer(),
   )
 }
@@ -3799,6 +4116,7 @@ function paintOutlineActive() {
   for (const item of items) item.classList.toggle('active', item.getAttribute('data-section') === state.sectionId)
   const active = document.querySelector('.outline-item.active')
   if (active) active.scrollIntoView({ block: 'nearest' })
+  refreshCommentsDrawer()
 }
 
 // ---------------------------------------------------------------- 对照视图
@@ -3827,6 +4145,7 @@ function renderCompare() {
   })
   for (const section of sections) {
     const titleKey = section.hash ? 't:' + String(section.hash).toLowerCase() : ''
+    const secNoteCount = (state.studyNotes || []).filter((n) => n && n.sectionId === section.id).length
     compare.append(
       h(
         'div',
@@ -3836,6 +4155,25 @@ function renderCompare() {
           { class: 'sec-title', id: 'sec-' + section.id, 'data-section': section.id, tabindex: '-1' },
           h('span', { class: 'sec-title-text' }, section.title),
           section.page ? h('small', { class: 'muted sec-page' }, 'p.' + section.page) : null,
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'sec-note-btn' + (secNoteCount > 0 ? ' has-notes' : ''),
+              'data-sec-note': section.id,
+              title: secNoteCount > 0 ? '查看或新建本节研读笔记（已有 ' + secNoteCount + ' 条）' : '在右侧批注栏为本节记笔记',
+              onclick: (e) => {
+                e.stopPropagation()
+                openCommentComposer({
+                  mode: 'section',
+                  sectionId: section.id,
+                  page: section.page || state.page || 1,
+                  title: section.title + ' · 研读笔记',
+                })
+              },
+            },
+            secNoteCount > 0 ? '✍ 节笔记 ' + secNoteCount : '＋ 节笔记',
+          ),
         ),
         titleKey ? h('div', { class: 'sec-title-zh', 'data-zh': titleKey }) : null,
       ),
@@ -4070,6 +4408,18 @@ function renderCaptionOrig(textValue) {
 
 const ANN_COLOR_HEX = { yellow: '#eab308', green: '#22c55e', blue: '#3b82f6', pink: '#ec4899', purple: '#a855f7', note: '#eab308' }
 const ANN_KIND_LABELS = { highlight: '高亮', underline: '下划线', bold: '加粗', comment: '批注', insert: '插入' }
+const STUDY_SCOPE_LABELS = { section: '章节笔记', page: '页面笔记', paper: '全篇笔记', selection: '选段笔记', figure: '图表笔记', formula: '公式笔记' }
+
+function isWholeParagraphComment(ann) {
+  return Boolean(
+    ann &&
+      ann.kind === 'comment' &&
+      Number(ann.startOffset || 0) === 0 &&
+      Number(ann.endOffset || 0) === 0 &&
+      !ann.prefix &&
+      !ann.suffix,
+  )
+}
 
 // 内容键仍供译文共用；批注只能绑定一个已确认的段落实例。
 function annotationParagraph(annotation) {
@@ -4254,10 +4604,12 @@ function buildAnnotationWrapper(activeAnns, children) {
 
 function applyParagraphAnnotations(container, anns) {
   if (!container || !Array.isArray(anns) || anns.length === 0) return
+  const inlineAnns = anns.filter((a) => !isWholeParagraphComment(a))
+  if (inlineAnns.length === 0) return
   const { units, fullText } = collectTextUnits(container)
-  if (!fullText && anns.every((a) => a.kind !== 'insert')) return
+  if (!fullText && inlineAnns.every((a) => a.kind !== 'insert')) return
 
-  const resolved = anns.map((ann) => {
+  const resolved = inlineAnns.map((ann) => {
     const span = resolveAnnotationSpan(ann, fullText)
     return { ann, start: span.start, end: span.end }
   })
@@ -4488,19 +4840,21 @@ function openAnnotationPopover(annOrDraft, rect = { left: 80, top: 120 }) {
 }
 
 async function mutateAnnotations(method, args, successMessage, failureMessage) {
-  if (!state.current) return
+  if (!state.current) return false
   const id = state.current.meta.id
   const seq = state.openSeq
   const stale = () => seq !== state.openSeq || state.current?.meta.id !== id
   try {
     // 已提交的修改仍写原论文；只有同一次打开才能应用回包或展示反馈。
     const value = await rpc(method, { ...args, id })
-    if (stale()) return
+    if (stale()) return false
     if (Array.isArray(value && value.annotations)) state.annotations = value.annotations
     toast(successMessage)
     render(true)
+    return true
   } catch (error) {
     if (!stale()) toast(failureMessage + '：' + error.message)
+    return false
   }
 }
 
@@ -4607,7 +4961,9 @@ function renderParaCollapseBar(collapseId, part, label, previewText) {
 }
 
 function renderParaTools(paragraph, key, textValue) {
-  const hasAnns = key ? annotationsFor(key, '', paragraph).length > 0 : false
+  const paraAnns = key ? annotationsFor(key, '', paragraph) : []
+  const hasAnns = paraAnns.length > 0
+  const paraCommentCount = paraAnns.filter((a) => a.kind === 'comment').length
   const collapseId = key || ('para-' + paragraph.id)
   const hasZh = Boolean(key && ((state.trans[key] && state.trans[key].zh) || state.streams.has(key)))
   const isAll = state.collapsed.all.has(collapseId)
@@ -4696,6 +5052,31 @@ function renderParaTools(paragraph, key, textValue) {
       },
       isAll ? '展开' : '折叠',
     ),
+    key
+      ? h(
+          'button',
+          {
+            type: 'button',
+            class: 'para-tool-btn' + (paraCommentCount > 0 ? ' has-comments' : ''),
+            'data-para-comment': key,
+            title: paraCommentCount > 0 ? '查看或新增本段批注（已有 ' + paraCommentCount + ' 条）' : '在右侧批注栏为本段写批注',
+            onclick: (e) => {
+              e.stopPropagation()
+              openCommentComposer({
+                mode: 'paragraph',
+                paragraphKey: key,
+                page: paragraph.page || state.page || 1,
+                sectionId: paragraph.section || state.sectionId || null,
+                blockId: paragraph.blockId || null,
+                quote: String(textValue || '').trim().slice(0, 140),
+                color: 'yellow',
+                text: '',
+              })
+            },
+          },
+          paraCommentCount > 0 ? '批注 ' + paraCommentCount : '批注',
+        )
+      : null,
     hasAnns
       ? h(
           'button',
@@ -4931,6 +5312,25 @@ function renderParagraph(paragraph) {
     para.append(zhWrap)
   }
   para.append(renderParaTools(paragraph, key, textValue))
+  const paraComments = key ? annotationsFor(key, '', paragraph).filter((a) => a.kind === 'comment') : []
+  if (paraComments.length > 0) {
+    para.append(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'para-comment-pill',
+          'data-para-comment-pill': key,
+          title: '点击在右侧批注栏查看或补充本段批注',
+          onclick: (e) => {
+            e.stopPropagation()
+            focusParagraphComments(paragraph, key, textValue, paraComments)
+          },
+        },
+        '✍ 批注 ' + paraComments.length,
+      ),
+    )
+  }
   const figures = key && state.figuresByKey ? state.figuresByKey[key] : null
   // 图挂在自己的图注段落上时，段落正文就是图注，图里不必再重复一遍
   const ownCaption = kind === 'caption'
@@ -5416,7 +5816,11 @@ function renderCropOverlay(meta, page, wrap) {
 }
 
 function renderPageBlock(meta, page) {
-  const wrap = h('div', { class: 'page-wrap' + (state.cropMode ? ' crop-mode' : ''), 'data-page': String(page) })
+  const wrap = h('div', {
+    class: 'page-wrap' + (state.cropMode ? ' crop-mode' : ''),
+    'data-page': String(page),
+    style: { width: Math.round(state.zoom * 100) + '%' },
+  })
   const image = h('img', { 'data-src': pageImageSrc(meta, page), alt: 'p.' + page, draggable: false })
   image.style.aspectRatio = pageRatio(page)
   image.addEventListener('load', () => {
@@ -5455,16 +5859,37 @@ function renderPageBlock(meta, page) {
   return wrap
 }
 
+// 短页居中，避免视口中线落到邻页。长页从页首开始。
+function alignPage(stage, page) {
+  const target = stage.querySelector('[data-page="' + page + '"]')
+  if (target) {
+    const rect = target.getBoundingClientRect()
+    const offset = rect.height < stage.clientHeight ? (stage.clientHeight - rect.height) / 2 : 0
+    stage.scrollTop += rect.top - stage.getBoundingClientRect().top - offset
+  }
+  state.pageScrollTop = stage.scrollTop
+}
+
 /** 只给视口附近的页发图片与透明文本层请求；同时用「中间那条线」判断当前在读第几页。 */
 function setupPageScroll(stage) {
-  if (!stage) return
   if (state.pageObserver) state.pageObserver.disconnect()
   if (state.pageSpy) state.pageSpy.disconnect()
-  if (typeof IntersectionObserver !== 'function') return
+  if (state.pageResize) state.pageResize.disconnect()
+  if (!stage || typeof IntersectionObserver !== 'function') {
+    state.pageObserver = state.pageSpy = state.pageResize = null
+    return
+  }
   const meta = state.current && state.current.meta
   const seq = state.openSeq
   let navigation = state.pageNavigation
   const current = () => seq === state.openSeq && state.current?.meta.id === meta?.id && state.tab === 'page' && document.querySelector('.page-scroll') === stage
+  // 首尾短页可能无法居中。保留完整可见的目标页，直到读者纵向滚动。
+  const anchor = stage.querySelector('.page-wrap[data-page="' + state.page + '"]')?.getBoundingClientRect()
+  const viewport = stage.getBoundingClientRect()
+  let anchoredTop = anchor && anchor.top >= viewport.top && anchor.bottom <= viewport.bottom ? stage.scrollTop : null
+  let width = stage.clientWidth
+  let height = stage.clientHeight
+  const resizing = () => typeof ResizeObserver === 'function' && (stage.clientWidth !== width || stage.clientHeight !== height)
   let lastVisiblePage = state.page
   const pageAtReadingLine = () => {
     const viewport = stage.getBoundingClientRect()
@@ -5497,6 +5922,7 @@ function setupPageScroll(stage) {
       if (label) label.textContent = '第 ' + page + ' 页'
       state.native.blockId = ''
       notifyReaderState()
+      refreshCommentsDrawer()
     }
     saveSessionSoon({ page })
   }
@@ -5522,6 +5948,7 @@ function setupPageScroll(stage) {
     (entries) => {
       // disconnect() 不撤回已经排队的通知；旧 DOM / 旧导航的通知没有写权限。
       if (!current() || state.pageSpy !== spy || navigation !== state.pageNavigation) return
+      if (anchoredTop !== null || resizing()) return
       for (const entry of entries) {
         if (!entry.isIntersecting) continue
         const page = Number(entry.target.getAttribute('data-page'))
@@ -5540,6 +5967,18 @@ function setupPageScroll(stage) {
   }
   state.pageObserver = loader
   state.pageSpy = spy
+  if (typeof ResizeObserver === 'function') {
+    state.pageResize = new ResizeObserver(() => {
+      if (!current() || state.pageSpy !== spy || !resizing()) return
+      width = stage.clientWidth
+      height = stage.clientHeight
+      if (!width || !height || navigation !== state.pageNavigation) return
+      // 适宽变化会重排所有前页。忽略重排产生的滚动，等读者再次纵向滚动才交还页码跟踪。
+      alignPage(stage, state.page)
+      anchoredTop = stage.scrollTop
+    })
+    state.pageResize.observe(stage)
+  }
   // 主动滚动可以取消尚未完成的页码加载，不等网络回包才交还控制权。
   for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
     stage.addEventListener(type, () => {
@@ -5556,6 +5995,10 @@ function setupPageScroll(stage) {
     () => {
       if (!current() || state.pageSpy !== spy) return
       state.pageScrollTop = stage.scrollTop
+      if (anchoredTop !== null && stage.scrollTop !== anchoredTop && !resizing()) {
+        anchoredTop = null
+        if (navigation === state.pageNavigation) commitPage(pageAtReadingLine())
+      }
       saveSessionSoon()
     },
     { passive: true },
@@ -5597,6 +6040,21 @@ function renderPagePane() {
       h('span', { class: 'sep' }),
       h('button', { onclick: runPageSearch, title: '全文检索（Ctrl+F）' }, '🔍 检索'),
       h('button', { onclick: () => explainPage() }, '讲解本页'),
+      h(
+        'button',
+        {
+          id: 'page-note-btn',
+          class: 'ghost',
+          title: '在右侧批注栏为当前页记 Markdown 笔记',
+          onclick: () =>
+            openCommentComposer({
+              mode: 'page',
+              page: state.page || 1,
+              title: '第 ' + (state.page || 1) + ' 页笔记',
+            }),
+        },
+        '✍ 本页笔记',
+      ),
       h(
         'button',
         {
@@ -5660,12 +6118,18 @@ function renderPagePane() {
     state.pendingPage = state.page
     render()
   }
-  function runPageSearch() {
+  async function runPageSearch() {
     if (hostReady()) {
       openSearch()
       return
     }
-    const query = window.prompt('全文检索关键词：')
+    const res = await openInputModal({
+      title: '全文检索',
+      fields: [{ name: 'query', label: '关键词', type: 'text', required: true, placeholder: '输入要在 PDF 中查找的关键词' }],
+      confirmText: '查找',
+      validate: (v) => (!String(v.query || '').trim() ? '请输入检索关键词' : ''),
+    })
+    const query = res && String(res.query || '').trim()
     if (!query) return
     rpc('pdf.search', { id: meta.id, query })
       .then((value) => {
@@ -5811,6 +6275,668 @@ function jumpToAnnotationTarget(ann) {
   toast('原文定位需复核，已返回保存时的页码')
 }
 
+function sectionTitleById(sectionId) {
+  if (!sectionId) return ''
+  const hit = sectionsOf().find((s) => s.id === sectionId)
+  return hit ? hit.title : ''
+}
+
+function openCommentComposer(draft = {}) {
+  if (!state.current) return
+  const mode = draft.mode || (state.tab === 'page' ? 'page' : 'section')
+  const scope = draft.scope || (mode === 'page' ? 'page' : mode === 'section' ? 'section' : '')
+  const page = Number(draft.page) || state.page || 1
+  const sectionId = draft.sectionId !== undefined ? draft.sectionId : mode === 'section' ? (state.sectionId || (sectionsOf()[0] && sectionsOf()[0].id) || null) : null
+  const defaultTitle =
+    draft.title !== undefined
+      ? draft.title
+      : mode === 'page'
+        ? '第 ' + page + ' 页笔记'
+        : mode === 'section'
+          ? (sectionTitleById(sectionId) || '§' + page) + ' · 研读笔记'
+          : ''
+  state.commentsPanel = {
+    filter: (state.commentsPanel && state.commentsPanel.filter) || 'current',
+    focusId: draft.id || '',
+    composer: {
+      mode,
+      scope,
+      id: draft.id || '',
+      paragraphKey: draft.paragraphKey || '',
+      target: draft.target || 'orig',
+      kind: draft.kind || 'comment',
+      startOffset: Number(draft.startOffset || 0),
+      endOffset: Number(draft.endOffset || 0),
+      prefix: draft.prefix || '',
+      suffix: draft.suffix || '',
+      sectionId,
+      page,
+      blockId: draft.blockId || null,
+      title: defaultTitle,
+      quote: draft.quote || '',
+      color: draft.color || 'yellow',
+      text: draft.text || '',
+    },
+  }
+  if (!state.layout.commentsOpen) {
+    state.layout.commentsOpen = true
+    saveLayout()
+  }
+  render(true)
+  setTimeout(() => {
+    const field = document.querySelector('.comments-composer textarea, .comments-composer input')
+    field?.focus?.()
+  }, 0)
+}
+
+function focusParagraphComments(paragraph, key, textValue, paraComments) {
+  if (!state.current) return
+  const firstId = Array.isArray(paraComments) && paraComments[0] ? paraComments[0].id : ''
+  if (paragraph && paragraph.section) state.sectionId = paragraph.section
+  if (paragraph && paragraph.page) state.page = paragraph.page
+  state.commentsPanel = {
+    filter: (state.commentsPanel && state.commentsPanel.filter) || 'current',
+    focusId: firstId,
+    composer: null,
+  }
+  if (firstId && !filterDrawerItems(collectDrawerItems()).some((item) => item.id === firstId)) {
+    state.commentsPanel.filter = 'all'
+  }
+  if (!state.layout.commentsOpen) {
+    state.layout.commentsOpen = true
+    saveLayout()
+  }
+  render(true)
+  if (firstId) {
+    setTimeout(() => {
+      const card = document.querySelector('.comment-card[data-comment-id="' + firstId + '"]')
+      card?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+    }, 0)
+  } else {
+    openCommentComposer({
+      mode: 'paragraph',
+      paragraphKey: key,
+      page: paragraph.page || state.page || 1,
+      sectionId: paragraph.section || state.sectionId || null,
+      blockId: paragraph.blockId || null,
+      quote: String(textValue || '').trim().slice(0, 140),
+    })
+  }
+}
+
+function collectDrawerItems() {
+  const items = []
+  const anns = Array.isArray(state.annotations) ? state.annotations : []
+  for (const ann of anns) {
+    if (!ann) continue
+    const para = annotationParagraph(ann)
+    items.push({
+      type: 'annotation',
+      id: ann.id || '',
+      page: Number(ann.page || (para && para.page) || 1),
+      sectionId: ann.sectionId || (para && para.section) || null,
+      createdAt: ann.createdAt || ann.updatedAt || '',
+      ann,
+    })
+  }
+  const studyNotes = Array.isArray(state.studyNotes) ? state.studyNotes : []
+  for (const sn of studyNotes) {
+    if (!sn) continue
+    items.push({
+      type: 'studyNote',
+      id: sn.id || '',
+      page: Number(sn.page || 1),
+      sectionId: sn.sectionId || null,
+      scope: sn.scope || 'section',
+      createdAt: sn.createdAt || sn.updatedAt || '',
+      sn,
+    })
+  }
+  const highlights = (state.current && state.current.notes && state.current.notes.highlights) || []
+  for (let index = 0; index < highlights.length; index += 1) {
+    const hl = highlights[index]
+    if (!hl) continue
+    items.push({
+      type: 'highlight',
+      id: 'hl-' + index,
+      index,
+      page: Number(hl.page || 1),
+      sectionId: null,
+      createdAt: hl.at || '',
+      hl,
+    })
+  }
+  items.sort((a, b) => (a.page - b.page) || String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
+  return items
+}
+
+function filterDrawerItems(items) {
+  const filter = (state.commentsPanel && state.commentsPanel.filter) || 'current'
+  if (filter === 'all') return items
+  const curPage = Number(state.page || 1)
+  if (state.tab === 'page') {
+    return items.filter((item) => item.page === curPage)
+  }
+  const activeSection = state.sectionId || (sectionsOf()[0] && sectionsOf()[0].id) || null
+  if (!activeSection) {
+    return items.filter((item) => item.page === curPage)
+  }
+  const sectionPages = new Set()
+  const secObj = sectionsOf().find((s) => s.id === activeSection)
+  if (secObj && Number(secObj.page) > 0) sectionPages.add(Number(secObj.page))
+  for (const p of (state.doc && state.doc.paragraphs) || []) {
+    if (p && p.section === activeSection && Number(p.page) > 0) sectionPages.add(Number(p.page))
+  }
+  if (sectionPages.size === 0) sectionPages.add(curPage)
+  return items.filter((item) => {
+    if (item.sectionId) return item.sectionId === activeSection
+    if (item.type === 'studyNote' && item.scope === 'paper') return false
+    return sectionPages.has(item.page)
+  })
+}
+
+function jumpToDrawerItem(item) {
+  if (!item) return
+  if (item.type === 'annotation') {
+    jumpToAnnotationTarget(item.ann)
+    return
+  }
+  if (item.type === 'studyNote') {
+    const sn = item.sn
+    if (sn.scope === 'page' || !sn.sectionId) {
+      jumpToPage(sn.page || 1)
+      setTimeout(() => {
+        const wrap = document.querySelector('.page-wrap[data-page="' + (sn.page || 1) + '"]')
+        if (wrap) {
+          wrap.classList.add('flash')
+          setTimeout(() => wrap.classList.remove('flash'), 1400)
+        }
+      }, 60)
+      return
+    }
+    state.tab = 'compare'
+    state.sectionId = sn.sectionId
+    render(true)
+    const secEl = document.getElementById('sec-' + sn.sectionId)
+    if (secEl) {
+      secEl.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      secEl.classList.add('flash')
+      setTimeout(() => secEl.classList.remove('flash'), 1600)
+      return
+    }
+    jumpToPage(sn.page || 1)
+    return
+  }
+  if (item.type === 'highlight') {
+    const page = item.hl.page || 1
+    jumpToPage(page)
+    setTimeout(() => {
+      const wrap = document.querySelector('.page-wrap[data-page="' + page + '"]')
+      if (wrap) {
+        wrap.classList.add('flash')
+        setTimeout(() => wrap.classList.remove('flash'), 1400)
+      }
+    }, 60)
+  }
+}
+
+function refreshCommentsDrawer() {
+  if (!state.current || !state.layout.commentsOpen || !commentsDrawerSupported()) return
+  if (state.commentsPanel && state.commentsPanel.composer) return
+  if ((state.commentsPanel && state.commentsPanel.filter) !== 'current') return
+  const existing = document.querySelector('.comments-drawer')
+  if (!existing || !existing.parentElement) return
+  const next = renderCommentsDrawer()
+  existing.parentElement.insertBefore(next, existing)
+  existing.remove()
+}
+
+function renderCommentsComposer() {
+  const c = state.commentsPanel && state.commentsPanel.composer
+  if (!c) return null
+  const isPara = c.mode === 'paragraph'
+  const noteScope = c.scope || (c.mode === 'page' ? 'page' : 'section')
+  const secTitle = c.sectionId ? sectionTitleById(c.sectionId) : ''
+  const scopeTitle = STUDY_SCOPE_LABELS[noteScope] || '研读笔记'
+  const targetLabel = isPara
+    ? (c.id ? '编辑批注' : '段落批注') + ' · p.' + (c.page || 1)
+    : noteScope === 'page'
+      ? (c.id ? '编辑' : '') + scopeTitle + ' · 第 ' + (c.page || state.page || 1) + ' 页'
+      : noteScope === 'paper'
+        ? (c.id ? '编辑' : '') + scopeTitle
+        : (c.id ? '编辑' : '') + scopeTitle + (secTitle ? ' · ' + secTitle : ' · p.' + (c.page || 1))
+
+  const cancel = () => {
+    state.commentsPanel = { ...state.commentsPanel, composer: null }
+    render(true)
+  }
+
+  const save = async () => {
+    if (!state.current) return
+    const id = state.current.meta.id
+    const seq = state.openSeq
+    const text = String(c.text || '').trim()
+    if (isPara) {
+      if (!text) {
+        toast('请输入批注内容')
+        return
+      }
+      const payload = {
+        ...(c.id ? { id: c.id } : {}),
+        paragraphKey: c.paragraphKey,
+        target: c.target || 'orig',
+        kind: c.kind || 'comment',
+        color: c.color || 'yellow',
+        startOffset: Number(c.startOffset || 0),
+        endOffset: Number(c.endOffset || 0),
+        quote: c.quote || '',
+        prefix: c.prefix || '',
+        suffix: c.suffix || '',
+        note: text,
+        page: c.page || state.page || 1,
+        sectionId: c.sectionId || null,
+        blockId: c.blockId || null,
+      }
+      const ok = await saveRichAnnotation(payload)
+      if (ok && seq === state.openSeq && state.current?.meta.id === id) {
+        state.commentsPanel = { ...state.commentsPanel, composer: null }
+        render(true)
+      }
+      return
+    }
+    const title = String(c.title || '').trim() || (noteScope === 'page' ? '第 ' + (c.page || 1) + ' 页笔记' : '研读笔记')
+    if (!text) {
+      toast('请输入笔记正文')
+      return
+    }
+    try {
+      const res = await rpc('studyNotes.save', {
+        id,
+        note: {
+          ...(c.id ? { id: c.id } : {}),
+          title,
+          scope: noteScope,
+          sectionId: noteScope === 'page' || noteScope === 'paper' ? null : (c.sectionId || null),
+          page: c.page || state.page || 1,
+          blockId: c.blockId || null,
+          anchorQuote: c.quote || '',
+          markdown: text,
+        },
+      })
+      if (seq !== state.openSeq || state.current?.meta.id !== id) return
+      state.studyNotes = res.studyNotes || []
+      state.commentsPanel = { ...state.commentsPanel, composer: null }
+      toast('已保存研读笔记')
+      render(true)
+    } catch (error) {
+      if (seq === state.openSeq) toast('保存失败：' + error.message)
+    }
+  }
+
+  const onKey = (event) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault?.()
+      void save()
+    } else if (event.key === 'Escape') {
+      event.preventDefault?.()
+      cancel()
+    }
+  }
+
+  return h(
+    'div',
+    { class: 'comments-composer', 'data-composer-mode': c.mode },
+    h(
+      'div',
+      { class: 'comments-composer-head' },
+      h('span', { class: 'comments-composer-target', title: targetLabel }, targetLabel),
+      h('span', { class: 'spacer' }),
+      h('button', { type: 'button', class: 'ghost', title: '取消编辑（Esc）', onclick: cancel }, '✕'),
+    ),
+    c.quote ? h('div', { class: 'comments-composer-quote' }, c.quote) : null,
+    isPara
+      ? h(
+          'div',
+          { class: 'comments-composer-colors' },
+          ['yellow', 'blue', 'green', 'pink'].map((color) =>
+            h('button', {
+              type: 'button',
+              class: 'floating-dot c-' + color + (c.color === color ? ' active' : ''),
+              title: '颜色：' + color,
+              onclick: () => {
+                c.color = color
+                render(true)
+              },
+            }),
+          ),
+        )
+      : h('input', {
+          type: 'text',
+          'data-composer-field': 'title',
+          placeholder: '笔记标题',
+          value: c.title || '',
+          oninput: (e) => {
+            c.title = e.target.value
+          },
+          onkeydown: onKey,
+        }),
+    h('textarea', {
+      'data-composer-field': 'text',
+      rows: isPara ? 3 : 4,
+      placeholder: isPara ? '输入段落批注内容…（Ctrl+Enter 快速保存）' : '支持 Markdown 笔记内容…（Ctrl+Enter 快速保存）',
+      value: c.text || '',
+      oninput: (e) => {
+        c.text = e.target.value
+      },
+      onkeydown: onKey,
+    }),
+    h(
+      'div',
+      { class: 'comments-composer-actions' },
+      h('span', { class: 'comments-composer-hint' }, 'Ctrl+Enter 保存 · Esc 取消'),
+      h('span', { class: 'spacer' }),
+      h('button', { type: 'button', class: 'ghost', onclick: cancel }, '取消'),
+      h('button', { type: 'button', class: 'primary', 'data-composer-save': '1', onclick: save }, '保存'),
+    ),
+  )
+}
+
+function renderCommentsDrawer() {
+  const allItems = collectDrawerItems()
+  const visibleItems = filterDrawerItems(allItems)
+  const filter = (state.commentsPanel && state.commentsPanel.filter) || 'current'
+  const focusId = (state.commentsPanel && state.commentsPanel.focusId) || ''
+  const isPage = state.tab === 'page'
+
+  const openQuickNote = () => {
+    if (isPage) {
+      openCommentComposer({
+        mode: 'page',
+        page: state.page || 1,
+        title: '第 ' + (state.page || 1) + ' 页笔记',
+      })
+    } else {
+      const secId = state.sectionId || (sectionsOf()[0] && sectionsOf()[0].id) || null
+      const secObj = secId ? sectionsOf().find((s) => s.id === secId) : null
+      openCommentComposer({
+        mode: 'section',
+        sectionId: secId,
+        page: (secObj && secObj.page) || state.page || 1,
+        title: (secObj ? secObj.title : '§' + (state.page || 1)) + ' · 研读笔记',
+      })
+    }
+  }
+
+  const cards = visibleItems.map((item) => {
+    if (item.type === 'annotation') {
+      const ann = item.ann
+      const wholePara = isWholeParagraphComment(ann)
+      const badgeText = wholePara ? '段落批注' : ANN_KIND_LABELS[ann.kind] || '标注'
+      const locText = 'p.' + item.page + (ann.target === 'zh' ? ' · 译文' : '')
+      return h(
+        'div',
+        {
+          class: 'comment-card c-' + (ann.color || 'yellow') + (focusId === ann.id ? ' is-focused' : ''),
+          'data-comment-id': ann.id,
+          'data-comment-type': 'annotation',
+        },
+        h(
+          'div',
+          { class: 'comment-card-head', title: '点击定位到对应段落', onclick: () => jumpToDrawerItem(item) },
+          h('span', { class: 'comment-card-badge' }, badgeText),
+          h('span', { class: 'comment-card-loc' }, locText),
+        ),
+        ann.quote ? h('div', { class: 'comment-card-quote', onclick: () => jumpToDrawerItem(item) }, ann.quote) : null,
+        ann.note ? h('div', { class: 'comment-card-body' }, ann.note) : null,
+        h(
+          'div',
+          { class: 'comment-card-actions' },
+          h('button', { type: 'button', class: 'ghost', onclick: (e) => { e.stopPropagation(); jumpToDrawerItem(item) } }, '定位'),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'ghost',
+              onclick: (e) => {
+                e.stopPropagation()
+                openCommentComposer({
+                  mode: 'paragraph',
+                  id: ann.id,
+                  paragraphKey: ann.paragraphKey,
+                  target: ann.target || 'orig',
+                  kind: ann.kind || 'comment',
+                  startOffset: Number(ann.startOffset || 0),
+                  endOffset: Number(ann.endOffset || 0),
+                  prefix: ann.prefix || '',
+                  suffix: ann.suffix || '',
+                  page: ann.page || item.page,
+                  sectionId: ann.sectionId || item.sectionId || null,
+                  blockId: ann.blockId || null,
+                  quote: ann.quote || '',
+                  color: ann.color || 'yellow',
+                  text: ann.note || '',
+                })
+              },
+            },
+            '编辑',
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'ghost danger-subtle',
+              onclick: (e) => {
+                e.stopPropagation()
+                deleteAnnotationById(ann.id)
+              },
+            },
+            '删除',
+          ),
+        ),
+      )
+    }
+    if (item.type === 'studyNote') {
+      const sn = item.sn
+      const scopeLabel = STUDY_SCOPE_LABELS[sn.scope] || '研读笔记'
+      const secTitle = sn.sectionId ? sectionTitleById(sn.sectionId) : ''
+      const locText = sn.scope === 'page' ? '第 ' + item.page + ' 页' : secTitle ? 'p.' + item.page + ' · ' + secTitle : 'p.' + item.page
+      return h(
+        'div',
+        {
+          class: 'comment-card' + (focusId === sn.id ? ' is-focused' : ''),
+          'data-comment-id': sn.id,
+          'data-comment-type': 'studyNote',
+        },
+        h(
+          'div',
+          { class: 'comment-card-head', title: '点击定位到对应位置', onclick: () => jumpToDrawerItem(item) },
+          h('span', { class: 'comment-card-badge' }, scopeLabel),
+          h('span', { class: 'comment-card-loc', title: locText }, locText),
+        ),
+        sn.title ? h('div', { class: 'comment-card-title' }, sn.title) : null,
+        sn.anchorQuote ? h('div', { class: 'comment-card-quote', onclick: () => jumpToDrawerItem(item) }, sn.anchorQuote) : null,
+        h('div', {
+          class: 'comment-card-body markdown',
+          html: renderMarkdown(sn.markdown || ''),
+          onclick: handleStudyNoteLinkClick,
+        }),
+        h(
+          'div',
+          { class: 'comment-card-actions' },
+          h('button', { type: 'button', class: 'ghost', onclick: (e) => { e.stopPropagation(); jumpToDrawerItem(item) } }, '定位'),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'ghost',
+              onclick: (e) => {
+                e.stopPropagation()
+                openCommentComposer({
+                  mode: sn.scope === 'page' ? 'page' : 'section',
+                  scope: sn.scope || 'section',
+                  id: sn.id,
+                  sectionId: sn.sectionId || null,
+                  page: sn.page || item.page,
+                  blockId: sn.blockId || null,
+                  title: sn.title || '',
+                  quote: sn.anchorQuote || '',
+                  text: sn.markdown || '',
+                })
+              },
+            },
+            '编辑',
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'ghost danger-subtle',
+              onclick: async (e) => {
+                e.stopPropagation()
+                if (!state.current) return
+                const paperId = state.current.meta.id
+                const seq = state.openSeq
+                try {
+                  const res = await rpc('studyNotes.delete', { id: paperId, ids: [sn.id] })
+                  if (seq !== state.openSeq || state.current?.meta.id !== paperId) return
+                  state.studyNotes = res.studyNotes || []
+                  toast('已删除笔记')
+                  render(true)
+                } catch (error) {
+                  if (seq === state.openSeq) toast('删除失败：' + error.message)
+                }
+              },
+            },
+            '删除',
+          ),
+        ),
+      )
+    }
+    const hl = item.hl
+    const highlights = (state.current && state.current.notes && state.current.notes.highlights) || []
+    return h(
+      'div',
+      {
+        class: 'comment-card c-' + (hl.color || 'yellow'),
+        'data-comment-id': item.id,
+        'data-comment-type': 'highlight',
+      },
+      h(
+        'div',
+        { class: 'comment-card-head', title: '点击跳回原文第 ' + item.page + ' 页', onclick: () => jumpToDrawerItem(item) },
+        h('span', { class: 'comment-card-badge' }, 'PDF 高亮'),
+        h('span', { class: 'comment-card-loc' }, '第 ' + item.page + ' 页'),
+      ),
+      hl.text ? h('div', { class: 'comment-card-quote', onclick: () => jumpToDrawerItem(item) }, hl.text) : null,
+      hl.note ? h('div', { class: 'comment-card-body' }, hl.note) : null,
+      h(
+        'div',
+        { class: 'comment-card-actions' },
+        h('button', { type: 'button', class: 'ghost', onclick: (e) => { e.stopPropagation(); jumpToDrawerItem(item) } }, '定位'),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'ghost',
+            onclick: async (e) => {
+              e.stopPropagation()
+              const res = await openInputModal({
+                title: '编辑高亮备注',
+                description: hl.text ? '摘录：' + String(hl.text).slice(0, 140) : '',
+                fields: [{ name: 'note', label: '备注（可留空）', type: 'textarea', rows: 3, value: hl.note || '' }],
+                confirmText: '保存',
+              })
+              if (!res) return
+              const next = highlights.map((row, idx) => (idx === item.index ? { ...row, note: String(res.note || '').trim() } : row))
+              if (await saveNotes(next)) toast('已更新高亮备注')
+            },
+          },
+          '编辑',
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'ghost danger-subtle',
+            onclick: (e) => {
+              e.stopPropagation()
+              saveNotes(highlights.filter((_, idx) => idx !== item.index))
+            },
+          },
+          '删除',
+        ),
+      ),
+    )
+  })
+
+  return h(
+    'aside',
+    { class: 'comments-drawer', 'aria-label': '批注与笔记' },
+    h(
+      'div',
+      { class: 'comments-head' },
+      h(
+        'div',
+        { class: 'comments-head-row' },
+        h('span', { class: 'comments-title' }, '批注与笔记 (' + allItems.length + ')'),
+        h('span', { class: 'spacer' }),
+        h('button', { type: 'button', class: 'ghost', 'data-comments-new': '1', title: isPage ? '为当前页新建笔记' : '为当前章节新建笔记', onclick: openQuickNote }, '＋ 记笔记'),
+        h('button', { type: 'button', class: 'ghost', 'data-comments-close': '1', title: '收起批注栏', onclick: () => closePane('comments') }, '收起'),
+      ),
+      h(
+        'div',
+        { class: 'comments-head-row' },
+        h(
+          'div',
+          { class: 'comments-filter', role: 'group', 'aria-label': '批注筛选' },
+          h(
+            'button',
+            {
+              type: 'button',
+              class: filter === 'current' ? 'active' : '',
+              'data-comments-filter': 'current',
+              onclick: () => {
+                state.commentsPanel = { ...state.commentsPanel, filter: 'current' }
+                render(true)
+              },
+            },
+            isPage ? '当前页' : '当前节',
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: filter === 'all' ? 'active' : '',
+              'data-comments-filter': 'all',
+              onclick: () => {
+                state.commentsPanel = { ...state.commentsPanel, filter: 'all' }
+                render(true)
+              },
+            },
+            '全篇',
+          ),
+        ),
+        h('span', { class: 'spacer' }),
+        h('span', { class: 'muted', style: { fontSize: '11px' } }, '显示 ' + visibleItems.length + ' 条'),
+      ),
+    ),
+    renderCommentsComposer(),
+    h(
+      'div',
+      { class: 'comments-list' },
+      cards.length > 0
+        ? cards
+        : h(
+            'div',
+            { class: 'comments-empty' },
+            filter === 'current' && allItems.length > 0
+              ? '当前' + (isPage ? '页' : '章节') + '暂无批注或笔记，可点上方「全篇」查看全部 ' + allItems.length + ' 条，或点「＋ 记笔记」记录想法。'
+              : '还没有批注或笔记。点段落悬浮条「批注」、章节旁「＋ 节笔记」或上方「＋ 记笔记」即可随读随记。',
+          ),
+    ),
+  )
+}
+
 function renderNotesPane() {
   const notes = state.current.notes || { highlights: [] }
   const highlights = notes.highlights || []
@@ -5863,16 +6989,40 @@ function renderNotesPane() {
         {
           class: 'ghost',
           onclick: async () => {
-            const title = window.prompt('研读笔记标题：', '§' + (state.page || 1) + ' 研读总结')
-            if (!title) return
-            const md = window.prompt('笔记正文（支持 Markdown）：', '')
-            if (!md || !md.trim()) return
+            const res = await openInputModal({
+              title: '新建研读笔记',
+              fields: [
+                { name: 'title', label: '笔记标题', type: 'text', required: true, value: '§' + (state.page || 1) + ' 研读总结' },
+                {
+                  name: 'scope',
+                  label: '归属范围',
+                  type: 'select',
+                  value: 'section',
+                  options: [
+                    { value: 'section', label: '章节笔记（当前节）' },
+                    { value: 'page', label: '页面笔记（第 ' + (state.page || 1) + ' 页）' },
+                    { value: 'paper', label: '全篇笔记' },
+                  ],
+                },
+                { name: 'markdown', label: '笔记正文（支持 Markdown）', type: 'textarea', required: true, rows: 6, placeholder: '输入要点、推导、疑问或总结…（Ctrl+Enter 快速保存）' },
+              ],
+              confirmText: '保存笔记',
+              validate: (v) => (!String(v.title || '').trim() ? '请输入笔记标题' : !String(v.markdown || '').trim() ? '请输入笔记正文' : ''),
+            })
+            if (!res) return
             try {
-              const res = await rpc('studyNotes.save', {
+              const scope = res.scope || 'section'
+              const saved = await rpc('studyNotes.save', {
                 id: state.current.meta.id,
-                note: { title: title.trim(), page: state.page || 1, sectionId: state.sectionId || null, scope: 'section', markdown: md.trim() },
+                note: {
+                  title: String(res.title || '').trim(),
+                  page: state.page || 1,
+                  sectionId: scope === 'section' ? (state.sectionId || null) : null,
+                  scope,
+                  markdown: String(res.markdown || '').trim(),
+                },
               })
-              state.studyNotes = res.studyNotes || []
+              state.studyNotes = saved.studyNotes || []
               toast('已保存研读笔记')
               render()
             } catch (error) {
@@ -5896,8 +7046,8 @@ function renderNotesPane() {
           'div',
           { class: 'study-note-head' },
           h('span', { class: 'study-note-title' }, sn.title || '研读笔记'),
-          h('span', { class: 'badge' }, sn.scope || 'section'),
-          h('span', { class: 'muted' }, 'p.' + (sn.page || 1)),
+          h('span', { class: 'badge' }, STUDY_SCOPE_LABELS[sn.scope] || sn.scope || 'section'),
+          h('span', { class: 'muted' }, sn.scope === 'page' ? '第 ' + (sn.page || 1) + ' 页' : 'p.' + (sn.page || 1)),
           h('span', { class: 'spacer' }),
           h('button', { class: 'ghost', onclick: () => jumpToPage(sn.page || 1) }, '跳回 p.' + (sn.page || 1)),
           h(
@@ -7233,13 +8383,15 @@ function openSettings() {
       ...(state.aiConfig && state.aiConfig.target ? { target: state.aiConfig.target } : {}),
       ...(state.aiConfig && state.aiConfig.batchMode ? { batchMode: state.aiConfig.batchMode } : {}),
     }
+    const saveSeq = state.configSaveSeq
     Promise.all([
       rpc('settings.get'),
       rpc('search.topics').catch(() => ({ domains: FALLBACK_ARXIV_DOMAINS, topics: FALLBACK_TOPIC_PRESETS })),
     ])
       .then(([value, topicData]) => {
-        state.settings = value
-        const cfg = (value && value.config) || {}
+        if (!state.showSettings) return
+        const cfg = (saveSeq === state.configSaveSeq ? value?.config : state.fullConfig) || {}
+        state.settings = { ...value, config: cfg }
         state.fullConfig = cfg
         if (cfg.prompts && !state.promptsDirty && !state.promptsData.loaded) {
           state.promptsData.config = cfg.prompts
@@ -8287,6 +9439,7 @@ function renderSettings() {
             }
             try {
               const saved = await rpc('settings.set', { patch })
+              state.configSaveSeq += 1
               if (saved && saved.config) state.fullConfig = saved.config
             } catch (error) {
               toast('设置保存失败：' + error.message)
@@ -8472,34 +9625,26 @@ function renderBrowseHistory() {
 }
 
 async function quickSubscribeArxivTarget(label, domainId, categoryCode) {
+  const before = state.fullConfig
   try {
-    const settingsRes = await rpc('settings.get')
-    const cfg = (settingsRes && settingsRes.config) || {}
-    const items = Array.isArray(cfg.topics && cfg.topics.items) ? cfg.topics.items.map((it) => ({ ...it })) : buildDefaultTopicItems(cfg.topics && cfg.topics.subscribed)
-    const cats = categoryCode ? [categoryCode] : (FALLBACK_ARXIV_DOMAINS.find((d) => d.id === domainId)?.categories || []).map((c) => c.code)
-    const existed = items.find((it) => Array.isArray(it.categories) && it.categories.length === cats.length && it.categories.every((c) => cats.includes(c)))
-    if (existed) {
-      existed.enabled = true
-    } else {
-      items.unshift({
-        id: 'sub-' + (categoryCode || domainId).replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase(),
-        label,
-        domain: domainId || 'custom',
-        categories: cats,
-        keywords: [],
-        enabled: true,
-      })
-    }
     const saved = await rpc('settings.set', {
-      patch: {
-        topics: {
-          items,
-          custom: (cfg.topics && cfg.topics.custom) || [],
-          feedSource: (cfg.topics && cfg.topics.feedSource) || 'arxiv',
-        },
-      },
+      patch: { topics: { quickSubscribe: { domainId, category: categoryCode } } },
     })
-    if (saved && saved.config) state.fullConfig = saved.config
+    if (!saved?.quickSubscribed) throw new Error('当前宿主未确认快捷订阅，请重启后重试')
+    // 提交顺序和响应顺序可能相反。交叠时从配置队列重新读取，避免旧响应覆盖新方向。
+    const seq = ++state.configSaveSeq
+    if (before === state.fullConfig) state.fullConfig = saved.config
+    else {
+      try {
+        const latest = await rpc('settings.get')
+        if (seq !== state.configSaveSeq) return
+        state.fullConfig = latest.config
+      } catch (error) {
+        if (seq !== state.configSaveSeq) return
+        toast('订阅已保存，刷新设置失败：' + error.message)
+        return
+      }
+    }
     toast('已加入我的订阅方向：' + label)
     render()
   } catch (error) {
@@ -8826,10 +9971,49 @@ function comparePicked() {
 // ---------------------------------------------------------------- 导入（保留）
 
 async function importByPath() {
-  const value = window.prompt('输入 PDF 的绝对路径：\n（示例：G:\\笔记\\LLM知识体系论文\\高效微调\\Prompt Tuning.pdf）')
-  if (!value) return
+  const res = await openInputModal({
+    title: '按本地路径导入 PDF',
+    description: '可直接粘贴 Windows「复制文件地址」带引号的绝对路径，系统会自动去除首尾引号。',
+    fields: [
+      {
+        name: 'path',
+        label: 'PDF 绝对路径',
+        type: 'text',
+        required: true,
+        normalize: normalizeUserPath,
+        placeholder: '例如：G:\\笔记\\LLM知识体系论文\\Prompt Tuning.pdf',
+      },
+      {
+        name: 'topic',
+        label: '归属分类（可选）',
+        type: 'text',
+        placeholder: '留空则归入未分类',
+        datalist: existingTopicNames(),
+      },
+      {
+        name: 'storage',
+        label: '存储方式',
+        type: 'select',
+        value: '',
+        options: [
+          { value: '', label: '默认链接（原路径引用，不占额外空间）' },
+          { value: 'copy', label: '复制到文库（保存独立副本）' },
+        ],
+      },
+    ],
+    confirmText: '导入 PDF',
+    validate: (v) => {
+      if (!v.path) return '请输入 PDF 文件的绝对路径'
+      if (!/\.pdf$/i.test(v.path)) return '请输入以 .pdf 结尾的 PDF 文件路径'
+      return ''
+    },
+  })
+  if (!res) return
   try {
-    const result = await rpc('library.importPath', { path: value.trim() })
+    const payload = { path: res.path }
+    if (res.topic && String(res.topic).trim()) payload.topic = String(res.topic).trim()
+    if (res.storage) payload.storage = res.storage
+    const result = await rpc('library.importPath', payload)
     toast(result.existed ? '这篇已经在库里：' + result.meta.title : '已入库：' + result.meta.title)
     await loadLibrary()
     openPaper(result.meta.id)
@@ -8859,11 +10043,52 @@ function uploadPdf() {
 }
 
 async function importFromDir() {
-  const dir = window.prompt('输入本地论文文件夹的绝对路径（子目录最多扫描 4 层，每次最多 500 份 PDF；以文件夹名作分组，未扫描范围会在结果中说明）：')
-  if (!dir || !dir.trim()) return
+  const res = await openInputModal({
+    title: '批量导入本地目录',
+    description: '扫描文件夹内的本地 PDF，默认按子目录名分组；未扫描范围会在结果中说明。',
+    fields: [
+      {
+        name: 'dir',
+        label: '文件夹绝对路径',
+        type: 'text',
+        required: true,
+        normalize: normalizeUserPath,
+        placeholder: '例如：G:\\笔记\\LLM知识体系论文',
+      },
+      {
+        name: 'recursive',
+        label: '扫描子目录（最多 4 层 / 500 份 PDF）',
+        type: 'checkbox',
+        value: true,
+      },
+      {
+        name: 'topic',
+        label: '默认分类（可选）',
+        type: 'text',
+        placeholder: '留空则按子目录名分组',
+        datalist: existingTopicNames(),
+      },
+      {
+        name: 'storage',
+        label: '存储方式',
+        type: 'select',
+        value: '',
+        options: [
+          { value: '', label: '默认链接（原路径引用）' },
+          { value: 'copy', label: '复制到文库（保存独立副本）' },
+        ],
+      },
+    ],
+    confirmText: '开始导入',
+    validate: (v) => (!v.dir ? '请输入文件夹的绝对路径' : ''),
+  })
+  if (!res) return
   toast('正在批量扫描目录导入 PDF…')
   try {
-    const value = await rpc('library.importDir', { dir: dir.trim(), recursive: true })
+    const payload = { dir: res.dir, recursive: Boolean(res.recursive) }
+    if (res.topic && String(res.topic).trim()) payload.topic = String(res.topic).trim()
+    if (res.storage) payload.storage = res.storage
+    const value = await rpc('library.importDir', payload)
     const summary = '扫描 ' + value.scanned + ' 份 PDF，新入库 ' + value.imported.length + ' 篇，跳过 ' + value.skipped.length + ' 篇'
     const incomplete = value.scan && !value.scan.complete
     state.importDirReport = incomplete ? { scan: value.scan, summary } : null
@@ -9196,7 +10421,14 @@ async function translateSelectionCard(text, fallbackHost = null, extra = {}) {
 async function addHighlight(text, capturedPageRects = null) {
   const liveRects = capturedPageRects || capturePageSelectionRects() || selectionMemory.pageRects
   if (liveRects?.error) { toast(liveRects.error); return }
-  const note = window.prompt('给这段高亮加个备注（可留空）：') || ''
+  const res = await openInputModal({
+    title: '添加高亮备注',
+    description: text ? '摘录：' + String(text).slice(0, 140) + (String(text).length > 140 ? '…' : '') : '',
+    fields: [{ name: 'note', label: '备注（可留空）', type: 'textarea', rows: 3, placeholder: '给这段高亮加个备注，或直接留空保存…' }],
+    confirmText: '保存高亮',
+  })
+  if (!res) return
+  const note = String(res.note || '').trim()
   const notes = state.current.notes || { highlights: [] }
   let page = state.page
   let rects = []
@@ -10543,8 +11775,14 @@ async function switchConversation(id) {
 async function renameConversation() {
   const conv = activeConv()
   if (!conv) return
-  const title = window.prompt('对话标题', conv.title || '新对话')
-  if (title === null) return
+  const res = await openInputModal({
+    title: '重命名对话',
+    fields: [{ name: 'title', label: '对话标题', type: 'text', required: true, value: conv.title || '新对话', placeholder: '输入新的对话标题' }],
+    confirmText: '保存',
+    validate: (v) => (!String(v.title || '').trim() ? '请输入对话标题' : ''),
+  })
+  if (!res) return
+  const title = String(res.title || '')
   state.convMenu = false
   try {
     await rpc('conv.update', { id: conv.id, title })
@@ -12697,9 +13935,11 @@ async function bootInner() {
         side: clampNumber(session.layout.side, LAYOUT_LIMITS.side.min, LAYOUT_LIMITS.side.max, state.layout.side),
         outline: clampNumber(session.layout.outline, LAYOUT_LIMITS.outline.min, LAYOUT_LIMITS.outline.max, state.layout.outline),
         chat: clampNumber(session.layout.chat, LAYOUT_LIMITS.chat.min, LAYOUT_LIMITS.chat.max, state.layout.chat),
+        comments: clampNumber(session.layout.comments, LAYOUT_LIMITS.comments.min, LAYOUT_LIMITS.comments.max, state.layout.comments),
         sideOpen: session.layout.sideOpen !== false,
         outlineOpen: session.layout.outlineOpen !== false,
         chatOpen: session.layout.chatOpen !== false,
+        commentsOpen: session.layout.commentsOpen === undefined ? state.layout.commentsOpen : session.layout.commentsOpen !== false,
       }
       appliedRemotePrefs = true
     }
@@ -12802,7 +14042,13 @@ window.__pb = {
   draftSelection,
   ensurePageTextLayer,
   loadLatestFeed,
+  importByPath,
   importFromDir,
+  normalizeUserPath,
+  openInputModal,
+  readerColumns,
+  openCommentComposer,
+  renderCommentsDrawer,
   exportPaperMarkdown,
   sendChat,
   sectionsOf,

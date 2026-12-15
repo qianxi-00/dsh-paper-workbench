@@ -610,6 +610,54 @@ await check('library comparison keeps both selected papers without requiring one
   assert.ok(request.text.includes(paper.id) && request.text.includes(other.id))
 })
 
+const response = value => ({ ok: true, json: async () => ({ ok: true, value }) })
+const third = { ...paper, id: 'paper-c', title: 'Paper C', topics: ['Other group'] }
+for (const { action, picked, expected } of [
+  { action: 'remove last selection', picked: [paper], expected: [] },
+  { action: 'remove one of two', picked: [paper, other], expected: [other] },
+  { action: 'remove one of three', picked: [paper, other, third], expected: [other, third] },
+  { action: 'remove unselected', picked: [other, third], expected: [other, third] },
+  { action: 'cancel', picked: [paper, other], expected: [paper, other] },
+  { action: 'failure', picked: [paper, other], expected: [paper, other] },
+]) {
+  await check('library comparison after removal: ' + action, async () => {
+    let items = [paper, other, third]
+    const f = await fixture(undefined, async (url, init) => {
+      if (url.endsWith('/api/library.list')) return response({ items })
+      if (!url.endsWith('/api/library.remove')) return
+      if (action === 'failure') throw new Error('请重试')
+      const { id } = JSON.parse(init.body)
+      items = items.filter(item => item.id !== id)
+      return response({ id })
+    })
+    await f.receive({ type: 'native-state', available: true, open: true, conversationId: 'c-one' })
+    await f.button('全部展开').emit('click')
+    for (const item of picked) {
+      const row = f.document.querySelectorAll('.paper-row').find(node => node.getAttribute('title') === item.title)
+      const box = row.querySelector('input[type="checkbox"]')
+      box.checked = true
+      await box.emit('click')
+    }
+    await f.open(paper.id)
+    await f.button('全部收起').emit('click')
+    assert.equal(f.document.querySelectorAll('.paper-row').length, 0)
+    f.window.confirm = () => action !== 'cancel'
+    await f.button('移出').emit('click')
+    if (action === 'cancel') assert.equal(f.requests.some(r => r.url.endsWith('/api/library.remove')), false)
+    if (action === 'failure') assert.equal(f.toast.textContent, '移出失败：请重试')
+    const ids = expected.map(item => item.id)
+    assert.deepEqual([...f.api.state.picked], ids)
+    if (!ids.length) {
+      assert.equal(f.document.querySelectorAll('button').some(node => node.textContent.startsWith('对比综述')), false)
+      return
+    }
+    await f.button(`对比综述 (${ids.length})`).emit('click')
+    const asks = f.messages.filter(item => item.data.type === 'paper-ask')
+    assert.deepEqual(asks.map(item => item.data.paperIds), ids.length < 2 ? [] : [ids])
+    if (ids.length < 2) assert.equal(f.toast.textContent, '至少选 2 篇才能对比')
+  })
+}
+
 await check('double-clicking a paragraph when browser auto-selects one word asks about the whole paragraph', async () => {
   const f = await fixture()
   await f.open()
@@ -904,8 +952,6 @@ const { createAi } = await import('../lib/ai.js')
 const { pipeSse } = await import('../lib/sse.js')
 const { EventEmitter } = await import('node:events')
 const annotationApi = createApi()
-const response = value => ({ ok: true, json: async () => ({ ok: true, value }) })
-
 
 async function bibliographyFixture() {
   const f = await fixture(undefined, async (url, init) => {
@@ -1156,10 +1202,10 @@ for (const remote of ['older', 'missing', 'failure', 'empty-local']) {
   })
 }
 await check('newer remote layout, tree and dark override old dedicated caches and stay normalized', async () => {
-  const layout = { side: 300, outline: 240, chat: 500, sideOpen: true, outlineOpen: false, chatOpen: false }
+  const layout = { side: 300, outline: 240, chat: 500, comments: 320, sideOpen: true, outlineOpen: false, chatOpen: false, commentsOpen: false }
   const seed = [
     [preferenceKeys.SESSION, JSON.stringify({ paperId: 'paper-a', at: '2000-01-01T00:00:00.000Z' })],
-    [preferenceKeys.LAYOUT, JSON.stringify({ ...layout, side: 220, outlineOpen: true })],
+    [preferenceKeys.LAYOUT, JSON.stringify({ ...layout, side: 220, outlineOpen: true, commentsOpen: true })],
     [preferenceKeys.TREE, JSON.stringify(['old-topic'])], [preferenceKeys.DARK, '0'],
   ]
   await annotationApi['ui.set']({ state: { paperId: 'paper-b', layout, expanded: ['new-topic'], dark: 2 } })
@@ -1632,8 +1678,16 @@ try {
       const reconnected = f.streams.at(-1)
       fallback.frame({ kind: 'message', role: 'assistant', text: 'STALE_RECONNECT' }); fallback.end(); await f.settle()
       assert.equal(f.api.state.session.streaming, true)
-      f.window.prompt = () => '  Renamed   control  '
-      await f.click('改名')
+      await f.menu()
+      const renamePending = f.button('改名').emit('click')
+      await f.settle()
+      const titleInput = f.document.querySelector('[data-input-modal] [data-field="title"]')
+      assert.ok(titleInput, 'rename should open built-in input modal')
+      titleInput.value = '  Renamed   control  '
+      await titleInput.emit('input')
+      await f.document.querySelector('[data-input-modal] [data-modal-confirm]').emit('click')
+      await renamePending
+      await f.settle()
       assert.equal(f.document.querySelector('.conv-name-text').textContent, 'Renamed control')
       assert.equal((await annotationApi['conv.list']()).items[0].title, 'Renamed control')
       await f.click('＋ 新建')
@@ -1865,7 +1919,7 @@ try {
           const pending = annotationApi[method](args); pendingSaves.push(pending); return response(await pending)
         }
       })
-      f.window.prompt = () => { prompts++; return 'New selection note' }
+      // No window.prompt stub: addHighlight opens built-in input modal after geometry passes.
       await f.open()
       assert.deepEqual(f.api.state.current.notes.highlights, [existing], 'open must load the existing real notes')
       await f.document.querySelector('[data-tab="page"]').emit('click'); await f.settle()
@@ -1893,7 +1947,17 @@ try {
       if (scenario.startsWith('collapsed') || !cross) f.window.getSelection = () => null
       if (scenario === 'changed-selection') f.window.getSelection = () => ({ ...selection, getRangeAt: () => ({ ...range, endContainer: spans[0], getClientRects: () => [first] }) })
       await f.document.emit('selectionchange')
-      await button.emit('click'); await Promise.all(pendingSaves); await f.settle()
+      const highlightPending = button.emit('click')
+      await f.settle()
+      const noteModal = f.document.querySelector('[data-input-modal]')
+      if (noteModal) {
+        prompts++
+        const noteInput = noteModal.querySelector('[data-field="note"]')
+        noteInput.value = 'New selection note'
+        await noteInput.emit('input')
+        await noteModal.querySelector('[data-modal-confirm]').emit('click')
+      }
+      await highlightPending; await Promise.all(pendingSaves); await f.settle()
       f.window.getSelection = () => null
       await f.document.emit('selectionchange'); await f.settle()
       const saved = await annotationApi['notes.get']({ id: paper.id })
