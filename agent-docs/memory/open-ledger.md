@@ -2666,3 +2666,14 @@
 - 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮仅追加滚动账本。
 
 <!-- loop-v4-open:open-20261215T093448Z result:INCOMPLETE -->
+
+## Open228 · 2026-12-15T08:34:30Z · 两项 P2 · [#398](https://github.com/qianxi-00/dsh-paper-workbench/issues/398)
+
+- 固定 `origin/dev@bc06775463d36771e8e8750d9affd4d0547433a9`，tree `a875df15d7731224571a9166bae42ce3afa36539`。[推送 CI 49440928752](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49440928752) 六项通过。两路专属新会话并行派发后守卫为 6/6。巡检期间有一次续期阶段计入 6 个运行会话和 1 条过期未确认记录，守卫拒绝续期并保留原登记。A 完成后续期恢复，故本轮在 Open229 后补记。
+- A · OPEN · `citations-bibtex-corporate-author-loses-literal-name`。明确分组的机构作者 `{{North Bay, Water Office}}` 导出时丢失内层花括号，重导后变为 `Water Office North Bay`，重启后仍错序。独署、混署均复现，补回分组后四篇署名全部正确。APA、IEEE、GB/T 7714 也误用个人缩写。SQLite 和 JSON 合计 168 项通过、30 项失败，原引用专项 9/9 通过。#222 涉及卷期字段，#378 涉及题名字面符号。
+- B · OPEN · `reader-compare-substring-drops-distinct-subheadings`。单页文本 PDF 仅有一级书签 Results，四种对照排版均保留 74% 和 39%，却隐藏 Results on Adults 和 Results on Children。整节标题按子串去重导致组名消失。改父标题为 Outcomes 或补二级书签后恢复。两次独立新库各 40 项通过、8 项失败，每轮对照 32/32 通过。#109 涉及目录降级，#177 涉及跳节，#386 涉及滚动后翻译错节。
+- Windows、Node v24.22.3、合成题录及文本 PDF。A 使用实际文库 API 和新进程冷读，B 使用 Chrome 158、原页面和预置译文。真实 DSH、外置数据库、扫描件 OCR 和在线模型待验。
+- 建单前核对两支账本与教训、160 个 Issue（67 个开放、93 个关闭，其中 85 个带 `fixed-in-dev`，`needs-human` 0 个）、141 条 Issue 评论及 237 个 PR（7 个开放）。已排除 #78、#87、#122 重复 #121、#391、#396 和 PR #397。两指纹均首次登记，回读 161 个 Issue 仅命中 #398。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，2026-12-15T18:26:37Z 满 24 小时。
+
+<!-- loop-v4-open:open-20261215T083430Z result:NEW_FINDING issue:398 -->
