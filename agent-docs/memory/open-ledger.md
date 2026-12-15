@@ -2646,3 +2646,14 @@
 - 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入。至 2026-12-15T18:26:37Z 满 24 小时，本轮仅更新滚动账本。
 
 <!-- loop-v4-open:open-20261215T073724Z result:INCOMPLETE -->
+
+## Open226 · 2026-12-15T00:37:50Z · 两项 P2 · [#396](https://github.com/qianxi-00/dsh-paper-workbench/issues/396)
+
+- 固定 `origin/dev@8241aaed9f4ead6e4a3dc0605bc2c7562eacb27e`，tree `70e4f6532b7dc6e0bad57abc13f235d826d10534`。[CI 49422300601](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49422300601) 六项通过。两路专属新会话并行，峰值 6/6。B 路中断后在第一次新会话续验中完成，故本条在 Open227 后补记。
+- A · OPEN · `citations-ris-note-arxiv-false-dedup`。两条不同 DOI 的 RIS 记录在 N1 备注里引用同一篇 arXiv 论文，预览和导入均判为新增 1、重复 1，导出给首篇加上他篇编号。反序只留另一篇，已存参考篇时两条都漏收。移除备注或改为普通文字后均入库。两轮各 372 项通过、108 项失败，五组对照 300/300 通过。#386 涉及导出丢失本篇编号，#235 涉及并发导入。
+- B · OPEN · `reader-zh-annotation-clear-uses-pre-retranslation-offsets`。只看译文时，同段重译换序后标注按摘录显示，清除仍按旧偏移判交。选中「峰值延迟」却删除「平均延迟」的批注和备注，换序 8/8 误删，原语序对照 8/8 正确。正反向拖选、当场或重开后清除均核对请求 ID 和冷读。#391 涉及跨段划选，本例同段选区准确。
+- Windows、Node v24.22.3、合成资料、SQLite 与 JSON。A 用 DOM/VM 和真实本地 API，B 用 Chrome 158 和固定模型回复。真实 DSH、外置数据库与外部模型待验。
+- 建单前核对两支账本与教训、159 个 Issue（66 个开放、93 个关闭，其中 85 个带 `fixed-in-dev`，`needs-human` 0 个）、140 条 Issue 评论和 236 个 PR（6 个开放）。已排除 #78、#87、#98 以及 #122 重复 #121。两指纹首次登记，回读 160 个 Issue 均只命中 #396。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，2026-12-15T18:26:37Z 满 24 小时。
+
+<!-- loop-v4-open:open-20261215T003750Z result:NEW_FINDING issue:396 -->
