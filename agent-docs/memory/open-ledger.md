@@ -2693,3 +2693,23 @@
 <!-- loop-v4-open:open-20261216T0732Z result:NO_NEW_FINDING -->
 <!-- loop-v4-open:open-20261216T083317Z result:COALESCED into:Open245 -->
 <!-- loop-v4-open:open-20261216T093701Z result:COALESCED into:Open245 -->
+
+## Open249 · 2026-12-16T10:30Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 `origin/dev@afee54d8a39cae7a6311d7016f32b29aa7762ab4`，tree `e4a90e97bfd5b6a498c6a81b94bff1b1db67d6ed`。基线 CI [49772861555](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49772861555) attempt 1 为 5/6 通过，Windows Node 22 的 `Run full test suite` 失败；恢复工作由 Close249 继续处理，本轮不归因、不将旧基线绿灯外推至当前版本。
+- 首次在线守卫报 `Orca terminal identity unknown; guard deferred`；临时终端消失后重新登记成功，`activeCount=6`、`maxConcurrency=6`。完整快照为 85 个工作区、未截断，含 4 个 Leader、1 个独立 QA 和 1 个发布会话。没有释放其他轮次或仍在运行的会话。
+- `open-a`、`open-b` 均为 `NOT_DISPATCHED`，本轮 `INCOMPLETE / DISPATCH_DEFERRED`，不能记为“无新问题”。Open245 的双路报告绑定旧 `b660af11`，仅供去重参考，不充作本轮新基线验收。无候选 fingerprint，新增 Issue 0。
+- 已加载全部 161 个 Issue（67 开放、94 关闭，其中 86 个关闭且带 `fixed-in-dev`，全库 `needs-human` 0）、239 个 PR（7 开放），并核对 #78 七项、#87、#122 与 #121 的重复关系，以及固定 `dev` 与滚动分支的账本和 `LESSONS.md`。#338 已由 PR397 合入并关闭，保留 `fixed-in-dev`。
+- 上次账本日更 PR381 于 2026-12-14T18:26:37Z 合入，已超过 24h；唯一后续日更 PR400 已开放，head `9f864fb134afc4d2fae92bc3077f85cca8f4cbb5` 六项 CI 通过，独立 QA 由 Open245 维护。本轮记录在其冻结验收结束后的安全写入点追加到 `agent/loop-memory`，不另建重复账本 PR；最终合入仍遵循最新 head 的 CI、独立 QA 和 merge-lock。
+
+<!-- loop-v4-open:open-20261216T1030Z result:INCOMPLETE -->
+
+## Open250 · 2026-12-16T11:33:19Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 origin/dev 为 afee54d8a39cae7a6311d7016f32b29aa7762ab4，tree e4a90e97bfd5b6a498c6a81b94bff1b1db67d6ed。较 Open245 的 b660af11 已变化，本轮未按同基线归并。原 CI 49772861555 的 attempt 2 已 completed/success，Windows、Ubuntu、macOS × Node 20/22 六矩阵均成功。只对原失败 job 重跑，其他成功项继承；本轮未再次重跑或修改源码。
+- Leader 首次在线 guard 为 4/6；发布 QA 默认终端曾导致 Orca terminal identity unknown; guard deferred。原归属核实终端已退出、列表为空，未移除 QA 工作区；之后 Leader guard 为 5/6。
+- open-a 新原生准备会话 89cf3f5e-b437-472c-ab3d-a00aa2cd5fca 仅回复 READY、state=done；正式任务前 guard 返回 Concurrency cap reached (6/6); deferring open-a to protect upstream 10-session limit，question 未发送。open-b 未创建。两路均 NOT_DISPATCHED，无本轮业务断言与候选指纹，新增 Issue 0；不能据此声称无新增问题。巡检顺延，不使用 offline 或放宽上限。
+- 已读取 dev 与 agent/loop-memory 两支账本和教训，核对全部 161 个业务 Issue（67 开放、94 关闭，其中 86 个关闭且带 fixed-in-dev、needs-human 为 0）、155 条 Issue 评论与全分页 PR；含 #78 七项、#87、#122 重复 #121 和刚关闭的 #338。L-015 Seen 4 已晋升 AGENTS.md，不重复建晋升 PR。
+- 最近账本日更 #381 于 2026-12-14T18:26:37Z 合入，已超过 24 小时；唯一日更 #400 仍开放，由 Open245 维护。本轮段与 Open249 暂存段在下一安全写入点批量追加到 agent/loop-memory，保持历史字节、非 force 推送并核验远端，不另建日更 PR。发布准备 #401 保持合入队头优先；普通账本 PR 继续走最新基线、独立 QA、六项 CI 与 merge-lock。
+
+<!-- loop-v4-open:open-20261216T113319Z result:INCOMPLETE -->
