@@ -2716,17 +2716,25 @@ async function loadChat(id, seq) {
   }
 }
 
-async function saveNotes(highlights) {
-  if (!state.current) return false
+// 高亮整表替换。弹窗确认和保存回包都只属于发起操作时打开的那一篇（包括切走又切回）。
+function highlightTarget() {
+  const id = state.current?.meta.id
+  const seq = state.openSeq
+  return { id, isCurrent: () => !!id && seq === state.openSeq && state.current?.meta.id === id }
+}
+
+async function saveNotes(target, highlights, successMessage) {
+  if (!target.isCurrent()) return
   try {
-    await rpc('notes.save', { id: state.current.meta.id, highlights })
-    state.current.notes = { highlights }
-    render()
-    return true
+    await rpc('notes.save', { id: target.id, highlights })
   } catch (error) {
-    toast('保存笔记失败：' + error.message)
-    return false
+    if (target.isCurrent()) toast('保存笔记失败：' + error.message)
+    return
   }
+  if (!target.isCurrent()) return
+  state.current.notes = { ...state.current.notes, highlights }
+  render()
+  if (successMessage) toast(successMessage)
 }
 
 // ---------------------------------------------------------------- OCR（扫描件，保留原文页入口）
@@ -6642,6 +6650,7 @@ function renderCommentsComposer() {
 }
 
 function renderCommentsDrawer() {
+  const target = highlightTarget()
   const allItems = collectDrawerItems()
   const visibleItems = filterDrawerItems(allItems)
   const filter = (state.commentsPanel && state.commentsPanel.filter) || 'current'
@@ -6848,7 +6857,7 @@ function renderCommentsDrawer() {
               })
               if (!res) return
               const next = highlights.map((row, idx) => (idx === item.index ? { ...row, note: String(res.note || '').trim() } : row))
-              if (await saveNotes(next)) toast('已更新高亮备注')
+              await saveNotes(target, next, '已更新高亮备注')
             },
           },
           '编辑',
@@ -6860,7 +6869,7 @@ function renderCommentsDrawer() {
             class: 'ghost danger-subtle',
             onclick: (e) => {
               e.stopPropagation()
-              saveNotes(highlights.filter((_, idx) => idx !== item.index))
+              saveNotes(target, highlights.filter((_, idx) => idx !== item.index))
             },
           },
           '删除',
@@ -6938,6 +6947,7 @@ function renderCommentsDrawer() {
 }
 
 function renderNotesPane() {
+  const target = highlightTarget()
   const notes = state.current.notes || { highlights: [] }
   const highlights = notes.highlights || []
   const anns = Array.isArray(state.annotations) ? state.annotations : []
@@ -7152,7 +7162,7 @@ function renderNotesPane() {
             {
               class: 'danger',
               onclick: () => {
-                saveNotes(highlights.filter((_, i) => i !== index))
+                saveNotes(target, highlights.filter((_, i) => i !== index))
               },
             },
             '删除',
@@ -10419,6 +10429,7 @@ async function translateSelectionCard(text, fallbackHost = null, extra = {}) {
 }
 
 async function addHighlight(text, capturedPageRects = null) {
+  const target = highlightTarget()
   const liveRects = capturedPageRects || capturePageSelectionRects() || selectionMemory.pageRects
   if (liveRects?.error) { toast(liveRects.error); return }
   const res = await openInputModal({
@@ -10427,7 +10438,7 @@ async function addHighlight(text, capturedPageRects = null) {
     fields: [{ name: 'note', label: '备注（可留空）', type: 'textarea', rows: 3, placeholder: '给这段高亮加个备注，或直接留空保存…' }],
     confirmText: '保存高亮',
   })
-  if (!res) return
+  if (!res || !target.isCurrent()) return
   const note = String(res.note || '').trim()
   const notes = state.current.notes || { highlights: [] }
   let page = state.page
@@ -10447,7 +10458,7 @@ async function addHighlight(text, capturedPageRects = null) {
     }
   }
   const highlights = (notes.highlights || []).concat([{ page, text, note, rects, color: 'yellow', at: new Date().toISOString() }])
-  if (await saveNotes(highlights)) toast('已保存高亮')
+  await saveNotes(target, highlights, '已保存高亮')
 }
 
 // ---------------------------------------------------------------- 会话注入（次要通道）
