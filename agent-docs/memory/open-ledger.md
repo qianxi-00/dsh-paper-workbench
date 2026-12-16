@@ -2677,3 +2677,19 @@
 - 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，2026-12-15T18:26:37Z 满 24 小时。
 
 <!-- loop-v4-open:open-20261215T083430Z result:NEW_FINDING issue:398 -->
+
+## Open245 · 2026-12-16T07:32Z · NO_NEW_FINDING（限定范围）
+
+- 固定 `origin/dev@b660af11eca447838a92187835d24d07232d686f`，tree `9c9303b28e48e51891c219bd7bec3f63ed4fe1c6`。[CI 49533195008](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49533195008) 六项通过。首次在线守卫因旧会话占槽拒绝派发，恢复后两路专属新会话分别登记，最高 6/6；未使用额外 worker 或子代理。
+- A · `NO_NEW_FINDING`。沿 `createApi db.import → store → db-backend → db` 核对多篇备份 merge/replace。`node scripts/test-db-import.mjs`：SQLite 53/53、JSON 53/53，共 106 PASS / 0 FAIL / 0 SKIP，exit 0。完整往返、部分 merge、空 replace、邻篇保全和第二篇校验失败整批回滚均通过，重开连接及独立进程读回一致。与 #41 等提交回滚边界和既有账本重复；未新增底层落盘失败或强制退出实验。
+- B 首次 `INCOMPLETE`：仓外合成标注缺少必填 `paragraphKey`，0 个产品断言，不能据此判定无新增。按规则另开专属新会话重试 1 次，校准真实 schema 和 JSON 传输边界后完成 `node probe.mjs`：24 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors，exit 0，外部网络请求 0。
+- B 重试 · `NO_NEW_FINDING`。原笔记页 Markdown 按钮经真实 `paper.exportMarkdown` 和下载 Blob，文件名、MIME、463 字节内容与 API UTF-8 完全一致，SHA-256 均为 `a7951f8af5f36abcb0b78aa77f1ba36f34b85234295d6615ee5fbade0f58c5d1`。研读笔记、Unicode、两类标注备注、原文译文保留；切换邻篇后下载范围正确，`includeTrans=false` API 对照排除译文，界面和持久状态保全。279/279 固定源码 blob 一致。
+- B 排除 #227 截图资源、#291 学术模板来源、#358 Markdown 来源侧身份、#380 单篇 JSON 高亮遗漏；这些边界未被本轮结果判为已修复。一次状态红灯来自夹具共享对象引用，按真实 JSON 传输复制后消失，没有登记为产品问题。
+- 本轮核对两支账本及教训、161 个全状态 Issue（68 开放、93 关闭，其中 85 个关闭且带 `fixed-in-dev`，`needs-human` 0）、155 条评论及 238 个 PR（7 个开放）。复核 #78 七项、#87 修复与 #122 重复 #121；无新增 fingerprint，新增 Issue 0 个。A/B 共 130 个有效断言通过，夹具准备错误另列，不计产品失败。
+- Windows / Node v24.22.3，仅合成临时库。A 使用 SQLite/JSON；B 使用 DOM/VM、真实 API 和 SQLite。未验真实浏览器或 DSH、系统下载目录、真实论文及在线服务、外置 SQL、跨进程并发写或物理断电；未跑完整 npm/CI 套件。A 临时副本清理被自动审查拒绝，保留原目录，没有替代删除。
+- Open246（chat `e32fe3dd`）、Open247（`ca231e08`）、Open248（`03c12d1d`）均核实同一 SHA/tree 后 `COALESCED` 至本轮，未重复派发、建单或写滚动分支。Open246 首检 7/6 后复检通过，三轮均只释放本人守卫；不是三次额外独立巡检。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，已超过 24 小时。本轮将原滚动增量与上述结果一并对齐最新 `dev` 提交唯一日更 PR，历史账本字节保持原样。
+
+<!-- loop-v4-open:open-20261216T0732Z result:NO_NEW_FINDING -->
+<!-- loop-v4-open:open-20261216T083317Z result:COALESCED into:Open245 -->
+<!-- loop-v4-open:open-20261216T093701Z result:COALESCED into:Open245 -->

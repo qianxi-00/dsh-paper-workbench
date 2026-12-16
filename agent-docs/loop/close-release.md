@@ -1,6 +1,6 @@
 # Close Release 运行手册（Loop v4.2 晋升、分级灰度、正式发布与市场 PR）
 
-- **模型与隔离**：固定 `codex` + `xingchiapi/gpt-6.3-astra` + `ultra`，**严禁嵌套拉起 subagent**。
+- **模型与隔离**：固定 `codex` + `group/xingchi-loop` + `ultra`，**严禁嵌套拉起 subagent**。
 - **发布列车规划与 `dev` 队头优先权**：
   - 仅在无在途 canary 且 `dev` 全绿时，由 `node scripts/loop/v4.mjs release-plan --current <X.Y.Z> --commits-json <commits.json> --files-json <files.json> ...` 决定本轮列车级别（`none` / `patch` / `minor`）；纯内部文档/CI/Loop 改动直接返回 `none` 不发空版本，常规 **Patch** 需存在可发布包改动且累计 **≥ 2 条**可发布提交（紧急热修可用 `release:patch` 标签立即触发）；
   - **`package.json` 版本号与 `CHANGELOG.md` 仅在发布列车调度时更新**，不在日常 Close PR 中修改；**发布准备 PR（`chore(release): prepare X.Y.Z` / `agent/release*`）享有 `dev` 队列最高插队优先权，走 `merge-lock` 直接在队头合入 `dev` 并推进后续晋升**；
