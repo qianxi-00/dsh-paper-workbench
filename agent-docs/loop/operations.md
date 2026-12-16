@@ -12,7 +12,7 @@ node scripts/loop/v4.mjs release-plan --current 1.3.0 --commits-json commits.jso
 ```
 
 ## 2. 100 轮上限双保险核查
-- 代理热配置：`C:\Users\15146\.config\billion-context\billion-context.json`（`xingchiapi/gpt-6.3-astra` 设为 `200000` 窗口 + 3 个备用摘要模型）。
+- 代理热配置：`C:\Users\15146\.config\billion-context\billion-context.json`（`group/xingchi-loop` 及 5 个 `xingchiapi/*` 模型设为 `200000` 窗口 + 3 个备用摘要模型）。
 - 实时状态确认：
   ```powershell
   curl -s --noproxy 127.0.0.1 http://127.0.0.1:8787/__bili/stats
@@ -36,7 +36,7 @@ node scripts/loop/market.mjs --version 1.4.0 --apply
 npm run distribution:check
 ```
 
-## 5. 定时入口管理（均指向 `leader`，锁定 `codex` / `xingchiapi/gpt-6.3-astra` / `ultra`）
+## 5. 定时入口管理（均指向 `leader`，锁定 `codex` / `group/xingchi-loop` / `ultra`）
 - `loop-close` Automation：`829dcef9-488b-4e54-95d4-63b7e03112a7`（`0 * * * *` `Asia/Shanghai`，每小时 `:00`）
 - `loop-open` Automation：`fa4aaefb-1cdf-44d3-ac9a-1aecdf165e2f`（`30 * * * *` `Asia/Shanghai`，每小时 `:30`）
 - 仅在单轮手动演练与熔断核验通过后，由 `orca automations edit <id> --enable` 启用。
