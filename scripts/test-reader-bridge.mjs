@@ -2710,6 +2710,8 @@ try {
   await checkSessionSave(check, fixture, store, annotationApi)
   const { checkReaderPageNumber } = await import('./fixtures/reader-page-number.mjs')
   await checkReaderPageNumber(check, fixture, Element, store, annotationApi)
+  const { checkPageHighlights } = await import('./fixtures/page-highlights.mjs')
+  await checkPageHighlights(check, fixture, store, annotationApi, response)
   const { checkExportDelivery } = await import('./fixtures/export-delivery.mjs')
   await checkExportDelivery(check, fixture)
 } finally {
