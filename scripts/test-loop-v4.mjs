@@ -37,14 +37,14 @@ import './fixtures/loop-lock-regression.mjs'
 
 function mkTemp(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix)) }
 
-test('launchSpec pins codex + xingchiapi/gpt-6.3-astra + ultra and disables nested subagents', () => {
+test('launchSpec pins codex + group/xingchi-loop + ultra and disables nested subagents', () => {
   const spec = launchSpec()
   assert.equal(spec.agent, 'codex')
-  assert.equal(spec.model, 'xingchiapi/gpt-6.3-astra')
+  assert.equal(spec.model, 'group/xingchi-loop')
   assert.equal(spec.effort, 'ultra')
   assert.equal(spec.allowNestedSubagents, false)
   assert.equal(spec.maxConcurrency, 6)
-  assert.deepEqual(spec.argv, ['--agent', 'codex', '--model', 'xingchiapi/gpt-6.3-astra', '--effort', 'ultra'])
+  assert.deepEqual(spec.argv, ['--agent', 'codex', '--model', 'group/xingchi-loop', '--effort', 'ultra'])
   assert.throws(() => launchSpec({ effort: 'max' }), /ultra/)
   assert.throws(() => launchSpec({ allowNestedSubagents: true }), /subagent/i)
   assert.throws(() => launchSpec({ model: 'other/model' }), /model/)
