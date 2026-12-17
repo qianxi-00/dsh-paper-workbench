@@ -122,7 +122,7 @@ node scripts/test-distribution.mjs
 
 Release 身份按原生 workflow path 或 `actions/workflows/release.yml` 返回的稳定 ID 判断，不依赖动态 `orca-release/v1:*` run-name。清理快照读取全部 draft 候选及其分页证据资产，复用发布签名/序列/关闭校验；未关闭候选的 QA、candidate、全部 health/event issuer 及 QA CI 运行与关联产物即使超过 14 天仍保留。缺失密钥、资产不可读、证据不完整或无法验证时，保守保留 Release 运行及产物并在日志和 summary 报告；已从原生历史消失的依赖另列警告，不能据此声称恢复。只有验证过的 close 才解除候选额外保护，原 14 天及普通 workflow 策略仍适用。
 
-> **正式版发版后自动更新插件市场**：在 `v1.3.0` 及后续 Patch / Minor / Major 正式版通过 `verify-close` 后，由 `close-release` 在本机运行 `node scripts/loop/market.mjs --version X.Y.Z --apply`（仅 prerelease/canary 跳过）：自动核验 npm `latest` 与 GitHub Release，同步 `qianxi-00/awesome-dsh-plugin` fork、更新 YAML（含版本号、tarball 与双语隐私透明 `description.zh`/`description.en`）并提上游 PR（若 `GH_TOKEN` 缺跨仓提 PR 权限，自动退化为推好 fork 分支并输出一键 compare 链接），同步跑 `distribution:check` 并探测 Bruce `≥ 5 stars` 门槛；10 个目标市场的同步机制清单以 `scripts/loop/market.mjs` 的 `TARGET_MARKETS` 为准。
+> **正式版发版后自动更新插件市场**：在 `v1.3.0` 及后续 Patch / Minor / Major 正式版通过 `verify-close` 后，由 `close-release` 在本机运行 `node scripts/loop/market.mjs --version X.Y.Z --apply`（仅 prerelease/canary 跳过）：自动核验 npm `latest` 与 GitHub Release，同步 `qianxi-forks/awesome-dsh-plugin` fork、更新 YAML（含版本号、tarball 与双语隐私透明 `description.zh`/`description.en`）并提上游 PR（若 `GH_TOKEN` 缺跨仓提 PR 权限，自动退化为推好 fork 分支并输出一键 compare 链接），同步跑 `distribution:check` 并探测 Bruce `≥ 5 stars` 门槛；10 个目标市场的同步机制清单以 `scripts/loop/market.mjs` 的 `TARGET_MARKETS` 为准。
 
 Artifact 只有在关联信息能匹配到本轮 runs 快照、且关联 run 已 completed 后，才可能进入删除计划。缺少 run 关联或关联 run 不在快照中的 artifact 一律保守保留；关联的 run 尚未 completed 时，即使 artifact 标记 expired 也保留。summary 分别列出无关联、快照外 run、未完成 run 及受保护 Release 证据的产物 ID 与保留原因。受保护 Release 证据的 expired 元数据也保留（不能恢复 GitHub 已过期的内容）；其余已知 completed run 的过期产物，或未被保留策略覆盖的 completed run 产物，才可能删除。列表端点并非原子快照，因此未知关联不能按过期状态推定安全。
 
