@@ -17,5 +17,5 @@
     ```text
     node scripts/loop/market.mjs --version X.Y.Z --apply
     ```
-  - 对每次正式版（跳过 prerelease/canary）同步 `qianxi-00/awesome-dsh-plugin` fork、更新 YAML 并提上游 PR（缺跨仓权限退化为输出 compare URL），同时跑四源 `distribution:check` 并探测 Bruce `≥ 5 stars` 门槛。
+  - 对每次正式版（跳过 prerelease/canary）同步 `qianxi-forks/awesome-dsh-plugin` fork、更新 YAML 并提上游 PR（缺跨仓权限退化为输出 compare URL），同时跑四源 `distribution:check` 并探测 Bruce `≥ 5 stars` 门槛。
 - **发版补记与收尾**：仅在 `stable` + `prod → main` + `verify-close` 全绿后，向本版本覆盖的带 `fixed-in-dev` 标签 Issue 补记正式上线版本（合入 `dev` 时已按规则直接关单，若有遗漏开放单则顺手关闭），并交由 Leader 执行 `scripts/loop/cleanup.mjs --apply`。Windows 下访问远端遇代理抖动使用 `$env:GODEBUG='http2client=0'`、`git -c http.sslBackend=openssl` 并重试 3–5 次。

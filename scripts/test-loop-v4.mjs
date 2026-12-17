@@ -282,7 +282,7 @@ test('market PR helper accepts Patch/Minor/Major formal releases, rejects canary
   assert.equal(patched.changed, true)
   assert.match(patched.updated, /version: "1\.3\.0"/)
   assert.match(patched.updated, /v1\.3\.0\/dsh-paper-workbench-1\.3\.0\.tgz/)
-  assert.equal(buildCompareUrl({ branch: 'update/dsh-paper-workbench-v1.3.0' }), 'https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/compare/main...qianxi-00:update/dsh-paper-workbench-v1.3.0?expand=1')
+  assert.equal(buildCompareUrl({ branch: 'update/dsh-paper-workbench-v1.3.0' }), 'https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/compare/main...qianxi-forks:update/dsh-paper-workbench-v1.3.0?expand=1')
   assert.equal(checkBruceEligibility(4).eligible, false)
   assert.equal(checkBruceEligibility(5).eligible, true)
   // Windows-safe npm invocation without shell:true (resolves npm-cli.js via process.execPath)
