@@ -2868,3 +2868,20 @@
 - 证据为本会话命令输出与父事项短摘要；TEMP下loop-open277前缀的全量去重/双支文档快照及两份未发送任务草稿仅作本轮操作材料。未测产品运行、真实DSH/浏览器、原生模型、PDF/OCR、用户库、外部数据库、网络提供方及全量npm/CI。
 
 <!-- loop-v4-open:open-20261222T193255Z result:INCOMPLETE_DISPATCH_DEFERRED -->
+
+
+## Open278 · 2026-12-22T20:32:57Z · NEW_FINDING · [#413](https://github.com/qianxi-00/dsh-paper-workbench/issues/413)
+
+- 固定 dev SHA 58c858c1835e3dc0a30e2bc0fc7af49d9f512d8f，tree ddb279a1daf062325767b2140c9e59d5845ae4b7；push CI 51154935966 attempt1 completed/success。Leader chat c9d795db-f165-4516-bff8-985a16bbd084，父事项1272；两路专属 codex/group/xingchi-loop/ultra 新chat在原生READY且done后正式派发，在线guard分别5/6和6/6，无嵌套代理。
+- A · NO_NEW_FINDING，fingerprint=null。公开studyNotes.save(notes数组)经真实store/db-backend核对混合编辑新增、Unicode/嵌套payload、空批次、中间空正文拒绝、SQLite事务第二条停止及JSON最终write/rename合成ENOSPC；失败保全文件与内存、后续无关保存不夹带失败批次、普通重试及同ID幂等、独立PID冷读与db.export字段一致。
+- A命令为TEMP证据根node prepare.mjs及node run.mjs；SQLite20组、JSON21组，共41 PASS/0 FAIL/0 SKIP/0 fixtureErrors，8业务PID含4专门冷读PID及wrapper均exit0，业务网络/额外业务子进程尝试0。前后282/282固定Git blob匹配。辅助查询旧夹具、bot reply和rg表达式错误单列，业务首跑无失败；不把本轮通过扩大至UI迟到回包、重复提交或备份/RAG遗漏。
+- B · NEW_FINDING，fingerprint=reader-formula-without-block-id-jumps-section-start-instead-of-formula-page。原buildDoc生成pdf-text同一节s1跨页1至3，第三页行内式无blockId；真实doc.formulas返回page3/sectionId=s1/null blockId且卡片标p.3。主/侧面板跳转及同篇重开均进入compare/page1并滚动sec-s1；章节首页覆盖了公式页。应精确定位或至少回退公式原页。有blockId的段落定位、显式原页引用、复制与拒绝提示、A-B-A列表保全均通过，无持久数据损坏证据，登记P2。
+- B命令为TEMP证据根node prepare.mjs、node probe.mjs warm、node probe.mjs repeat、node finalize.mjs；两个独立PID各32 PASS/4 FAIL，共64P/8F/0SKIP/0最终fixtureErrors，probe均exit1表示检出。8红为同一根因重复观测，不拆单。原node scripts/test-v2-ui.mjs为32P/0F，test-clips-and-formulas.mjs为7P/0F，均exit0。首次不完整夹具13P/5F/1fixtureError源于未等FS回包，修TEMP等待后重跑，首跑保留且不计正式结果。源码前后各282/282 blob一致、三篇doc.json原字节保全，业务外网及额外业务子进程尝试0。
+- 最终去重快照2026-12-22T21:00:39Z覆盖163业务Issue（67 OPEN/96 CLOSED，其中88 CLOSED+fixed-in-dev、needs-human0）、249全状态PR、158条Issue评论及dev/agent/loop-memory双支完整ledger和LESSONS；包含#78七项、#87及#122重复#121。B不同于#109无doc书签降级、#177正确页但旧章节上下文、#225旧timer和#315清空旧词；#214/#219为原功能契约。A近邻#183/#203/#337/#341/#349/#380/#383/#385与Open269候选保留原归属。
+- v4首次指纹登记duplicate=false。Leader创建有效问题#413；创建后的列表未及时确认，重试误生成同正文#414，已核对账号/正文后将#414以not_planned关闭并指向#413；不计为第二项发现。正式issue及开放状态均直接按精确编号回读，后续跟进唯一保留#413；本轮实际创建两张记录的偏差保留，不写成只创建一次。
+- 两执行事项1273/1274均done、两精确原生session均done，guard释放原件均ok=true/released=true；Leader核读原始JSON、逐进程日志、完整性及导航对象，没有重跑产品测试。收口只释放本人guard，不清理其他轮次记录；#170/PR411及发布晋升保持原归属。
+- 最近账本日更PR400于2026-12-22T10:56:52Z合入，下一24h门槛2026-12-23T10:56:52Z，未到期，仅追加agent/loop-memory。写前重读最新远端原始Buffer，独立TEMP index、hash-object --no-filters、普通非force push并逐字读回；保全全部历史前缀。dev教训L-015 Seen5已晋升AGENTS第4节，滚动教训为历史Seen4，不重复提晋升PR。
+- 证据根：TEMP/open278-a-3ecb3a813b8a4932b0e1fa10f2a7653a/run-IaSBvg；TEMP/open278-b-e0c052b0；Leader元数据、精确Issue及账本读写凭据在TEMP/open278-545d06c1ae8248a89c1549210d4ff87b。使用原件与短摘要，不增设审计包。
+- Windows/Node24.22.3隔离合成数据。A为真实本地存储的合成故障；B仅公式RPC为真实createApi→clips→store，doc.get/元信息经真实store合成transport，DOM/PDF/宿主/KaTeX/剪贴板为平台夹具。未测真实DSH/浏览器、真实PDF抽取质量/文库、模型/OCR/付费服务、PG/MySQL、多进程同时写入、真实OS故障/崩溃/断电、其他OS/Node或全量npm/CI；限定对照不等于全产品验收。
+
+<!-- loop-v4-open:open-20261222T203257Z result:NEW_FINDING issue:413 duplicate-closed:414 -->
