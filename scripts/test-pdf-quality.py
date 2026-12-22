@@ -171,6 +171,64 @@ class PdfQuality(unittest.TestCase):
                           for i in range(0, len(pixels), pix.n))
                 self.assertGreater(red / (pix.width * pix.height), 0.8)
 
+    def test_clip_text_preserves_cached_rotated_crop_geometry(self):
+        cases = [
+            (0, (560, 740), (60, 100, 180, 140)),
+            (90, (740, 560), (600, 60, 640, 180)),
+            (180, (560, 740), (380, 600, 500, 640)),
+            (270, (740, 560), (100, 380, 140, 500)),
+        ]
+        pdf = self.root / "cached-crops.pdf"
+        with fitz.open() as doc:
+            for rotation, _size, _box in cases:
+                page = doc.new_page(width=640, height=840)
+                # Insert the lower line first: extraction must still sort by position.
+                page.insert_text((110, 194), "Second sentence.", fontsize=10)
+                page.insert_text((110, 180), "TARGET fixed text.", fontsize=10)
+                page.insert_text((350, 500), "CONTROL elsewhere.", fontsize=10)
+                page.set_cropbox(fitz.Rect(40, 60, 600, 800))
+                page.set_rotation(rotation)
+            doc.save(pdf)
+        source = pdf.read_bytes()
+        requests = []
+        for number, (_rotation, _size, box) in enumerate(cases, 1):
+            clip = [box[0], box[1], box[2] - box[0], box[3] - box[1]]
+            image = str(self.root / f"cached-crop-{number}.png")
+            for command, args in [
+                ("page_lines", {}),
+                ("clip_text", {"rects": [box, box, [0, 0, 20, 20]]}),
+                ("page_lines", {}),
+                ("crop_region", {"clip": clip, "scale": 1, "out": image}),
+                ("page_lines", {}),
+                ("render", {"clip": clip, "scale": 1, "out": image}),
+            ]:
+                requests.append({"reqId": len(requests), "command": command,
+                                 "payload": {"path": str(pdf), "page": number, **args}})
+        worker = subprocess.run([sys.executable, str(TOOL), "--worker"],
+                                input="\n".join(json.dumps(req) for req in requests) + "\n",
+                                capture_output=True, text=True, encoding="utf-8",
+                                env=self.env, timeout=30)
+        self.assertEqual(worker.returncode, 0, worker.stderr)
+        responses = [json.loads(line) for line in worker.stdout.splitlines()]
+        self.assertEqual(len(responses), len(requests), worker.stderr)
+        for index, response in enumerate(responses):
+            self.assertEqual(response.pop("reqId"), index)
+        for index, (rotation, size, box) in enumerate(cases):
+            with self.subTest(rotation=rotation):
+                before, clipped, after_clip, cropped, after_crop, rendered = responses[index * 6:(index + 1) * 6]
+                self.assertTrue(before.get("ok"), before)
+                self.assertEqual((before["width"], before["height"]), size)
+                self.assertEqual(after_clip, before)
+                self.assertEqual(after_crop, before)
+                expected = "TARGET fixed text. Second sentence."
+                self.assertEqual(clipped.get("texts"), [expected, expected, ""])
+                self.assertEqual(cropped.get("text"), expected)
+                for result in (cropped, rendered):
+                    self.assertTrue(result.get("ok"), result)
+                    self.assertEqual((result["width"], result["height"]),
+                                     (box[2] - box[0], box[3] - box[1]))
+        self.assertEqual(pdf.read_bytes(), source)
+
     def test_single_column_preserves_vertical_order(self):
         pdf = self.document("single", [
             (60, 110, "S1 A short single column paragraph."),

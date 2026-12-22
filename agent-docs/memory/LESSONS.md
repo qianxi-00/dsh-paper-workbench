@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-I406：裁剪取字不能改写常驻 PDF 页的几何
+- **Seen**：1（2026-12-22 #406，`assets/pdf_tool.py`、`scripts/test-pdf-quality.py`）
+- **现象**：PyMuPDF 2.1 原始回归通过，CI 升到 2.3 后六个旋转/cropbox 场景取字为空；实测 `Page.get_text("text", sort=True)` 调用 `remove_rotation()`，改写旋转、cropbox 和缓存页，已逆旋转的框失效，后续渲染也受影响。
+- **规避做法**：在原生坐标的 TextPage 上保留文本提取 flags，按行几何排序，再沿用空白与断行合并。保留原始八场景断言，另在同一 JSONL worker 内覆盖重复框、空框、两个裁剪入口、乱序写入行、裁剪前后页面尺寸/行框及源文件字节；2.1 与 2.3 各 14 项通过。依赖差异先对照实际 CI 安装版本复现，不靠固定旧版依赖隐藏行为变化。
+
 ### L-I338：整表保存的回包也要校验打开代次
 - **Seen**：1（2026-12-15 #338，`assets/app/app.js`、`scripts/fixtures/page-highlights.mjs`）
 - **现象**：A 的高亮已按正确 ID 落盘，迟到的成功回包却把 A 的卡片显示在 B。此时 B 文件仍然完好，直到读者删除错位卡片，整表替换才覆盖 B 的原有高亮和备注。
