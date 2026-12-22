@@ -11869,10 +11869,15 @@ async function removeConversation() {
   if (!window.confirm('删除这个对话？DSH 里的会话记录不会被删，只是从这里移除。')) return
   state.convMenu = false
   try {
-    await rpc('conv.remove', { id: conv.id })
-    await loadConversations()
-    const next = activeConv()
+    const removed = await rpc('conv.remove', { id: conv.id })
+    // 删除已提交；列表刷新失败也不能恢复已删除的选择或继续观察旧流。
+    state.chats.items = state.chats.items.filter((item) => item.id !== conv.id)
+    const next = state.chats.items.find((item) => item.id === removed.activeId) || state.chats.items[0]
     switchConversationStream(next ? next.id : '')
+    render()
+    await loadConversations()
+    const refreshedId = activeConv()?.id || ''
+    if (refreshedId !== state.session.started) switchConversationStream(refreshedId)
   } catch (error) {
     toast('删除失败：' + error.message)
   }
@@ -12196,7 +12201,7 @@ function renderSessionChat(aside) {
       h(
         'div',
         { class: 'chat-error' },
-        '多篇论文对话需要重启桌面端（宿主代码只在插件加载时执行一次）。现在可以先用「本地」模式，或重开插件后再回来。',
+        '对话列表暂不可用' + (state.chats.error ? '：' + state.chats.error : '') + '。点「重连」重试；若宿主尚不支持多篇论文对话，请重启桌面端或先用「本地」模式。',
       ),
     )
   }
@@ -12288,7 +12293,11 @@ function renderSessionChat(aside) {
         { class: 'chat-actions' },
         h('span', { class: 'hint' }, state.session.streaming ? '会话流已连上' : '点「重连」可重新接上'),
         h('span', { class: 'spacer' }),
-        h('button', { class: 'ghost', onclick: () => startSessionStream(true) }, '重连'),
+        h('button', { class: 'ghost', onclick: async () => {
+          await loadConversations()
+          startSessionStream(true)
+          render()
+        } }, '重连'),
         h(
           'button',
           {
