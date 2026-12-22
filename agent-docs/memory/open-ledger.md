@@ -2741,3 +2741,15 @@
 - 摘要等待账本冻结解除后补记：日更 PR #400 已于 2026-12-22T10:56:52Z 合入 dev 56e27f6d3a54ceb353008878b290c57eb5082294，ledger blob 7dda917eff5b33d04b6f9c8eaff6e661372ba070。本次只追加滚动分支，保全原始历史前缀；距日更不足 24h，不再新建账本 PR。
 
 <!-- loop-v4-open:open-20261222T163448Z result:NO_NEW_FINDING -->
+
+## Open267 · 2026-12-22T09:30:00Z · NO_NEW_FINDING（限定范围）
+
+- 固定 `dev@061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2`，tree `8b1d971addc955124f17c68c68b20267e0821ac9`，基线 CI [50016664687](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/50016664687) 六项通过。两路均通过专属 Bot 新 chat 执行，参数 `codex/group/xingchi-loop/ultra`，无嵌套代理。首次 A 在报告前因上游 `invalid_prompt` 结束；首次 B 在守卫 7/6 时停止、产品断言 0。各自新会话重试 1 次后完成，重试登记分别为 3/6、4/6；未将未执行或夹具错误计作产品失败。
+- A · `NO_NEW_FINDING`。双篇分别携带正文、译文、研读笔记和富标注，经真实 createApi 及完整 app.js 的 DOM/VM 验证讲解、review/rebuttal/slides 材料开关、重叠评审各自落盘、三模板预览/下载一致，以及切模板、切篇、A→B→A、关闭后重开的迟到回包保护。`node probe.mjs run` 在 SQLite 和 JSON 各暖 30 / 冷 18，共 96 PASS / 0 FAIL / 0 SKIP，四业务进程及 runner 均 exit 0；监测到的 global fetch 外部请求为 0。
+- A 原专项分列：`node scripts/test-review.mjs` 37 PASS、`node scripts/test-v2-ui.mjs` 32 PASS、`node scripts/test-explain-skills.mjs` 95 PASS，共 164 PASS / 0 FAIL，均 exit 0，无输出 SKIP。首次补充夹具遗漏文档 version/outlineHash 且未 await 异步 info，暖进程 exit 13、依赖冷读 6 红；只修 TEMP 夹具后在全新合成库取得上述正式结果，准备日志保留且不叠加计数。
+- B · `NO_NEW_FINDING`。目录 Methods 的 click/Enter/Space 均定位 s2/3 页；有效 revision 的图 3 页、表 4 页及节锚点准确，图片 URL、大图入口与 reader-state 一致；旧 revision、缺 block、无 revision 均回原请求 2 页并清空块定位、提示版本变化。localStorage、真实 ui.get 与 ui.json 均保存第 4 页/滚动 456，同 origin、空 origin 重开及独立 PID 冷读一致。`node open-b-probe.mjs` 117 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors，exit 0；未重跑无关专项或全套。
+- 两路固定副本均为 280/280 跟踪文件 Git blob 一致，B 运行前后均核对，主仓无 tracked 改动。Windows / Node v24.22.3，仅 TEMP 合成库、真实本地 API 和 DOM/VM 边界替身；合计正式补充断言 213 PASS，A 原专项 164 PASS 分列。不外推真实浏览器/DSH、PDF 解析或像素几何、图片实际解码、在线模型/OCR/用户文库、PG/MySQL、取消超时、跨进程并写、物理 I/O 故障、其他 OS/Node 或完整 npm/CI。
+- Leader 收口重读完整分页的 163 个 Issue（69 开放、94 关闭，其中关闭且带 `fixed-in-dev` 86 个、`needs-human` 0）和 243 个 PR（6 个开放），并核对两支账本与 LESSONS。纳入 #78 七项、#87、#122 重复 #121；A 排除 #45/#103B/#114/#233/#238/#291/#327/#349，B 排除 #109/#126/#156/#167/#170/#177/#188/#198/#225/#294/#378/#386/#398。两路 fingerprint 均为空，新增 Issue 0，不注册占位指纹，不把限定通过解释为既有问题已修复。
+- 日更 [#400](https://github.com/qianxi-00/dsh-paper-workbench/pull/400) 于 `2026-12-22T10:56:52Z` 合入，merge `56e27f6d3a54ceb353008878b290c57eb5082294`。本轮在最新滚动分支原始字节后追加，保留 Open268 与补记 Open266；下一日更门槛为 `2026-12-23T10:56:52Z`，本轮不另提 PR。L-015 Seen 4 已晋升 AGENTS §4，不重复提案。最新 dev 的 [CI 51039752200](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/51039752200) 失败已有 [#406](https://github.com/qianxi-00/dsh-paper-workbench/issues/406) 跟踪，本轮旧固定基线的限定巡检不替代最新 dev 全量验收。
+
+<!-- loop-v4-open:open-20261222T0930Z result:NO_NEW_FINDING -->
