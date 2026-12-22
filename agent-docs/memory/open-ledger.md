@@ -2929,3 +2929,23 @@
 | reader-study-note-previous-save-closes-newer-composer-draft | REPORTED / P2 | [#416](https://github.com/qianxi-00/dsh-paper-workbench/issues/416) | 同篇前次笔记保存成功回包关闭后来编辑/新建的composer，丢失未提交文字；持久已存内容保全。 |
 
 <!-- loop-v4-open:open-20261223T063257Z result:NEW_FINDING issue:416 -->
+
+## Open281 · 2026-12-22T23:32Z · NO_NEW_FINDING（仅已测范围）
+
+- 固定 origin/dev d70db6b3ff54f7668702567e43ee77832f56f988，tree 82f1f0540b7492f060bef44610e3b2e26f86ccd4；原生 Leader 31e50016-6da4-46a6-9c4d-1af398561a75，父交付1287。运行态 round 标识沿用 open-20261223T073258Z（标识采用本地钟值，真实入场为前一日23:32Z），不据其字面推断UTC时间。
+- 两路专属 Bot 分别新建 chat：A 5368692e-be5e-41ed-b46f-50ae3057903d、B 6bbd7b57-3abc-47ea-be6b-85d7d9e85a17；均以 codex/group/xingchi-loop/ultra 启动并核验正式 turn_context；READY 且原生 done 后登记 guard，再并行投递正式 question。入场3/6、A4/6、B5/6、回邮续办 Leader5/6，未超6、未用offline、无嵌套代理。
+- A · NO_NEW_FINDING，fingerprint=null：区域截图保存/列出/删除、两页合成PDF的真实PyMuPDF裁图、Unicode caption/page2 sidecar、真实图片handler GET/HEAD/ETag304/删除后404、移入回收站并恢复；仅对目标PNG删除设置一次合成EACCES，真实API拒绝且图片/sidecar/可发现ID保全，新PID普通重试与第三PID持久删除确认、邻篇图片及完整笔记保全。
+- A命令：node TEMP/loop-open281-a-5368692e/probe.mjs run；SQLite/JSON各warm16/cold8/verify6，合计60P/0F/0S/0最终fixtureErrors，六业务PID及runner exit0。固定source隔离目录内 PB_DB_ENGINE=sqlite node scripts/test-clips-and-formulas.mjs 另7P/0F、exit0，共67检查组；PNG和sidecar属共享文件层，不将检查组当逐assert计数。实际调用Python辅助进程，六业务PID global fetch外网尝试0。
+- B · NO_NEW_FINDING，fingerprint=null：完整未修改app实际点击/媒体change→传输适配→真实createApi ui.get/ui.set→共享ui.json队列；界面跟随系统/手动深浅/设置恢复跟随、PDF深色独立、单监听、真实400ms定时保存最新双模式、localStorage独立键、空origin重开及独立PID全字节冷读，保全nativeChat.activeConv。附属诊断RPC为平台替身，不称双数据库引擎验证。
+- B命令：node TEMP/orca-open281-b-6bbd7b57/probe.mjs run；three/four两套独立数据各warm25P/cold7P，合计64P/0F/0S/0最终fixtureErrors，四业务PID及runner exit0；固定source隔离目录 node scripts/test-v2-ui.mjs 另32P/0F、exit0，共96检查组。各定向PID networkAttempts/externalProcessAttempts均0。
+- 两路均为Windows/Node v24.22.3，源码运行前后282/282固定Git blobs匹配；Leader已点读A summary.json/totals/六PID exitCode/完整性/原专项日志与B result.json/四PID exitCode/完整性/原专项日志，未代跑业务测试。主checkout HEAD061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2、porcelain空，与测试归档SHA分开记录。
+- 防重初快照166业务Issue（68OPEN/98CLOSED，其中89CLOSED+fixed-in-dev、needs-human0）、7开放PR、双支ledger/LESSONS原始快照；两路核对#78全部7项、#87/#413/#414/#416，A近邻#227/#337/#280及已修#39/#171/#185，B近邻#126/#156；不接管Open269既有候选。本轮无新fingerprint，不为凑单调用登记或创建Issue，不关闭旧单。
+- 收口前全分页复核仍166业务Issue，67OPEN/99CLOSED，其中90CLOSED+fixed-in-dev、needs-human0；开放PR6且无指向dev。#176/PR415已由Close独立QA与合入流程收口；最新origin/dev为3fabc386bdf047a587d98da1d78e403ad8f7159b/tree75a46897755adcb5497f38f9bf6a937cec4fd8ee，较固定基线变更app.js的对话移除/重连、reader-bridge及LESSONS。本轮结论仅绑定固定d70db6b3，不外推最新dev已复验。
+- 准备错误单列保留：A首跑同源路径正常去重致2 fixtureErrors、第二轮写入字符串payload与读回对象payload跨接口比较致2红，改为同一读取边界前后全字段比较后完成全新正式数据；B空labels解析错误、初验附属RPC遗漏在TEMP修正并留原件，正式three/four全新数据增加RPC清单断言。Leader临时同步脚本的Windows ESM导入路径在远端写入前改为合法file URL；不计产品缺陷或通过数。没有安全检查中断，无需新chat重试。
+- 两支唯一Seen>=3记录L-015为dev Seen5/rolling Seen4；根AGENTS第4节已有对应规则，不重复提晋升PR。最近账本日更PR400于2026-12-22T10:56:52Z合入，下一门槛2026-12-23T10:56:52Z，当前未满24h，只追加agent/loop-memory，不另提日更PR。
+- 滚动账本从写前最新远端原始Buffer追加；独立TEMP index与hash-object --no-filters保全历史前缀，diff --check、仅账本路径、普通非force push后远端逐字节读回及主checkout未变检查作为收口条件，不直接推受保护分支。精确commit/tree/blob和字节计数见父事项的ledger-result.json。
+- 最小证据：TEMP/loop-open281-a-5368692e 的probe.mjs/summary.json、六份正式JSON/log、backend-*.json、integrity-before/after.json、original-clips.log、guard-release.json；TEMP/orca-open281-b-6bbd7b57 的probe.mjs/fixture.mjs/result.json、three/four暖冷JSON/log、integrity.json、dedupe.json、original-ui.log；Leader快照/同步脚本位于TEMP/orca-open281-31e50016。仅本机最小原件，不制作审计包。
+- 两路贡献1289/1288已done，原生state均done，已各自释放精确守卫；Leader完成远端核验后释放本人并将父交付done，不回收其他轮次或未知记录。
+- 未测真实DSH/浏览器视觉/焦点及OS媒体事件、实际PDF画布像素与真实PDF质量、真实用户库/OCR/模型/公网/外部SQL、跨进程并写、物理占用/崩溃/断电、sidecar清理失败、其他OS/Node和完整npm/CI；合成平台与受控错误结果不外推全产品无缺陷。
+
+<!-- loop-v4-open:open-20261223T073258Z result:NO_NEW_FINDING -->
