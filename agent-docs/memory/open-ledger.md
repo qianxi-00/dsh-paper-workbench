@@ -2855,3 +2855,16 @@
 - 未测真实DSH/浏览器焦点与布局、原生模型实际交付、真实PDF/用户库/公网提供方/付费服务、实际代理/超时取消、旧回包/ABA、移出恢复/分类应用失败、跨进程并写/物理I/O/崩溃/断电、外部SQL、其他OS/Node及全量npm/CI；公开游标跨PID续页不等于数据库崩溃恢复，限定通过不外推全产品无缺陷。
 
 <!-- loop-v4-open:open-20261222T183329Z result:NO_NEW_FINDING -->
+
+## Open277 · 2026-12-22T19:32:55Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 origin/dev@659780d0308e5408631997c01cb79e8dd542eec1，tree 204e1938f799cd55cad905e5f848ef228b742ed3；两次 fetch 后仍为同一基线，主工作区 porcelain 为空。该 SHA 的 CI 51149438991 与 51140954593 在核对时均为 completed/success；本轮未跑业务测试或外部能力验收。
+- 首次在线 guard 返回 Orca terminal identity unknown; guard deferred，重试后 Leader 成功登记4/6。open-a 与 open-b 各自在专属 Bot home 新建 codex/group/xingchi-loop/ultra chat，精确原生 session 分别为8f126c89-b06f-4ac9-a417-4c4cdfa3eb36、7c870523-f884-4c96-8d5a-7fbb1c41db84；仅下发 READY 预检，均已原生读回 done 与对应 READY。两路 guard 先后成功登记5/6、6/6，未启动裸 worker 或嵌套代理。
+- 正式巡检派发前，A 的在线 guard 复核连续3次返回 Orca worker activity unknown; guard deferred；B 的首次登记也曾出现同一暂态，随后登记成功。直接 worker-list 最终返回的记录均为 exited，但未拿该诊断替代在线 guard，也未放宽10000ms查询或改用offline。故A/B正式question均未发送，产品检查0项；不能记为NO_NEW_FINDING或声称任何功能正常。
+- 全分页快照覆盖163个业务Issue（68 OPEN/95 CLOSED，其中87 CLOSED+fixed-in-dev、needs-human0）、158条Issue评论及全部PR（8 OPEN），包含#78、#87与两支完整open-ledger/LESSONS。开放PR409/#186及Open269元信息RAG/关闭后搜索回包候选维持原归属；未接手Close修复或发布PR410。
+- 本轮无候选fingerprint、不登记占位指纹、新增Issue0；未将运行时暂态未经专属Bot复核就另建产品单。两支教训库唯一Seen>=3项L-015（Seen4）已晋升AGENTS §4，本轮不重复提案。
+- 两路预检session均确认done后，各自guard释放返回released=true（计数依次5、4），未释放其他轮次记录。Leader在最终汇报前释放本人6595f24e-f6ee-4db8-8883-b891a70b80f7守卫；父事项1266记录本轮实际边界并收口。
+- 最近账本日更PR400于2026-12-22T10:56:52Z合入，下一24h门槛2026-12-23T10:56:52Z；未到期，仅追加agent/loop-memory。使用最新远端原始Buffer、独立TEMP index及hash-object --no-filters保全历史前缀，普通非force push后远端读回核验。
+- 证据为本会话命令输出与父事项短摘要；TEMP下loop-open277前缀的全量去重/双支文档快照及两份未发送任务草稿仅作本轮操作材料。未测产品运行、真实DSH/浏览器、原生模型、PDF/OCR、用户库、外部数据库、网络提供方及全量npm/CI。
+
+<!-- loop-v4-open:open-20261222T193255Z result:INCOMPLETE_DISPATCH_DEFERRED -->
