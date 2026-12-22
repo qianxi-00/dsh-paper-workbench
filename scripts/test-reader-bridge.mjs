@@ -2714,6 +2714,8 @@ try {
   await checkPageHighlights(check, fixture, store, annotationApi, response)
   const { checkExportDelivery } = await import('./fixtures/export-delivery.mjs')
   await checkExportDelivery(check, fixture)
+  const { checkSettingsReadAndStudyDraft } = await import('./fixtures/settings-read-and-study-draft.mjs')
+  await checkSettingsReadAndStudyDraft(check, fixture, store, annotationApi)
 } finally {
   closeDb()
   const relative = path.relative(os.tmpdir(), dataRoot)

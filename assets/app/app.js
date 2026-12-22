@@ -100,6 +100,9 @@ const state = {
   chat: { messages: [], busy: false, abort: null, error: '', draft: '' },
   card: null,
   settings: null,
+  settingsLoadSeq: 0,
+  settingsLoading: false,
+  settingsError: '',
   fullConfig: null,
   configSaveSeq: 0, // 设置保存和快捷订阅共用，已确认的写入使旧读取失效
   settingsDraft: null,
@@ -8367,6 +8370,11 @@ function renderPromptsSection(aiDraftObj) {
 }
 
 function openSettings() {
+  const loadSeq = ++state.settingsLoadSeq
+  state.settings = null
+  state.settingsDraft = null
+  state.settingsLoading = true
+  state.settingsError = ''
   state.ocrToken = ''
   state.ocrClear = false
   state.showSettings = true
@@ -8385,6 +8393,7 @@ function openSettings() {
   loadPrompts()
   loadUsageStats()
   loadAi(true).then(() => {
+    if (!state.showSettings || loadSeq !== state.settingsLoadSeq) return
     state.aiDraft = {
       translateModel: (state.aiConfig && state.aiConfig.translateModel) || null,
       chatModel: (state.aiConfig && state.aiConfig.chatModel) || null,
@@ -8399,7 +8408,7 @@ function openSettings() {
       rpc('search.topics').catch(() => ({ domains: FALLBACK_ARXIV_DOMAINS, topics: FALLBACK_TOPIC_PRESETS })),
     ])
       .then(([value, topicData]) => {
-        if (!state.showSettings) return
+        if (!state.showSettings || loadSeq !== state.settingsLoadSeq) return
         const cfg = (saveSeq === state.configSaveSeq ? value?.config : state.fullConfig) || {}
         state.settings = { ...value, config: cfg }
         state.fullConfig = cfg
@@ -8461,14 +8470,22 @@ function openSettings() {
           },
           ocr: Object.assign({}, cfg.ocr || {}),
         }
+        state.settingsLoading = false
         renderModals()
       })
-      .catch((error) => toast(error.message))
+      .catch((error) => {
+        if (!state.showSettings || loadSeq !== state.settingsLoadSeq) return
+        state.settingsLoading = false
+        state.settingsError = error.message
+        renderModals()
+      })
   })
   renderModals()
 }
 
 function closeSettings() {
+  state.settingsLoadSeq += 1
+  state.settingsLoading = false
   state.ocrToken = ''
   state.ocrClear = false
   state.showSettings = false
@@ -8553,7 +8570,15 @@ function renderDoctorSection() {
 }
 
 function renderSettings() {
-  const settings = state.settings || { config: {}, dataRoot: '' }
+  if (state.settingsLoading || !state.settings) {
+    return h('div', { class: 'modal settings-view' },
+      h('h3', {}, '设置'),
+      h('div', { class: state.settingsError ? 'error' : 'hint' }, state.settingsLoading ? '正在读取已保存的设置…' : '设置读取失败：' + (state.settingsError || '请重试')),
+      h('div', { class: 'foot' },
+        h('button', { onclick: closeSettings }, '取消'),
+        h('button', { disabled: state.settingsLoading, onclick: openSettings }, '重试读取')))
+  }
+  const settings = state.settings
   const config = settings.config || {}
   const ai = state.aiConfig || {}
   const draft = state.aiDraft || {
@@ -9415,6 +9440,10 @@ function renderSettings() {
           id: 'settings-save',
           class: 'primary',
           onclick: async () => {
+            if (state.settingsLoading || !state.settings || sd !== state.settingsDraft) {
+              toast('设置尚未读取完成或表单已变化，请重新打开后保存')
+              return
+            }
             const customList = String(sd.topics.customText || '')
               .split(/[,，\n]/)
               .map((s) => s.trim())
@@ -10465,14 +10494,40 @@ async function addHighlight(text, capturedPageRects = null) {
 
 function insertPrompt(text) {
   if (NATIVE_READER) return askNative(text, { scope: 'paper' })
-  window.parent.postMessage({ __pb: true, type: 'insert-prompt', text }, location.origin)
-  toast('已写入当前会话输入框，回到对话里发送即可')
+  return insertComposerPrompt(text)
 }
 
 function insertGeneralPrompt(text) {
   if (NATIVE_READER) return askNative(text, { scope: 'general' })
-  window.parent.postMessage({ __pb: true, type: 'insert-prompt', text }, location.origin)
-  toast('已写入当前会话输入框，回到对话里发送即可')
+  return insertComposerPrompt(text)
+}
+
+function insertComposerPrompt(text) {
+  if (window.parent !== window) {
+    window.parent.postMessage({ __pb: true, type: 'insert-prompt', text }, location.origin)
+    toast('已请求填入会话草稿，请回到对话确认是否收到')
+    return
+  }
+  const draft = state.chat.draft || ''
+  const paperId = state.current?.meta.id
+  const conversationId = state.chats.activeId
+  const mode = state.chatMode
+  if (!state.layout.chatOpen) { state.layout.chatOpen = true; saveLayout() }
+  render(true)
+  const input = document.getElementById('chat-input')
+  const isCurrent = () => paperId === state.current?.meta.id && conversationId === state.chats.activeId && mode === state.chatMode && draft === (state.chat.draft || '')
+  if (!input || !isCurrent() || input.value !== draft) {
+    toast('未写入：当前输入框不可用或目标已变化，原草稿已保留')
+    return
+  }
+  input.focus()
+  if (!isCurrent() || input !== document.getElementById('chat-input') || input.value !== draft) {
+    toast('未写入：输入目标已变化，原草稿已保留')
+    return
+  }
+  state.chat.draft = draft + (draft ? '\n\n' : '') + text
+  input.value = state.chat.draft
+  toast('已写入当前会话输入框，确认后发送即可')
 }
 
 const P = {
