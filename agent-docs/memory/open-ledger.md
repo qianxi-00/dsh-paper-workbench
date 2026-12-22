@@ -2578,3 +2578,138 @@
 - 核对两支账本、LESSONS、133 条 Issue 评论和 226 个 PR（6 个开放）。建单前 153 个 Issue，其中已关闭且带 `fixed-in-dev` 的有 81 个，`needs-human` 为 0。#78 的跨库迁移、#87 的切篇回包、#122 与 #121 的重复记录、#289 的批量清空、#291 的学术模板和 #337 的段落语言均已排除。两个指纹首次登记，GitHub 回读只命中 #380。
 
 <!-- loop-v4-open:open-20261214T173321Z result:NEW_FINDING issue:380 -->
+
+## Open220 · 2026-12-14T18:34:33Z · 两项 P2 · [#383](https://github.com/qianxi-00/dsh-paper-workbench/issues/383)
+
+- 固定 `dev@2d7ec31338926e6da232600cf653cddbbdbd30a2`，tree `492b6bd9d75f90c231020c27ce1ebb35e2b6fcc6`。[基线 CI 49360229301](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49360229301) 六项通过。两路均在 Windows / Node v24.22.3 的独立导出目录用合成数据、原界面 DOM/VM 及真实存储 API 验证 SQLite 与 JSON。
+- A · OPEN · `db-import-restored-study-notes-missing-from-library-search`。研读笔记导出、删除再合并恢复后，列表和再次导出均保留原笔记，界面、全库 notes/all 和 Agent 均漏检，重启仍为 0 条，手动重建后恢复 1 条。两轮 `node probe.mjs run` 各 52 通过、16 失败，原检索与图谱专项 12/12 通过。与 #223 删批注、#233 重建读失败、#371 首次生成正文和 #380 高亮缺包分开跟踪。
+- B · OPEN · `zotero-collection-name-matches-unrelated-id-or-key`。限定集合名称为 `1` 时，另一集合 ID 为 1 的题录也被预览、入库并归到主题 `1`，重启与全库 RIS 都有两篇。只改另一集合 ID 后仅命中目标篇，名称与键同值时也可复现。`node probe.mjs` 两种引擎各 21 通过、9 失败，引用与界面专项 9/9、32/32 通过。#243、#250 分别涉及附件与旧快照。
+- 两项均附最小复现和验收标准。真实 DSH、浏览器、Zotero 客户端及外置数据库待验。建单前核对 154 个 Issue（65 开放、89 关闭，已关闭且带 `fixed-in-dev` 的 81 个，`needs-human` 0 个）、133 条 Issue 评论、228 个 PR（7 个开放）、#78 七项、#87、#122 重复 #121 和两支账本与教训。两个指纹首次登记，建单后 155 个 Issue 中均只命中 #383。
+- 两个专属新会话通过在线守卫后并行巡检。整点 Close221 启动后守卫一度计为 7/6，原生快照显示 6 个活动会话。两路完成并释放槽位后 Leader 复查为 5/6。上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，本轮仅追加滚动账本。
+
+<!-- loop-v4-open:open-20261214T183433Z result:NEW_FINDING issue:383 -->
+
+## Open221 · 2026-12-14T19:33:35Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 `origin/dev` 为 `2d7ec31338926e6da232600cf653cddbbdbd30a2`，tree `492b6bd9d75f90c231020c27ce1ebb35e2b6fcc6`。[基线 CI 49360229301](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49360229301) 六项通过。
+- 三次在线守卫均为 6/6，可回收槽位 0 个。`open-a` 和 `open-b` 均为 `NOT_DISPATCHED`，可靠性和体验巡检顺延。本轮未产生候选指纹，新增 Issue 0。
+- 已核对两支账本和教训、155 个 Issue（66 开放、89 关闭，已关闭且带 `fixed-in-dev` 的 81 个，`needs-human` 0 个）、133 条 Issue 评论和 8 个开放 PR。复核 #78 七项、#87 的修复记录以及 #122 重复 #121 的关闭依据。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮仅追加滚动账本。
+
+<!-- loop-v4-open:open-20261214T193335Z result:INCOMPLETE -->
+
+## Open222 · 2026-12-14T20:33:41Z · 两项 P2 · [#385](https://github.com/qianxi-00/dsh-paper-workbench/issues/385)
+
+- 固定 `dev@2d7ec31338926e6da232600cf653cddbbdbd30a2`，tree `492b6bd9d75f90c231020c27ce1ebb35e2b6fcc6`。[CI 49360229301](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49360229301) 六项通过。两个专属新会话在并发守卫放行后并行巡检，均使用 Windows、Node v24.22.3 和独立合成数据，原阅读器专项各 291/291。
+- A · OPEN · `reader-study-note-composer-repeated-submit-creates-duplicates`。同一新草稿在保存中再次提交，按钮连点、Ctrl+Enter 连按和混合操作都会生成两个 ID。SQLite 与 JSON 重开及 JSON、Markdown 导出均重复。原界面 DOM/VM 经 HTTP 实测两轮，每轮 48 通过、40 失败。#341 需提交后读回失败再重试，本例两次请求均成功。保留主动分两次新建同文笔记的能力。
+- B · OPEN · `reader-search-silent-120-hit-truncation`。七页 PDF 中有 121 处匹配，Ctrl+F 只列前 120 处，下一处回到首页。末页单独检索和提高查询限额都能命中第 121 处。Chrome 158、Edge 159 各 26 通过、3 失败。#121 涉及旧查询回包，#188 涉及浮层高亮，#198 涉及 Esc。验收需覆盖 119、120、121 和超过 200 处的导航与范围提示。
+- 建单前核对两支账本和教训、155 个 Issue（65 开放、90 关闭，其中 82 个 `fixed-in-dev`，`needs-human` 0 个）、134 条 Issue 评论和 229 个 PR（7 个开放），含 #78 七项、#87、#122 重复 #121。两指纹首次登记，建单后在 156 个 Issue 中各仅命中 #385。真实 DSH 宿主、实体按键、外部数据库和超过 200 处的搜索待验。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮仅追加滚动账本。
+
+<!-- loop-v4-open:open-20261214T203341Z result:NEW_FINDING issue:385 -->
+
+## Open223 · 2026-12-14T21:35:46Z · 两项 P2 · [#386](https://github.com/qianxi-00/dsh-paper-workbench/issues/386)
+
+- 固定 `origin/dev@249812e2d40f67d7f26af29b666b332c5a65995d`，tree `89d281b4e05ef306b98e9af8594e4e0aa15595cb`。[CI 49397605201](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49397605201) 六项通过。两个专属新会话登记时分别为 4/6、5/6，均完成巡检。
+- A · OPEN · `citations-ris-export-drops-arxiv-id-when-url-present`。RIS 导出保留项目网址但遗漏 arXiv 编号，同题同年两篇在新库中变为新增 1、重复 1，重启后仅剩一篇。补回两行 M1、清空项目网址再导出或使用 BibTeX 均恢复两篇。Windows、Node v24.22.3，真实本地库两轮各 106 项通过、18 项失败，现有引用专项 9/9。#222 为入库丢字段，#235 为并发重复新增，#378 为 BibTeX 转义。
+- B · OPEN · `reader-compare-reverse-scroll-translates-next-section`。对照页双向滚至同一位置，可见 7 段均在 Methods。向上滚后“译本节”将 10 段正文译文存入 Results，向下滚则正确存入 Methods。Chrome 158 和 Edge 159 各 19 项通过、4 项失败，使用独立 SQLite 库与模拟模型。#177 涉及原文页目录点击，Open207 的候选涉及搜索定位，本例只滚动对照正文。
+- 建单前核对两支账本和教训、156 个 Issue（65 开放、91 关闭，其中 83 个带 `fixed-in-dev`，`needs-human` 0 个）、137 条 Issue 评论、229 个 PR（6 个开放），含 #78 七项、#87 及 #122 重复 #121。两个指纹均首次登记，建单后 157 个 Issue 中各仅命中 #386。真实 DSH、在线模型、非 Chromium 浏览器及第三方 RIS 客户端待验。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮仅追加滚动账本。
+
+<!-- loop-v4-open:open-20261214T213546Z result:NEW_FINDING issue:386 -->
+
+## Open224 · 2026-12-14T22:33:40Z · 两项 P2 · [#389](https://github.com/qianxi-00/dsh-paper-workbench/issues/389)
+
+- 固定 `origin/dev@249812e2d40f67d7f26af29b666b332c5a65995d`，tree `89d281b4e05ef306b98e9af8594e4e0aa15595cb`。[CI 49397605201](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49397605201) 六项通过。两路专属新会话登记时为 5/6、6/6，均已完成。
+- A · OPEN · `reader-usage-stats-cache-shows-previous-paper-after-switch`。A 切到 B 后重开设置，“当前论文”仍显示 A 的 111 tokens、1 次请求，手动刷新才恢复 B 的 444 tokens、2 次请求。零调用论文也会沿用上篇数值，延迟回包可复现。新进程读取正确，统计文件字节相同。两轮各 48 项通过、10 项失败，原界面与提示词专项 77/77。#315 涉及读取失败覆盖历史，本例读写均成功。
+- B · OPEN · `rag-rich-annotations-shadow-page-highlights`。同篇保存原文页高亮后再添加独立富批注，每次重建索引，原高亮备注在界面、API 和 Agent 均从命中 1 条变为 0 条，删除富批注后恢复 1 条。笔记页与普通 Markdown 保留两者。SQLite/FTS5、JSON/BM25 两轮各合计 110 项通过、48 项失败，原检索与界面专项 44/44。#291 是学术导出，#223、#371、#383 是索引同步，#233 依赖读取失败，本例在成功重建时只索引一类标注。
+- 建单前核对两支账本和教训、157 个 Issue（66 开放、91 关闭，其中 83 个带 `fixed-in-dev`，`needs-human` 0 个）、138 条 Issue 评论、231 个 PR（8 个开放），含 #78 七项、#87 和 #122 重复 #121。两指纹首次登记，建单后在 158 个 Issue 中均只命中 #389。Windows、Node v24.22.3、隔离库和 DOM/VM，真实 DSH、浏览器、PDF 选区、在线模型与外置数据库待验。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮仅追加滚动账本。
+
+<!-- loop-v4-open:open-20261214T223340Z result:NEW_FINDING issue:389 -->
+
+## Open225 · 2026-12-14T23:34:39Z · 两项 P2 · [#391](https://github.com/qianxi-00/dsh-paper-workbench/issues/391)
+
+- 固定 `origin/dev@faa72e1f71e5d44d834551dbf3ca5199b67871a1`，tree `0f3da7d8636b06468cf905a7c86073de43ef463b`。[CI 49416442535](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49416442535) 六项通过。两路专属新会话登记时为 5/6、6/6，均已完成。至 `8241aaed` 仅更新了 `CHANGELOG.md`。
+- A · OPEN · `trash-restore-duplicates-reimported-paper`。移出论文、串行重导同一 DOI、恢复旧条目后，文库、摘要检索和全库 BibTeX 下载各得两条，重启后两个 ID 各有自己的笔记。同路径链接和异路径同内容副本也重复。两轮各 356 项通过、52 项失败，存储专项 175 项通过。#235 涉及并发导入，#243、#171 涉及索引提交失败，本例各步均成功。
+- B · OPEN · `reader-rich-annotation-cross-paragraph-selection-rebased-to-start`。对照阅读同页跨段拖选后，首段偏移回到 0，高亮保存了段首摘录，清除会删除选区外的批注并保留选区内的高亮。Chrome 158 四种模式正反拖选，16 个同段对照全过，跨段错存及误删各 16 例，冷读与重开一致。#61 涉及选区清洗，#87 涉及切篇回包，#98 涉及重复正文，#128 涉及原文页跨页矩形。
+- 建单前核对两支账本与教训、158 个 Issue（66 开放、92 关闭，其中 84 个带 `fixed-in-dev`，`needs-human` 0 个）、140 条评论和 232 个 PR（7 个开放），含 #78 七项及 #122 重复 #121。两指纹首次登记，建单后在 159 个 Issue 中各只命中 #391。Windows、Node v24.22.3、隔离库，覆盖 SQLite 和 JSON。A 使用 DOM/VM，B 使用浏览器与真实 API。真实 DSH、外置数据库和跨进程并发待验。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮追加滚动账本。
+
+<!-- loop-v4-open:open-20261214T233439Z result:NEW_FINDING issue:391 -->
+
+## Open227 · 2026-12-15T07:37:24Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 `origin/dev@bc06775463d36771e8e8750d9affd4d0547433a9`，tree `a875df15d7731224571a9166bae42ce3afa36539`。[CI 49440948371](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49440948371) 和 [CI 49440928752](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49440928752) 各六项通过。
+- 三次在线守卫均为 6/6。1 条过期记录缺少原生会话 `done` 状态，可回收 0 条。`open-a` 与 `open-b` 均为 `NOT_DISPATCHED`，两路巡检顺延。本轮无候选指纹，新增 Issue 0 个。
+- 已核对两支账本和教训、159 个 Issue（66 个开放、93 个关闭，其中 85 个带 `fixed-in-dev`，全库 `needs-human` 0 个）、140 条 Issue 评论和 236 个 PR（6 个开放）。复核了 #78 七项、#87 修复记录及 #122 重复 #121 的关闭依据。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入。至 2026-12-15T18:26:37Z 满 24 小时，本轮仅更新滚动账本。
+
+<!-- loop-v4-open:open-20261215T073724Z result:INCOMPLETE -->
+
+## Open226 · 2026-12-15T00:37:50Z · 两项 P2 · [#396](https://github.com/qianxi-00/dsh-paper-workbench/issues/396)
+
+- 固定 `origin/dev@8241aaed9f4ead6e4a3dc0605bc2c7562eacb27e`，tree `70e4f6532b7dc6e0bad57abc13f235d826d10534`。[CI 49422300601](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49422300601) 六项通过。两路专属新会话并行，峰值 6/6。B 路中断后在第一次新会话续验中完成，故本条在 Open227 后补记。
+- A · OPEN · `citations-ris-note-arxiv-false-dedup`。两条不同 DOI 的 RIS 记录在 N1 备注里引用同一篇 arXiv 论文，预览和导入均判为新增 1、重复 1，导出给首篇加上他篇编号。反序只留另一篇，已存参考篇时两条都漏收。移除备注或改为普通文字后均入库。两轮各 372 项通过、108 项失败，五组对照 300/300 通过。#386 涉及导出丢失本篇编号，#235 涉及并发导入。
+- B · OPEN · `reader-zh-annotation-clear-uses-pre-retranslation-offsets`。只看译文时，同段重译换序后标注按摘录显示，清除仍按旧偏移判交。选中「峰值延迟」却删除「平均延迟」的批注和备注，换序 8/8 误删，原语序对照 8/8 正确。正反向拖选、当场或重开后清除均核对请求 ID 和冷读。#391 涉及跨段划选，本例同段选区准确。
+- Windows、Node v24.22.3、合成资料、SQLite 与 JSON。A 用 DOM/VM 和真实本地 API，B 用 Chrome 158 和固定模型回复。真实 DSH、外置数据库与外部模型待验。
+- 建单前核对两支账本与教训、159 个 Issue（66 个开放、93 个关闭，其中 85 个带 `fixed-in-dev`，`needs-human` 0 个）、140 条 Issue 评论和 236 个 PR（6 个开放）。已排除 #78、#87、#98 以及 #122 重复 #121。两指纹首次登记，回读 160 个 Issue 均只命中 #396。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，2026-12-15T18:26:37Z 满 24 小时。
+
+<!-- loop-v4-open:open-20261215T003750Z result:NEW_FINDING issue:396 -->
+
+## Open229 · 2026-12-15T09:34:48Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 `origin/dev@bc06775463d36771e8e8750d9affd4d0547433a9`，tree `a875df15d7731224571a9166bae42ce3afa36539`。[推送 CI 49440928752](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49440928752) 和 [PR CI 49440948371](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49440948371) 各六项通过。
+- Leader 三次在线守卫均返回 7/6。原生快照中有 6 个运行中会话（含本轮），另有 1 条过期登记的会话末条为 `error`，缺少 `done`，可回收 0 条。`open-a`、`open-b` 均为 `NOT_DISPATCHED`，顺延至下一轮。本轮无候选指纹，新增 Issue 0 个。
+- 核对两支账本与教训、160 个 Issue（67 个开放、93 个关闭，其中 85 个带 `fixed-in-dev`，全库 `needs-human` 0 个）、141 条 Issue 评论及 237 个 PR（7 个开放）。复核 #78 七项、#87 的修复记录和 #122 重复 #121 的关闭依据。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，至 2026-12-15T18:26:37Z 满 24 小时。本轮仅追加滚动账本。
+
+<!-- loop-v4-open:open-20261215T093448Z result:INCOMPLETE -->
+
+## Open228 · 2026-12-15T08:34:30Z · 两项 P2 · [#398](https://github.com/qianxi-00/dsh-paper-workbench/issues/398)
+
+- 固定 `origin/dev@bc06775463d36771e8e8750d9affd4d0547433a9`，tree `a875df15d7731224571a9166bae42ce3afa36539`。[推送 CI 49440928752](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49440928752) 六项通过。两路专属新会话并行派发后守卫为 6/6。巡检期间有一次续期阶段计入 6 个运行会话和 1 条过期未确认记录，守卫拒绝续期并保留原登记。A 完成后续期恢复，故本轮在 Open229 后补记。
+- A · OPEN · `citations-bibtex-corporate-author-loses-literal-name`。明确分组的机构作者 `{{North Bay, Water Office}}` 导出时丢失内层花括号，重导后变为 `Water Office North Bay`，重启后仍错序。独署、混署均复现，补回分组后四篇署名全部正确。APA、IEEE、GB/T 7714 也误用个人缩写。SQLite 和 JSON 合计 168 项通过、30 项失败，原引用专项 9/9 通过。#222 涉及卷期字段，#378 涉及题名字面符号。
+- B · OPEN · `reader-compare-substring-drops-distinct-subheadings`。单页文本 PDF 仅有一级书签 Results，四种对照排版均保留 74% 和 39%，却隐藏 Results on Adults 和 Results on Children。整节标题按子串去重导致组名消失。改父标题为 Outcomes 或补二级书签后恢复。两次独立新库各 40 项通过、8 项失败，每轮对照 32/32 通过。#109 涉及目录降级，#177 涉及跳节，#386 涉及滚动后翻译错节。
+- Windows、Node v24.22.3、合成题录及文本 PDF。A 使用实际文库 API 和新进程冷读，B 使用 Chrome 158、原页面和预置译文。真实 DSH、外置数据库、扫描件 OCR 和在线模型待验。
+- 建单前核对两支账本与教训、160 个 Issue（67 个开放、93 个关闭，其中 85 个带 `fixed-in-dev`，`needs-human` 0 个）、141 条 Issue 评论及 237 个 PR（7 个开放）。已排除 #78、#87、#122 重复 #121、#391、#396 和 PR #397。两指纹均首次登记，回读 161 个 Issue 仅命中 #398。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，2026-12-15T18:26:37Z 满 24 小时。
+
+<!-- loop-v4-open:open-20261215T083430Z result:NEW_FINDING issue:398 -->
+
+## Open245 · 2026-12-16T07:32Z · NO_NEW_FINDING（限定范围）
+
+- 固定 `origin/dev@b660af11eca447838a92187835d24d07232d686f`，tree `9c9303b28e48e51891c219bd7bec3f63ed4fe1c6`。[CI 49533195008](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49533195008) 六项通过。首次在线守卫因旧会话占槽拒绝派发，恢复后两路专属新会话分别登记，最高 6/6；未使用额外 worker 或子代理。
+- A · `NO_NEW_FINDING`。沿 `createApi db.import → store → db-backend → db` 核对多篇备份 merge/replace。`node scripts/test-db-import.mjs`：SQLite 53/53、JSON 53/53，共 106 PASS / 0 FAIL / 0 SKIP，exit 0。完整往返、部分 merge、空 replace、邻篇保全和第二篇校验失败整批回滚均通过，重开连接及独立进程读回一致。与 #41 等提交回滚边界和既有账本重复；未新增底层落盘失败或强制退出实验。
+- B 首次 `INCOMPLETE`：仓外合成标注缺少必填 `paragraphKey`，0 个产品断言，不能据此判定无新增。按规则另开专属新会话重试 1 次，校准真实 schema 和 JSON 传输边界后完成 `node probe.mjs`：24 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors，exit 0，外部网络请求 0。
+- B 重试 · `NO_NEW_FINDING`。原笔记页 Markdown 按钮经真实 `paper.exportMarkdown` 和下载 Blob，文件名、MIME、463 字节内容与 API UTF-8 完全一致，SHA-256 均为 `a7951f8af5f36abcb0b78aa77f1ba36f34b85234295d6615ee5fbade0f58c5d1`。研读笔记、Unicode、两类标注备注、原文译文保留；切换邻篇后下载范围正确，`includeTrans=false` API 对照排除译文，界面和持久状态保全。279/279 固定源码 blob 一致。
+- B 排除 #227 截图资源、#291 学术模板来源、#358 Markdown 来源侧身份、#380 单篇 JSON 高亮遗漏；这些边界未被本轮结果判为已修复。一次状态红灯来自夹具共享对象引用，按真实 JSON 传输复制后消失，没有登记为产品问题。
+- 本轮核对两支账本及教训、161 个全状态 Issue（68 开放、93 关闭，其中 85 个关闭且带 `fixed-in-dev`，`needs-human` 0）、155 条评论及 238 个 PR（7 个开放）。复核 #78 七项、#87 修复与 #122 重复 #121；无新增 fingerprint，新增 Issue 0 个。A/B 共 130 个有效断言通过，夹具准备错误另列，不计产品失败。
+- Windows / Node v24.22.3，仅合成临时库。A 使用 SQLite/JSON；B 使用 DOM/VM、真实 API 和 SQLite。未验真实浏览器或 DSH、系统下载目录、真实论文及在线服务、外置 SQL、跨进程并发写或物理断电；未跑完整 npm/CI 套件。A 临时副本清理被自动审查拒绝，保留原目录，没有替代删除。
+- Open246（chat `e32fe3dd`）、Open247（`ca231e08`）、Open248（`03c12d1d`）均核实同一 SHA/tree 后 `COALESCED` 至本轮，未重复派发、建单或写滚动分支。Open246 首检 7/6 后复检通过，三轮均只释放本人守卫；不是三次额外独立巡检。
+- 上次日更 [#381](https://github.com/qianxi-00/dsh-paper-workbench/pull/381) 于 2026-12-14T18:26:37Z 合入，已超过 24 小时。本轮将原滚动增量与上述结果一并对齐最新 `dev` 提交唯一日更 PR，历史账本字节保持原样。
+
+<!-- loop-v4-open:open-20261216T0732Z result:NO_NEW_FINDING -->
+<!-- loop-v4-open:open-20261216T083317Z result:COALESCED into:Open245 -->
+<!-- loop-v4-open:open-20261216T093701Z result:COALESCED into:Open245 -->
+
+## Open249 · 2026-12-16T10:30Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 `origin/dev@afee54d8a39cae7a6311d7016f32b29aa7762ab4`，tree `e4a90e97bfd5b6a498c6a81b94bff1b1db67d6ed`。基线 CI [49772861555](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/49772861555) attempt 1 为 5/6 通过，Windows Node 22 的 `Run full test suite` 失败；恢复工作由 Close249 继续处理，本轮不归因、不将旧基线绿灯外推至当前版本。
+- 首次在线守卫报 `Orca terminal identity unknown; guard deferred`；临时终端消失后重新登记成功，`activeCount=6`、`maxConcurrency=6`。完整快照为 85 个工作区、未截断，含 4 个 Leader、1 个独立 QA 和 1 个发布会话。没有释放其他轮次或仍在运行的会话。
+- `open-a`、`open-b` 均为 `NOT_DISPATCHED`，本轮 `INCOMPLETE / DISPATCH_DEFERRED`，不能记为“无新问题”。Open245 的双路报告绑定旧 `b660af11`，仅供去重参考，不充作本轮新基线验收。无候选 fingerprint，新增 Issue 0。
+- 已加载全部 161 个 Issue（67 开放、94 关闭，其中 86 个关闭且带 `fixed-in-dev`，全库 `needs-human` 0）、239 个 PR（7 开放），并核对 #78 七项、#87、#122 与 #121 的重复关系，以及固定 `dev` 与滚动分支的账本和 `LESSONS.md`。#338 已由 PR397 合入并关闭，保留 `fixed-in-dev`。
+- 上次账本日更 PR381 于 2026-12-14T18:26:37Z 合入，已超过 24h；唯一后续日更 PR400 已开放，head `9f864fb134afc4d2fae92bc3077f85cca8f4cbb5` 六项 CI 通过，独立 QA 由 Open245 维护。本轮记录在其冻结验收结束后的安全写入点追加到 `agent/loop-memory`，不另建重复账本 PR；最终合入仍遵循最新 head 的 CI、独立 QA 和 merge-lock。
+
+<!-- loop-v4-open:open-20261216T1030Z result:INCOMPLETE -->
+
+## Open250 · 2026-12-16T11:33:19Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 origin/dev 为 afee54d8a39cae7a6311d7016f32b29aa7762ab4，tree e4a90e97bfd5b6a498c6a81b94bff1b1db67d6ed。较 Open245 的 b660af11 已变化，本轮未按同基线归并。原 CI 49772861555 的 attempt 2 已 completed/success，Windows、Ubuntu、macOS × Node 20/22 六矩阵均成功。只对原失败 job 重跑，其他成功项继承；本轮未再次重跑或修改源码。
+- Leader 首次在线 guard 为 4/6；发布 QA 默认终端曾导致 Orca terminal identity unknown; guard deferred。原归属核实终端已退出、列表为空，未移除 QA 工作区；之后 Leader guard 为 5/6。
+- open-a 新原生准备会话 89cf3f5e-b437-472c-ab3d-a00aa2cd5fca 仅回复 READY、state=done；正式任务前 guard 返回 Concurrency cap reached (6/6); deferring open-a to protect upstream 10-session limit，question 未发送。open-b 未创建。两路均 NOT_DISPATCHED，无本轮业务断言与候选指纹，新增 Issue 0；不能据此声称无新增问题。巡检顺延，不使用 offline 或放宽上限。
+- 已读取 dev 与 agent/loop-memory 两支账本和教训，核对全部 161 个业务 Issue（67 开放、94 关闭，其中 86 个关闭且带 fixed-in-dev、needs-human 为 0）、155 条 Issue 评论与全分页 PR；含 #78 七项、#87、#122 重复 #121 和刚关闭的 #338。L-015 Seen 4 已晋升 AGENTS.md，不重复建晋升 PR。
+- 最近账本日更 #381 于 2026-12-14T18:26:37Z 合入，已超过 24 小时；唯一日更 #400 仍开放，由 Open245 维护。本轮段与 Open249 暂存段在下一安全写入点批量追加到 agent/loop-memory，保持历史字节、非 force 推送并核验远端，不另建日更 PR。发布准备 #401 保持合入队头优先；普通账本 PR 继续走最新基线、独立 QA、六项 CI 与 merge-lock。
+
+<!-- loop-v4-open:open-20261216T113319Z result:INCOMPLETE -->
