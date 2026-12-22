@@ -2713,3 +2713,18 @@
 - 最近账本日更 #381 于 2026-12-14T18:26:37Z 合入，已超过 24 小时；唯一日更 #400 仍开放，由 Open245 维护。本轮段与 Open249 暂存段在下一安全写入点批量追加到 agent/loop-memory，保持历史字节、非 force 推送并核验远端，不另建日更 PR。发布准备 #401 保持合入队头优先；普通账本 PR 继续走最新基线、独立 QA、六项 CI 与 merge-lock。
 
 <!-- loop-v4-open:open-20261216T113319Z result:INCOMPLETE -->
+
+
+## Open268 · 2026-12-22T10:33:48Z · NO_NEW_FINDING（限定范围）
+
+- 固定 `dev@061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2`，tree `8b1d971addc955124f17c68c68b20267e0821ac9`，基线 CI [50016664687](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/50016664687) 六项通过。两路专属 Bot 均以 `codex/group/xingchi-loop/ultra` 新 chat、原生 READY/done 后正式派发，派发前在线 guard 为 6/6，未开嵌套执行会话。
+- A · `NO_NEW_FINDING`。普通订阅刷新沿 arXiv/OpenAlex、三键归并、partialErrors、分页与重试位置至界面完成状态；`node scripts/test-arxiv-feed.mjs` 35 PASS，`node scripts/test-search-pagination.mjs` 9 PASS，均 exit 0、0 FAIL。只对上述专项覆盖作结论，不声称真实外网或额外场景已验证。源码 `lib/arxiv.js:2229,2384,3100`、`assets/app/app.js:9560`。
+- B · `NO_NEW_FINDING`。真实完整 app.js 的 DOM/VM、createApi/store/RAG 与 FTS5，4 篇合成论文：题名大小写、年份、Unicode 标签、第二分类、arXiv 号及无命中筛选；隐藏选择仍保留 C/B 两篇，分类预览取消零 apply，对比综述原生桥仅发一次且仅含两篇 ID；清空/折叠/取消选择与全库检索 all/notes/doc 均符合。API 按 addedAt 倒序，侧栏按首遇分类分组并保留组内顺序，检索卡片符合 API 排名；界面没有独立排序控件，不推称有相关功能承诺。
+- B 命令 `node C:/Users/15146/AppData/Local/Temp/open268-b-875fd0bb92fa41ce89321b00f49923fb/run.mjs run`：25 PASS；同脚本 `cold`：4 PASS；`baseline` 执行原 `scripts/test-v2-ui.mjs`：32 PASS；均 exit 0、0 FAIL/0 SKIP，正式累计 61 PASS。独立进程仅冷读 API、顺序与字节，不等同冷启动 UI。4 篇 meta.json 和 index.json 前后字节一致，207 个固定源码 blob 差异 0。源码 `lib/store.js:444`、`lib/index.js:1309,1450`、`lib/rag.js:892`、`assets/app/app.js:3054,3285,3303,13292,13339`、`docs/guide.md:14`。
+- B 夹具准备另列：首次 file: URL 作文件路径导致 0 断言停止；次轮 23P/2 红来自 DOM 替身未反射 checked 与不存在的标题选择器，只修 TEMP 夹具后最终 25P；另两次转义命令未执行产品断言。准备轮不累计，不据此登记产品问题。原准备日志保留，最终 fixtureErrors=0。
+- Leader 收口重读 163 个业务 Issue（69 开放、94 关闭，其中 86 个关闭且带 `fixed-in-dev`、`needs-human` 0）和 6 个开放 PR；两分支完整账本/LESSONS 已读。纳入 #78 七项、#87、#122 重复 #121；A 对照 #208/#204/#105/#137/#330，B 补查 #144/#179/#257/#278/#376/#315/#389/#223/#216/#224 及 7 条评论。无新 fingerprint，不写空 dedupe 记录，新增 Issue 0。
+- Windows / Node v24.22.3，仅隔离合成库；两路合计 105 个正式断言通过。未验真实浏览器/DSH 原生接收与模型、真实 PDF/用户文库、外网/收费服务/OCR/Vault、B 的 JSON 回退/PG/MySQL、跨进程并发/故障或完整 npm/CI；不将结果外推到 Open267 讲解/目录图表或 Open266 报告导出。两路执行项均 done，原身份 guard 各自释放。
+- 账本日更 [#400](https://github.com/qianxi-00/dsh-paper-workbench/pull/400) 已于 `2026-12-22T10:56:52Z` 合入，merge `56e27f6d3a54ceb353008878b290c57eb5082294`。写入前已确认 dev 与恢复后的滚动分支均包含账本 blob `7dda917eff5b33d04b6f9c8eaff6e661372ba070`，仅保全最新原始字节前缀后追加；下一 24h 门槛为 `2026-12-23T10:56:52Z`，本轮不新建日更 PR。
+- 收口时最新 dev `56e27f6d` 的 [CI 51039752200](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/51039752200) 六项失败，已存在 [#406](https://github.com/qianxi-00/dsh-paper-workbench/issues/406) 跟踪；本轮固定旧 SHA 的限定巡检不等于最新 dev 全量验收。仅写滚动账本，不推进普通合入或发布。L-015 Seen 4 已晋升 AGENTS.md，不重复提案。
+
+<!-- loop-v4-open:open-20261222T103348Z result:NO_NEW_FINDING -->
