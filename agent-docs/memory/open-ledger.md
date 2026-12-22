@@ -2728,3 +2728,16 @@
 - 收口时最新 dev `56e27f6d` 的 [CI 51039752200](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/51039752200) 六项失败，已存在 [#406](https://github.com/qianxi-00/dsh-paper-workbench/issues/406) 跟踪；本轮固定旧 SHA 的限定巡检不等于最新 dev 全量验收。仅写滚动账本，不推进普通合入或发布。L-015 Seen 4 已晋升 AGENTS.md，不重复提案。
 
 <!-- loop-v4-open:open-20261222T103348Z result:NO_NEW_FINDING -->
+
+## Open266 · 2026-12-22 · NO_NEW_FINDING（限定已执行范围）
+
+- 固定 dev SHA 061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2，tree 8b1d971addc955124f17c68c68b20267e0821ac9。两路均经专属新 chat 执行，运行参数 codex / group/xingchi-loop / ultra 已核对；在线守卫获准占用最高 6/6，未启动嵌套代理。
+- A 首轮补充夹具在暂停前等待节流缓存落盘，完成 16 个断言后发生 2 次夹具超时，记 INCOMPLETE；不计产品失败，也不叠加到重试总数。新会话重试1以 manager completed=6 触发暂停，等待正常 pause 收尾后再读持久库。
+- A 重试1：node probe.mjs run 在 SQLite、JSON 各完成 warm 19 / cold 17 / verify 13 项，补充共 98 PASS；node repo/scripts/test-translate-jobs.mjs 原专项 12 PASS，合计 110 PASS / 0 FAIL。每后端三进程 exit0：16 次并发 start 共用任务，8 次 pause 后持久缓存 6/7，独立进程 16 次 resume 仅补缺译 p6，第三进程冷读 done；邻篇与范围外段落保全。280/280 固定源码 blob 一致。
+- B 原会话回邮前中断，新会话重试1回收真实工具记录：test-native-client 6、test-native-workbench 79、test-paper-context 20、test-session 26 项均 PASS / exit0；test-reader-bridge 可见末尾 321 PASS / 0 FAIL，但原日志中段被裁剪且退出码未记录，历史日志回收完整性仍为 INCOMPLETE，不能补称全部 exit0。五项可见汇总 452 PASS / 0 FAIL，未重复运行整套。
+- B 最小续验：node --check probe-extension.mjs 与 node probe-extension.mjs 均 exit0，18 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors。正常 Provider 与仅缺 Provider 各 9 项：阅读器保留、诊断明确、同 session 单次提交、草稿附件保全、完整页打开同一会话；未证实偏离现行能力分层契约。旧扩展工具解析错误发生在产品断言前，另列而不计产品失败。
+- 去重覆盖固定 dev 与滚动分支的 ledger / LESSONS、巡检时全部 162 个 Issue（68 OPEN / 94 CLOSED，含 86 CLOSED + fixed-in-dev，needs-human 0）和 7 个开放 PR；核对 #78、#87、#122 重复 #121 及 #404 等近邻。两路 fingerprint 均为 null，无可复现新候选，新增 Issue 0；不注册占位指纹。
+- 仅合成临时库及宿主 DOM/VM；未验真实 DSH/浏览器、在线模型/OCR、真实论文、PG/MySQL、运行中强杀/断电、跨进程同时控制及磁盘故障，未跑全量 npm/CI。结论只覆盖已执行范围，不表示既有登记问题已修复。A 临时目录递归清理被自动审批拒绝，保留原目录，未尝试替代删除。
+- 摘要等待账本冻结解除后补记：日更 PR #400 已于 2026-12-22T10:56:52Z 合入 dev 56e27f6d3a54ceb353008878b290c57eb5082294，ledger blob 7dda917eff5b33d04b6f9c8eaff6e661372ba070。本次只追加滚动分支，保全原始历史前缀；距日更不足 24h，不再新建账本 PR。
+
+<!-- loop-v4-open:open-20261222T163448Z result:NO_NEW_FINDING -->
