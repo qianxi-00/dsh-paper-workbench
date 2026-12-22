@@ -9,6 +9,11 @@
 
 ## 活跃教训记录
 
+### L-I170：滚动提交页码时也要同步分页控件的边界
+- **Seen**：1（2026-12-23 #170；`assets/app/app.js`、`scripts/test-reader-bridge.mjs`、`scripts/test-reader-zoom.mjs`）
+- **现象**：连续滚动已更新当前页、输入框、状态栏和 reader-state，但按钮的 disabled 只在完整渲染时计算；离开首末页仍无法使用对应方向，到达边界又可能仍显示可用。
+- **规避做法**：在观察器、主动滚动取消导航和短页锚定释放共用的页码提交入口更新按钮属性，保留节点与滚动位置，不通过整页重绘修正。六页 DOM/VM 回归覆盖双向首末页、连续滚动、原生消息与正常导航；真实浏览器以自然滚动观察器和 HTMLButtonElement.click() 核对 disabled 属性、点击抑制、合法输入与页签返回。DOM/VM 旧实现为 342 PASS / 5 FAIL；补齐合成页图和 PDF 元信息的浏览器夹具在旧实现只剩 4 项边界失败，首次页图 404 造成的额外布局失败单独保留，不算产品证据。合成 HTTP/PDF 响应不替代真实 DSH、用户 PDF 或触控输入验收。
+
 ### L-I406：裁剪取字不能改写常驻 PDF 页的几何
 - **Seen**：1（2026-12-22 #406，`assets/pdf_tool.py`、`scripts/test-pdf-quality.py`）
 - **现象**：PyMuPDF 2.1 原始回归通过，CI 升到 2.3 后六个旋转/cropbox 场景取字为空；实测 `Page.get_text("text", sort=True)` 调用 `remove_rotation()`，改写旋转、cropbox 和缓存页，已逆旋转的框失效，后续渲染也受影响。

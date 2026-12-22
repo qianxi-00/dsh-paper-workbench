@@ -156,6 +156,60 @@ async function check(name, run) {
   catch (error) { console.error('FAIL  ' + name, error); failed++ }
 }
 
+for (const [start, pages] of [[1, [2]], [1, [6]], [6, [5]], [6, [1]], [1, [2, 6, 5, 1, 2]]]) {
+  await check(`page spy keeps pager boundaries in sync: ${[start, ...pages].join(" → ")}`, async () => {
+    const f = await fixture()
+    try {
+      await f.open()
+      await f.button('原文页').emit('click'); await f.settle()
+      const input = f.document.querySelector('.pager input')
+      input.value = String(start); await input.emit('change'); await f.settle()
+      const stage = f.document.querySelector('.page-scroll')
+      const pager = f.document.querySelector('.pager')
+      const spy = f.observers.findLast(item => item.options?.root === stage && item.options.rootMargin === '-45% 0px -45% 0px')
+      assert.ok(spy, 'the mounted reader registers a page observer')
+      for (const page of pages) {
+        const target = stage.querySelector(`.page-wrap[data-page="${page}"]`)
+        assert.ok(target)
+        spy.callback([{ isIntersecting: true, target }])
+        assert.equal(f.api.state.page, page)
+        assert.equal(String(pager.querySelector('input').value), String(page))
+        assert.equal(f.document.querySelector('.statusbar .cur-page').textContent, '第 ' + page + ' 页')
+        assert.equal(f.messages.findLast(item => item.data.type === 'reader-state').data.paper.page, page)
+        assert.equal(Boolean(pager.querySelector('[title="上一页"]').disabled), page === 1, 'previous boundary')
+        assert.equal(Boolean(pager.querySelector('[title="下一页"]').disabled), page === 6, 'next boundary')
+        assert.equal(f.document.querySelector('.page-scroll'), stage, 'scrolling preserves page nodes')
+        assert.equal(f.document.querySelector('.pager'), pager, 'scrolling updates controls without repainting')
+      }
+    } finally { f.dispose() }
+  })
+}
+
+await check('pager buttons, legal input and tab return retain boundary navigation', async () => {
+  const f = await fixture()
+  const click = async title => {
+    const button = f.document.querySelector(`.pager button[title="${title}"]`)
+    assert.equal(Boolean(button.disabled), false, 'only activate enabled controls')
+    await button.emit('click'); await f.settle()
+  }
+  try {
+    await f.open()
+    await f.button('原文页').emit('click'); await f.settle()
+    await click('下一页'); assert.equal(f.api.state.page, 2)
+    await click('上一页'); assert.equal(f.api.state.page, 1)
+    const input = f.document.querySelector('.pager input')
+    input.value = '6'; await input.emit('change'); await f.settle()
+    assert.equal(f.api.state.page, 6)
+    assert.equal(Boolean(f.document.querySelector('.pager [title="下一页"]').disabled), true)
+    await click('上一页'); assert.equal(f.api.state.page, 5)
+    await f.document.querySelector('button[data-tab="compare"]').emit('click'); await f.settle()
+    await f.button('原文页').emit('click'); await f.settle()
+    assert.equal(f.api.state.page, 5)
+    assert.equal(Boolean(f.document.querySelector('.pager [title="上一页"]').disabled), false)
+    assert.equal(Boolean(f.document.querySelector('.pager [title="下一页"]').disabled), false)
+  } finally { f.dispose() }
+})
+
 await check('open log drawer follows the active paper', async () => {
   const reads = []
   const f = await fixture('?embed=1&native=1', async (url, init) => {

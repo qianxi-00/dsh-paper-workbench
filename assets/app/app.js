@@ -5929,6 +5929,10 @@ function setupPageScroll(stage) {
       state.page = page
       const input = document.querySelector('.pager input')
       if (input) input.value = String(page)
+      const previous = document.querySelector('.pager [title="上一页"]')
+      if (previous) previous.disabled = page <= 1
+      const next = document.querySelector('.pager [title="下一页"]')
+      if (next) next.disabled = meta.pageCount > 0 && page >= meta.pageCount
       const label = document.querySelector('.statusbar .cur-page')
       if (label) label.textContent = '第 ' + page + ' 页'
       state.native.blockId = ''

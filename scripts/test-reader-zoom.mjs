@@ -173,6 +173,58 @@ async function measure() {
     query('[title="适合宽度"]').click()
     await check(100)
   }
+  // Real layout/IntersectionObserver and native disabled-click behavior on a six-page reader.
+  Object.assign(state.current.meta, { pageCount: 6, hasText: false })
+  Object.assign(state, { zoom: 1, page: 1, pendingPage: 1 })
+  render(true); loadImages(); await settle()
+  function pager(page, label) {
+    const previous = query('.pager [title="上一页"]')
+    const next = query('.pager [title="下一页"]')
+    samples.push(`${label} => page ${state.page}, disabled ${previous.disabled}/${next.disabled}`)
+    if (state.page !== page || Number(query('.pager input').value) !== page || query('.statusbar .cur-page').textContent !== `第 ${page} 页`) {
+      errors.push(`${label} inconsistent current page`)
+    }
+    if (previous.disabled !== (page === 1) || previous.hasAttribute('disabled') !== (page === 1) || next.disabled !== (page === 6) || next.hasAttribute('disabled') !== (page === 6)) {
+      errors.push(`${label} stale pager boundaries`)
+    }
+  }
+  async function disabledClick(title, page) {
+    const button = query(`.pager [title="${title}"]`)
+    let clicks = 0
+    button.addEventListener('click', () => { clicks++ })
+    button.click() // Native HTMLButtonElement.click() must suppress a disabled control.
+    await settle()
+    if (clicks || state.page !== page) errors.push(`disabled ${title} received a click or navigated`)
+  }
+  async function scrollPage(page) {
+    const stage = query('.page-scroll')
+    const target = stage.querySelector(`[data-page="${page}"]`)
+    stage.scrollTop += rect(target).top - rect(stage).top - Math.max(0, (stage.clientHeight - rect(target).height) / 2)
+    await settle()
+    if (query('.page-scroll') !== stage) errors.push('scroll replaced the reader')
+    pager(page, `six-page scroll to ${page}`)
+  }
+  async function enabledClick(title, page) {
+    const button = query(`.pager [title="${title}"]`)
+    if (button.disabled) { errors.push(`${title} unexpectedly disabled before navigation`); return }
+    button.click(); await settle(); loadImages(); await settle()
+    pager(page, `six-page ${title}`)
+  }
+  pager(1, 'six-page initial boundary')
+  await disabledClick('上一页', 1)
+  for (const page of [2, 6, 5, 1]) await scrollPage(page)
+  await enabledClick('下一页', 2)
+  await enabledClick('上一页', 1)
+  const input = query('.pager input')
+  input.value = '6'; input.dispatchEvent(new Event('change'))
+  await settle(); loadImages(); await settle()
+  pager(6, 'six-page legal input')
+  await disabledClick('下一页', 6)
+  await scrollPage(5)
+  query('button[data-tab="compare"]').click(); await settle()
+  query('button[data-tab="page"]').click(); await settle(); loadImages(); await settle()
+  pager(5, 'six-page tab return')
+  await enabledClick('下一页', 6)
   return { samples, errors }
 }
 
@@ -182,7 +234,10 @@ try {
   const css = await readFile(new URL('../assets/app/style.css', import.meta.url), 'utf8')
   const fixture = `<!doctype html><meta charset="utf-8"><style>${css}</style>
     <div id="app"></div><div id="toast" hidden></div>
-    <script>window.fetch = async () => ({ json: async () => ({ ok: true, value: {} }) })</script>
+    <script>window.fetch = async url => ({ json: async () => ({ ok: true, value:
+      url.endsWith('/pdf.text') ? { pages: [{ w: 600, h: 800, blocks: [] }] } :
+      url.endsWith('/pdf.info') ? { pages: 6 } : {}
+    }) })</script>
     <script type="module">${app}</script>
     <script>window.addEventListener('load', async () => {
       let result
@@ -194,6 +249,10 @@ try {
   let report = ''
   const server = createServer(async (req, res) => {
     if (req.url === '/' && req.method === 'GET') return res.writeHead(200, { 'Content-Type': 'text/html' }).end(fixture)
+    if (req.url.startsWith('/paper-workbench/api/page?') && req.method === 'GET') {
+      const scale = Number(new URL(req.url, 'http://localhost').searchParams.get('scale'))
+      return res.writeHead(200, { 'Content-Type': 'image/svg+xml' }).end(`<svg xmlns="http://www.w3.org/2000/svg" width="${600 * scale}" height="${800 * scale}"/>`)
+    }
     if (req.url !== '/result' || req.method !== 'POST') return res.writeHead(404).end()
     req.setEncoding('utf8')
     for await (const chunk of req) report += chunk
