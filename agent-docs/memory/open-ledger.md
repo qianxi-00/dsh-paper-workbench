@@ -2885,3 +2885,23 @@
 - Windows/Node24.22.3隔离合成数据。A为真实本地存储的合成故障；B仅公式RPC为真实createApi→clips→store，doc.get/元信息经真实store合成transport，DOM/PDF/宿主/KaTeX/剪贴板为平台夹具。未测真实DSH/浏览器、真实PDF抽取质量/文库、模型/OCR/付费服务、PG/MySQL、多进程同时写入、真实OS故障/崩溃/断电、其他OS/Node或全量npm/CI；限定对照不等于全产品验收。
 
 <!-- loop-v4-open:open-20261222T203257Z result:NEW_FINDING issue:413 duplicate-closed:414 -->
+
+
+## Open279 · 2026-12-22T21:30:00Z · NO_NEW_FINDING（仅已测范围）
+
+- 固定 origin/dev SHA d70db6b3ff54f7668702567e43ee77832f56f988，tree 82f1f0540b7492f060bef44610e3b2e26f86ccd4；精确 push CI 51173753695 completed/success。Leader 原生 chat 51e2e70f-1f3b-4b60-a469-ad31100f8171，父交付1276；open-a/open-b 各自新 chat 以 codex/group/xingchi-loop/ultra 启动，READY 且原生 done 后正式发 question，无嵌套代理。
+- 在线守卫：Leader入场2/6，两路精确原生session登记分别3/6、4/6；A为91eb36de-f73a-4a7e-81dd-3afe0c94cfb6，B为6859785a-d8b0-4d71-b0d6-41bc83e51157。交付回邮后Leader重入2/6；不使用offline或未登记worker替代守卫。
+- A · NO_NEW_FINDING，fingerprint=null。真实数据库导出三篇合成文献，原备份入口核验导出JSON头/范围/四类内容、文件选择取消零RPC、读取失败不导入、重复merge、单篇恢复；SQLite第二篇写入停止与JSON提交文件不可写对照验证整批回滚、邻篇保全、解除故障重试及独立PID冷读一致。本基线没有独立备份预览接口，不将JSON结构核验写成预览功能验收。
+- A命令：TEMP/open279-a-91eb36de 下 node run.mjs 调度SQLite/JSON各warm与repeat两个独立业务PID，各10P/0F/0S/0fixtureErrors，共40P，四次exit0；原 node scripts/test-db-import.mjs 为SQLite53P/JSON53P，共106P/0F，exit0。正式合计146P；预设 synthetic second-paper write paused 与 EISDIR 保留在原结果，不计产品失败。
+- B · NO_NEW_FINDING，fingerprint=null。每引擎31篇合成文献含同题不同ID，原完整app.js事件接真实createApi/store/classify/citations/RAG，验证筛选后两篇隐藏选择保留、31/30/10/2/1/0计数和按钮、分类预览逐行选择及取消零apply；仅修改目标篇，其余30篇meta字节保全，独立PID冷读一致。
+- B命令：TEMP/open279-b-6859785a 下 node probe.mjs run，SQLite/JSON各warm26P、cold8P，共68P/0F/0S/0fixtureErrors，四进程及runner均exit0；74次真实API调用、外部fetch尝试0。五种引用格式全库各31条且唯一DOI齐全，下载Blob逐字匹配预览；当前篇仅1条。侧栏无独立排序/分页控件，引用范围仅当前/全库，不据侧栏筛选或多选推断导出范围承诺。
+- 两路固定归档源码运行前后各282/282 Git blobs一致、源码差异0；主checkout实际HEAD061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2，与固定测试基线不同，前后HEAD相同且porcelain为空。Leader读取原JSON、日志、退出码、完整性与guard凭据，未重跑业务测试；两路共214P仅为上述检查组之和，不代表全量npm或宿主验收。
+- A/B准备阶段路径、分页数组展开、PowerShell参数与工具转义错误均保留原件，正式业务探针首跑没有失败；Leader只读教训扫描的正则转义错误已用文件脚本修正重查，不计产品问题。没有安全审查中断或受限动作重试，不触发新chat重试。
+- 最终去重快照2026-12-22T21:52:38.588Z全分页165业务Issue（67OPEN/98CLOSED，其中89CLOSED+fixed-in-dev、needs-human0）、249全状态PR（6OPEN、目标dev为0）、160条Issue评论；dev与agent/loop-memory完整ledger及LESSONS均载入。覆盖#78全部七项、#87、#122重复#121及近期关闭fixed-in-dev。
+- A近邻#121/#122/#257A/#286/#337B/#380/#383A，B近邻#144/#179B/#224/#255/#376保持原归属；#170/PR411已fixed-in-dev关闭，#413为上一轮有效公式跳转单、#414已关闭重复；不接管Open269元信息RAG/关闭后搜索回包候选。两路无新指纹，新增Issue0，不登记占位指纹，不因普通对照通过关闭旧单。
+- 两支唯一Seen>=3条目L-015分别Seen5/4，已晋升根AGENTS第4节严格读改写/提交后镜像错误规则，无新增晋升PR。最近账本日更PR400于2026-12-22T10:56:52Z合入，下一24h门槛2026-12-23T10:56:52Z；本轮未到期，仅追加agent/loop-memory。
+- 滚动追加从写前最新远端原始Buffer构造，保全历史前缀；使用独立TEMP index与hash-object --no-filters，普通非force push后读回精确字节及单文件diff核验。执行事项1278/1277均done、两原生session均done，各自精确guard已ok=true/released=true；Leader在远端核验后只释放本人，不触碰其他轮次记录。
+- 最小证据：TEMP/open279-a-91eb36de 的probe.mjs/run.mjs、summary.json、warm/repeat-sqlite/json-result.json与日志、original-db-import.log、integrity-final.json及guard-release.txt；TEMP/open279-b-6859785a 的probe.mjs、result.json、四份warm/cold JSON/log、integrity.json、report.txt及guard-release.log。Leader元数据与核验摘要在TEMP/loop-open279-51e2e70f，不另建审计封卷。
+- 未测真实DSH/浏览器焦点几何、原生文件对话框/下载/剪贴板、真实用户库/PDF/公网/模型/OCR/付费服务、运行中取消、迟到回包/ABA、导出并发写一致性、多进程并写、实际OS权限或物理崩溃/断电、PG/MySQL及其他OS/Node。A仅运行原备份入口函数的VM，B的DOM/宿主桥/下载锚点为仓库替身；书目meta/index共用JSON层，不外推为两种书目持久实现验收。
+
+<!-- loop-v4-open:open-20261222T213000Z result:NO_NEW_FINDING -->
