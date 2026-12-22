@@ -2787,3 +2787,23 @@
 - 本轮结果限于状态、去重和归并记录；未运行产品测试或验收 PR407，未合入 dev 或推进发布。Open270 通过其既有 question 回邮继续收齐报告，本轮不创建跨 chat 终态等待链，只释放本人 Leader guard；本轮没有 worker 守卫。
 
 <!-- loop-v4-open:open-20261222T153352Z result:COALESCED into:Open270 -->
+
+
+## Open270 · 2026-12-22T12:36:50Z · NO_NEW_FINDING（仅已测范围）
+
+- 固定 dev SHA 56e27f6d3a54ceb353008878b290c57eb5082294，tree 6269e6a2d72f5cdd104d0c04ef427aa5d413ad49；父交付 1230，由原 Leader 31c85c68 在 70 轮 checkpoint 后交给 c1a98084 续办，同一交付不重复派发。两路专属 Bot 均为 codex/group/xingchi-loop/ultra，无嵌套代理。
+- A 首轮及重试1、B首轮及重试1均因上游响应错误终止，无正式产品断言；核实原生终态后释放其槽位，各自全新专属会话重试2完成。失败尝试不累计产品通过数；旧B执行1231/1238按INCOMPLETE归档，A执行1240和B执行1246已done。
+- A：PB_DB_ENGINE=sqlite node scripts/test-citations.mjs 为9 PASS/0 FAIL/0 SKIP；JSON同专项9/0/0；JSON node scripts/test-copy-import.mjs 为41 PASS/0 FAIL。三命令均exit0，共59检查组，非逐assert计数；fingerprint=null。
+- A覆盖Zotero dryRun零入库、导入/重复/缺PDF与题录补齐、源SQLite只读副本字节/mtime及写锁，以及普通copy/link同路径/同内容复用ID、copy字节/link原路径、copy回滚及暖/冷PID重试和既有并发专项。Zotero copy/link API组合、源附件离线后重开、Zotero双引擎冷读未测，不扩大结论。
+- B：node scripts/test-settings-topics.mjs 为23 PASS/0 FAIL/0 SKIP（22子测试+1父测试）；TEMP ordinary-settings.mjs 为5/0/0（4子测试+1父测试），均exit0、外网尝试0；非逐assert计数，fingerprint=null。
+- B覆盖订阅关键词增删清空、别名迁移、并发patch、快捷订阅时序、写失败保留提交值；普通模型/目标语言/模式/并发/温度/文本值经原UI保存后与真实API、磁盘、重开及独立冷读一致；快捷重绘保留草稿，取消/关闭零写、重开还原提交值。
+- B首次TEMP补查0 PASS/5 FAIL/0 SKIP、exit1，来自夹具用getAttribute读取应用写入的option.value并级联失败；只修TEMP检查后全量重跑通过，原始失败保留，不作为产品缺陷或累计正式通过。
+- A/B各自固定源码运行前后均280/280 blob与基线一致，missing/mismatch=0；使用隔离TEMP合成库。Leader核读原日志、exit、源码核验与B守卫释放证据，未重跑应用测试或修改业务代码。
+- 收口fresh全分页163业务Issue（69 OPEN/94 CLOSED，86 CLOSED+fixed-in-dev、needs-human0）、156评论及244全状态PR（7 OPEN），快照2026-12-22T16:49:10.115Z；两支完整账本和LESSONS按交接全文及fresh字节增量复核。PR407仍由Close267独立QA负责，不改变其归属。
+- 去重包含#78七项/#87/#122重复#121、A邻近#243/#250/#383/#404/#160及设置相关#8/#105/#131/#161/#186/#204/#330/#360；排除Open269元信息RAG同步和搜索关闭迟到回包候选。两路无新指纹，新增Issue0，不登记占位指纹，不据限定通过关闭既有问题。
+- 滚动账本在写入时最新远端原始Buffer后CAS追加，保全Open271/272/273与其他轮次；git hash-object --no-filters、独立TEMP index、普通非force push并远端原始字节读回。dev两支教训同blob edb5d3c1dd56f025d3b1eb155bbb3cd5410436e0；L-015 Seen4已晋升AGENTS §4，无新增晋升。
+- 日更PR400于2026-12-22T10:56:52Z合入；下一24h门槛2026-12-23T10:56:52Z，收口时未满24h，仅滚动push，不另提日更PR、不合入dev或发布。
+- 在线guard：新Leader续期3/6，B重试2正式登记4/6，结果回邮后Leader重入5/6、写前续期6/6；B已自行released=true、activeCount3。Leader在元数据同步核验完成后仅释放本人槽位，不清其他轮次或未知记录。
+- 未测真实DSH窗口/浏览器、真实用户文库、实际模型/凭据/外置服务、真实外部SQL、AI/提示词分步保存故障、全套npm/test-v2-ui/完整CI、跨进程同时写入及物理断电；两路限定通过不替代最新dev全量验收，也不证明全产品无缺陷。
+
+<!-- loop-v4-open:open-20261222T123650Z result:NO_NEW_FINDING -->
