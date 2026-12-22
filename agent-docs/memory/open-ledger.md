@@ -2764,3 +2764,14 @@
 - 本轮只读状态/去重核对；没有运行产品测试或用旧报告替代新验收。Open270 候选、PR407 修复及真实宿主/外部服务均不在本轮完成声明内；只释放本 Leader guard。
 
 <!-- loop-v4-open:open-20261222T133351Z result:COALESCED into:Open270 -->
+
+## Open272 · 2026-12-22T14:33:51Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 origin/dev SHA 56e27f6d3a54ceb353008878b290c57eb5082294，tree 6269e6a2d72f5cdd104d0c04ef427aa5d413ad49。Leader chat fd77b202-7aac-4967-a33a-64a4f4bbbbf9，执行事项 1239；git fetch origin 成功，固定值与在途 Open270 相同。
+- 首次在线 guard 拒绝 Concurrency cap reached (7/6)；复核通过 activeCount=6/maxConcurrency=6。本轮 open-a/open-b 均 NOT_DISPATCHED，产品断言 0、候选 fingerprint 0、新增 Issue 0；不将未执行记作无新增。没有新开 worker 或嵌套代理，没有释放其他轮次的活动/未知记录。
+- 完整原生快照 85 工作区，truncated=false，omittedHostIds=[]；Open270 原 Leader 正在安排 A 第二次新会话重试、B 首次重试仍 working，Close267 原开发在维护 PR407。保留原归属，不建立跨 chat 终态等待链；既有报告不充作本轮新验收。
+- 已加载 dev 与 agent/loop-memory 两支完整 open-ledger/LESSONS；GitHub 全分页 407 条 Issue/PR，其中业务 Issue 163（69 OPEN/94 CLOSED、86 CLOSED+fixed-in-dev、needs-human 0），全状态 PR244、开放7，唯一目标 dev 的 PR407 head08f6d33e0d20a68391bea344463e444191f9f983。纳入 #78 七项、#87、#122 与 #121 重复关系；本轮无候选，不登记占位指纹或创建重复单。事实快照 2026-12-22T15:01:33.453Z。
+- 最近账本日更 PR400 于 2026-12-22T10:56:52Z 合入 dev；下一 24h 门槛 2026-12-23T10:56:52Z，本轮不另提日更 PR。L-015 Seen4 已晋升根 AGENTS，不重复提案。仅在滚动分支保全原始字节后追加，普通非 force push 并远端核验。
+- 本轮结果限于状态与防重核查；未运行产品测试、未验收 PR407、未合入 dev 或推进发布。新巡检按既有每小时 Open 自动化下轮重读实时容量后调度；本轮仅释放本人 Leader guard，活动 Open270/Close267 守卫由各自归属收口。
+
+<!-- loop-v4-open:open-20261222T143351Z result:INCOMPLETE -->
