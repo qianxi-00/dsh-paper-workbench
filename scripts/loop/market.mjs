@@ -9,7 +9,8 @@ import { REPO, need } from './protocol.mjs'
 import { childEnvironment, loadLibrary } from './env.mjs'
 
 export const AWESOME_UPSTREAM = 'awesome-dsh-plugin/awesome-dsh-plugin'
-export const AWESOME_FORK = 'qianxi-00/awesome-dsh-plugin'
+export const AWESOME_FORK = 'qianxi-forks/awesome-dsh-plugin'
+export const AWESOME_FORK_OWNER = AWESOME_FORK.split('/')[0]
 export const AWESOME_YAML_PATH = 'data/plugins/qianxi-00__dsh-paper-workbench.yml'
 export const BRUCE_STAR_THRESHOLD = 5
 
@@ -219,7 +220,7 @@ export function patchAwesomeYaml(yamlText, { version, description = MARKET_DESCR
   return { updated, changed: updated !== yamlText, tarballUrl, version: v, descriptionUpdated }
 }
 
-export function buildCompareUrl({ forkOwner = 'qianxi-00', branch }) {
+export function buildCompareUrl({ forkOwner = AWESOME_FORK_OWNER, branch }) {
   return `https://github.com/${AWESOME_UPSTREAM}/compare/main...${forkOwner}:${branch}?expand=1`
 }
 
@@ -297,7 +298,7 @@ export function runMarketUpdate({ version, apply = false, skipPatch = false, rep
 
     const title = `Update qianxi-00/dsh-paper-workbench to v${gate.version}`
     const body = `Update \`qianxi-00/dsh-paper-workbench\` to formal release \`v${gate.version}\`.\n\n- GitHub Release: https://github.com/${REPO}/releases/tag/v${gate.version}\n- npm: \`dsh-paper-workbench@${gate.version}\`\n- Tarball: ${patched.tarballUrl}`
-    const pr = runCmd('gh', ['pr', 'create', '--repo', AWESOME_UPSTREAM, '--base', 'main', '--head', `qianxi-00:${branch}`, '--title', title, '--body', body], { cwd: temp, env: ghEnv })
+    const pr = runCmd('gh', ['pr', 'create', '--repo', AWESOME_UPSTREAM, '--base', 'main', '--head', `${AWESOME_FORK_OWNER}:${branch}`, '--title', title, '--body', body], { cwd: temp, env: ghEnv })
     if (pr.ok) {
       return { mode: 'apply', status: 'pr-created', prUrl: pr.stdout, version: gate.version, bruce, distribution }
     }
