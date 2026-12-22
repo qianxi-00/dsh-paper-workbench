@@ -53,6 +53,7 @@ export const SUITES = {
     { id: 'scripts/test-pdf-download.mjs', runtime: 'node', args: ['scripts/test-pdf-download.mjs'] },
     { id: 'scripts/test-copy-import.mjs', runtime: 'node', args: ['scripts/test-copy-import.mjs'] },
     { id: 'scripts/test-config-concurrency.mjs', runtime: 'node', args: ['scripts/test-config-concurrency.mjs'] },
+    { id: 'scripts/test-config-read-recovery.mjs', runtime: 'node', args: ['scripts/test-config-read-recovery.mjs'] },
     { id: 'scripts/test-settings-topics.mjs', runtime: 'node', args: ['scripts/test-settings-topics.mjs'] },
     { id: 'scripts/test-host-auth.mjs', runtime: 'node', args: ['scripts/test-host-auth.mjs'] },
     { id: 'scripts/test-ocr-cancel.mjs', runtime: 'node', args: ['scripts/test-ocr-cancel.mjs'] },
