@@ -13,6 +13,7 @@
 - **Seen**：1（2026-12-22 #406，`assets/pdf_tool.py`、`scripts/test-pdf-quality.py`）
 - **现象**：PyMuPDF 2.1 原始回归通过，CI 升到 2.3 后六个旋转/cropbox 场景取字为空；实测 `Page.get_text("text", sort=True)` 调用 `remove_rotation()`，改写旋转、cropbox 和缓存页，已逆旋转的框失效，后续渲染也受影响。
 - **规避做法**：在原生坐标的 TextPage 上保留文本提取 flags，按行几何排序，再沿用空白与断行合并。保留原始八场景断言，另在同一 JSONL worker 内覆盖重复框、空框、两个裁剪入口、乱序写入行、裁剪前后页面尺寸/行框及源文件字节；2.1 与 2.3 各 14 项通过。依赖差异先对照实际 CI 安装版本复现，不靠固定旧版依赖隐藏行为变化。
+- **同 Issue 返工**：独立 QA 发现同基线 11pt Courier / Helvetica 的行框底边相差约 0.2pt，精确按底边排序会把 `FIRST second.` 反转；两个裁剪入口及 Node worker / 单进程均复现。按 PyMuPDF 的 3pt 底边容差归行，以每行最小底边为固定锚，再按横坐标排序；新增真实混合字体、反向写入、轻微基线偏移及跨行/空白/连字符/中文对照。替换依赖排序行为时必须同时验证阅读顺序与几何保全，不能用六 CI 绿替代独立反例；本次返工不增加 Seen。
 
 ### L-I338：整表保存的回包也要校验打开代次
 - **Seen**：1（2026-12-15 #338，`assets/app/app.js`、`scripts/fixtures/page-highlights.mjs`）

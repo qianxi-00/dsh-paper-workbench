@@ -1320,9 +1320,18 @@ def _rect_text(page, rect):
         textpage = page.get_textpage(clip=rect, flags=fitz.TEXTFLAGS_TEXT)
         text_lines = [line for block in textpage.extractDICT().get("blocks", [])
                       if block.get("type") == 0 for line in block.get("lines", [])]
-        text_lines.sort(key=lambda line: (line["bbox"][3], line["bbox"][0]))
+        text_lines.sort(key=lambda line: line["bbox"][3])
+        rows = []
+        for line in text_lines:
+            # 与 PyMuPDF 排序取字一样容许 3pt 底边差，避免同基线字体度量决定词序。
+            # 用该行最小底边作锚，不能让容差逐段累积到下一行。
+            if not rows or line["bbox"][3] - rows[-1][0]["bbox"][3] >= 3:
+                rows.append([line])
+            else:
+                rows[-1].append(line)
         raw = "\n".join("".join(span["text"] for span in line.get("spans", []))
-                        for line in text_lines)
+                        for row in rows
+                        for line in sorted(row, key=lambda item: item["bbox"][0]))
     except Exception:
         return ""
     lines = [re.sub(r"\s+", " ", line).strip() for line in raw.splitlines()]
