@@ -2905,3 +2905,27 @@
 - 未测真实DSH/浏览器焦点几何、原生文件对话框/下载/剪贴板、真实用户库/PDF/公网/模型/OCR/付费服务、运行中取消、迟到回包/ABA、导出并发写一致性、多进程并写、实际OS权限或物理崩溃/断电、PG/MySQL及其他OS/Node。A仅运行原备份入口函数的VM，B的DOM/宿主桥/下载锚点为仓库替身；书目meta/index共用JSON层，不外推为两种书目持久实现验收。
 
 <!-- loop-v4-open:open-20261222T213000Z result:NO_NEW_FINDING -->
+
+## Open280 · 2026-12-22T22:30Z · NEW_FINDING · [#416](https://github.com/qianxi-00/dsh-paper-workbench/issues/416)
+
+- 固定 origin/dev d70db6b3ff54f7668702567e43ee77832f56f988，tree 82f1f0540b7492f060bef44610e3b2e26f86ccd4；建单前刷新远端仍为同一SHA，相关app/store/db/index/原平台夹具无漂移。原生Leader 5a3287c6-5343-4a46-a488-3bbefb504958，round标识open-20261223T063257Z，父交付1282。
+- open-a/open-b分别新chat 4383643f-0136-4fcd-bbc0-13e82f766d78 / 2ffdfcb1-e954-4539-89dc-ac8cb18adf93；先READY且done，再登记在线guard并发送正式question。Leader入场3/6，A/B分别4/6、5/6，回邮续办Leader重入6/6；未超限、未使用offline、未嵌套代理。两路正式turn_context均为group/xingchi-loop、effort=ultra。
+- A · NO_NEW_FINDING，fingerprint=null。真实createApi→共享ui队列→本地ui.json，48条访问与阅读位置交错写、API模块重载、一次目标rename合成EACCES明确拒绝后重试、并行定向删除、clear/record顺序及邻接字节保全均通过。两套独立合成库各warm14P/cold4P，共36P/0F/0S/0fixtureErrors；原test-browse-history另19P/0F，正式合计55P，四业务PID及runner/原专项均exit0。仅共享JSON界面状态，不称SQLite/JSON双引擎验证。
+- A命令：node TEMP/open280-a-4383643f/probe.mjs run；原专项经同目录offline.mjs预加载运行source/scripts/test-browse-history.mjs，外部传输尝试0。EACCES与原测试预设读取错误为预期对照，不计产品失败；#126/#172/#264近邻维持原归属，不据对照关闭旧单。
+- B · NEW_FINDING / P2。fingerprint=reader-study-note-previous-save-closes-newer-composer-draft。同篇同openSeq中，甲一次有ID保存的真实成功响应晚于乙编辑/新建草稿；旧完成回调将当前composer置空并重绘，更新草稿消失。甲已提交正文、乙原保存正文、数量和邻篇均保全，独立冷PID一致；顺序等待甲完成后再编辑乙正常。不涉及切篇、重复提交、存储故障或乙的保存。
+- B源码准确行号：assets/app/app.js:6313替换commentsPanel、:6316建立composer，:6790为编辑入口；:6581仅核论文/openSeq，:6583无编辑器身份检查即composer:null，:6585重绘。原报告6312偏移一行，已由执行Bot更正原件，结论及计数不变。docs/guide.md:17仅作查看路径对照，不解释为自动保存承诺。
+- B命令：node TEMP/loop-open280-5a3287c6/open-b-probe.mjs run。原完整app实际input/click→传输适配→真实createApi/studyNotes/store/SQLite或JSON；DOM/VM与宿主、PDF平台为原夹具，doc.get正文为合成模型，仅延迟真实成功值交付。每引擎warm22P/2F、cold8P/0F，总60P/4F/0S/0fixtureErrors；两warm exit1、两cold exit0、wrapper exit1。4红属于同一未修复根因，非修复通过；各业务PID外部网络/额外子进程尝试0。
+- 两路源码完整性凭据均282/282固定Git blobs一致；主checkout实际HEAD061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2、porcelain空，与测试归档SHA分开记录。Leader核原JSON、日志、退出码、固定源码及近邻正文/评论，未重跑业务或全量测试。A+B专项和原专项总计115P/4F，计数仅表示本轮已执行检查。
+- 建单前全分页165业务Issue（67OPEN/98CLOSED，其中89CLOSED+fixed-in-dev，needs-human0）、250全状态PR（7OPEN）及161评论，双支ledger/LESSONS完整载入；含#78全部七项、#87与重复关闭#122/#121、#414/#413。B不同于#183跨篇/打开代次列表、#385A同一无ID草稿重复提交、#343B提示词保存回调、#341B提交后读失败重试，也不接管#176/PR415和Open269候选。
+- v4 dedupe首次duplicate:false后，Leader只创建1次Issue416；gh返回精确URL，随即按416点读核实标题、fingerprint、marker、SHA、OPEN及bug标签，2026-12-22T22:56:20Z确认。第二次dedupe是已登记命中，不回填其issue:null；指纹到#416的正式映射由本账本和GitHub保持，未重建Issue。
+- 两支唯一Seen>=3条目L-015分别Seen5/4，根AGENTS第4节已有晋升，不重复提PR。上次日更PR400于2026-12-22T10:56:52Z合入，下一24h门槛2026-12-23T10:56:52Z，本轮未到期，仅追加agent/loop-memory。从写前最新远端原始Buffer追加，独立TEMP index/hash-object --no-filters、普通非force push并读回精确字节，保全历史前缀与主checkout。
+- 最小证据：TEMP/open280-a-4383643f 的probe.mjs/offline.mjs/summary.json、warm/cold原JSON及original-history.log、integrity-before/after.json、guard-release.txt；TEMP/loop-open280-5a3287c6 的open-b-probe.mjs/result及四日志、integrity/dedupe/report，Leader issue-receipt/ledger-result和快照。准备期PowerShell/正则/工具转义错误均在外部写前修正，不计产品缺陷；业务探针无最终fixtureErrors，无安全审查中断，不触发新chat重试，不生成审计包。
+- 账本预检捕获新增段尾空行（new blank line at EOF），在push前仅规范新增段结尾为单个LF；历史前缀字节不变，保留diff --check验证。
+- A原生done并已释放本人guard；B原生done、guard释放，贡献1284已done。Leader完成远端核验后释放本人守卫并将本轮checkpoint/父事项收口，不释放其他轮次会话。
+- 未测真实DSH/浏览器几何与焦点、真实用户库/PDF/OCR/模型/公网、PG/MySQL、其他OS/Node、真实OS权限/断电、多进程并写、完整npm/CI；B迟到失败与草稿后续保存/取消列入修复验收，A未执行UI事件。没有真实已保存笔记删除的证据。
+
+| fingerprint | 状态 | 追踪 | 影响 |
+| --- | --- | --- | --- |
+| reader-study-note-previous-save-closes-newer-composer-draft | REPORTED / P2 | [#416](https://github.com/qianxi-00/dsh-paper-workbench/issues/416) | 同篇前次笔记保存成功回包关闭后来编辑/新建的composer，丢失未提交文字；持久已存内容保全。 |
+
+<!-- loop-v4-open:open-20261223T063257Z result:NEW_FINDING issue:416 -->
