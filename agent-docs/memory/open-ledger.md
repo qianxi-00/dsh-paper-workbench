@@ -2823,3 +2823,18 @@
 - 未测真实DSH/浏览器焦点与Tab顺序、默认按键激活、视觉、真实用户库/PDF、模型/OCR/公网、物理I/O/崩溃/跨进程并写、旧回包时序、外置SQL、其他OS/Node及完整npm/CI；两路限定通过不证明全产品无缺陷。执行贡献1248/1249均done，各自精确guard已released=true；Leader仅在本轮账本远端核验后释放本人，不触碰其他轮次记录。
 
 <!-- loop-v4-open:open-20261222T163352Z result:NO_NEW_FINDING -->
+
+
+## Open275 · 2026-12-22T17:33:53Z · NO_NEW_FINDING（仅已测范围）
+
+- 固定 dev SHA 4928cec01b95c88e3292a9858b91d0fcf6d4a8c1，tree 0acc2ab67b5b18cda470fd9f9035d2e0064371eb；基线 push CI 51116936169 completed/success。Leader chat 63972d31-fc4c-4a35-9e43-53aef1d264f2，事项1254；open-a/open-b 各自新开 codex/group/xingchi-loop/ultra chat，READY 且 done 后正式投递，登记 guard 分别5/6和6/6，无嵌套代理。
+- A · NO_NEW_FINDING，fingerprint=null。原 app 分类编辑与公开 paper_library action=update，经真实 createApi/store 验证新建/移动/清空/取消、中文空格、100/101字符边界、双分类标签替换/清空及分类标签并发 patch；meta/index/list/getMeta、邻篇字节、标签搜索与分组计数经独立PID重开一致。node TEMP/open275-a-7f6e9dac/probe.mjs：SQLite/JSON 各暖14组、冷4组，合计36 PASS/0 FAIL/0 SKIP/0最终fixtureErrors，四进程及包装器exit0、网络尝试0；源码前后280/280 Git blobs一致。
+- B · NO_NEW_FINDING，fingerprint=null。原设置主题/PDF深色与顶栏切换、系统主题变化、400ms保存及空localStorage冷开；原笔记页 review/rebuttal/slides 经真实 explain.export 核对预览、复制与UTF-8下载字节、文件名/MIME、复制等待/拒绝/下载回退和失败重试，邻篇及正文/笔记/标注/译文快照保全。node TEMP/orca-open275-b-6fa59fa6/probe.mjs run：SQLite/JSON 各暖31、冷7，合计76 PASS/0 FAIL/0 SKIP/0最终fixtureErrors，四业务进程和runner exit0，固定源码无diff。
+- 两路正式共112个有效检查组通过，不重复累计首跑。A 首跑34P/2夹具失败来自DOM缺setSelectionRange；B首跑60P/6F/2fixtureErrors来自未等启动/渲染、配置比较漏await及合成缓存缺outlineHash。均仅修TEMP平台/准备后重跑，原始代码与结果保留，不记产品缺陷；Leader核读原始JSON、日志和release凭据，未重跑应用测试。
+- 收口2026-12-22T18:01:36Z全分页163业务Issue（68 OPEN/95 CLOSED，其中87 CLOSED+fixed-in-dev、needs-human0）、158评论及246全状态PR（8 OPEN）；覆盖#78七项、#87、#122重复#121。A近邻#376/#255/#179/#144与B近邻#126B/#160B/#291/#349/#233及#186/#360/#245/#258/#343维持原归属；普通入口对照不证明旧问题已修复。Open269元信息RAG和搜索在途候选不接手；PR408发布、PR409设置修复由Close原流程负责。无新fingerprint，新增Issue0，不登记占位指纹。
+- 写前重读dev与agent/loop-memory完整账本和LESSONS；dev新增L-I406 Seen1，滚动LESSONS仍为原blob edb5d3c1dd56f025d3b1eb155bbb3cd5410436e0。L-015 Seen4已晋升根AGENTS §4，无新增晋升。滚动账本在最新远端原始Buffer后追加，保全Open270/271/272/273/274及所有历史字节；独立TEMP index、hash-object --no-filters、普通非force push及远端原始字节读回，仅改本文件。
+- 最近账本日更PR400于2026-12-22T10:56:52Z合入，下次24h门槛2026-12-23T10:56:52Z；本轮仅同步agent/loop-memory，不重复建日更PR。A/B执行事项1256/1255均done，精确原生guard均released=true；Leader完成远端核验后仅释放本人，不清其他轮次或未知会话记录。
+- 证据：TEMP/open275-a-7f6e9dac/ 的probe.mjs、results.json、first-run.json、guard-release.json；TEMP/orca-open275-b-6fa59fa6/ 的probe.mjs、result.json、warm/cold-sqlite/json.json及.log、first-run-preparation.json、probe.initial.mjs、guard-release.log。A的TEMP递归清理获自动审批拒绝（rejected: blocked by policy），保留原隔离运行目录，未绕路删除，不影响巡检结论。
+- 未测真实DSH/浏览器焦点几何、用户库/PDF、模型/OCR/公网、外部SQL、其他OS/Node、完整npm/CI、延迟旧回包、物理I/O/崩溃及跨进程并写；限定通过不等于全产品无缺陷。
+
+<!-- loop-v4-open:open-20261222T173353Z result:NO_NEW_FINDING -->
