@@ -2807,3 +2807,19 @@
 - 未测真实DSH窗口/浏览器、真实用户文库、实际模型/凭据/外置服务、真实外部SQL、AI/提示词分步保存故障、全套npm/test-v2-ui/完整CI、跨进程同时写入及物理断电；两路限定通过不替代最新dev全量验收，也不证明全产品无缺陷。
 
 <!-- loop-v4-open:open-20261222T123650Z result:NO_NEW_FINDING -->
+
+
+## Open274 · 2026-12-22T16:33:52Z · NO_NEW_FINDING（仅已测范围）
+
+- 固定 dev SHA 56e27f6d3a54ceb353008878b290c57eb5082294，tree 6269e6a2d72f5cdd104d0c04ef427aa5d413ad49；Leader 原生 chat 87691b1e-591c-4aa2-a02e-9026f488db18，事项1247。open-a/open-b 各自新开 codex/group/xingchi-loop/ultra chat，READY 且 done 后正式投递，登记 guard 分别5/6与6/6，无嵌套代理。
+- A · NO_NEW_FINDING，fingerprint=null。真实 createApi/store/conv/paper-context、三篇合成论文及两个会话核验健康添加、重复添加、移除、选择、清除范围/焦点、附件移除、provider 注销重建与独立PID冷读；邻会话、原sessionId、材料包及附件字节保全。provider 使用正式注册契约的最小宿主替身，interpolate=false。
+- A 命令：node source/scripts/test-conv.mjs 为73 PASS，node source/scripts/test-paper-context.mjs 为20 PASS；两命令均exit0。TEMP node run.mjs probe-only 在SQLite与JSON各暖12/冷4，共32 PASS/0 FAIL/0 SKIP/0最终fixtureErrors，四业务进程均exit0；正式合计125检查组通过，不重复累计原专项。首次run.mjs exit1来自两个暖探针argv夹具错误，各0产品断言/1 fixtureError；修正TEMP参数后只重跑补查，保留首次日志。Git归档首次ENOBUFS改用Git --output后成功，不计产品失败。
+- B · NO_NEW_FINDING，fingerprint=null。完整原app.js及仓库原DOM平台，在引用导出弹层向文本域、格式按钮、关闭按钮及dialog投递Ctrl+F/Escape，检查关闭重开、普通键、按钮/遮罩关闭、APA选择、单一监听、正文与论文位置；node probe.mjs exit0，20 PASS/0 FAIL/0 SKIP/0 fixtureErrors，无导入或修改RPC。平台focus()为空，不据role/aria-modal或合成事件推断真实焦点缺陷。
+- 两路各自280/280固定Git blobs运行前后一致，无源码差异；测试使用TEMP固定SHA副本。主checkout测试期间HEAD始终061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2且porcelain为空，不将该本地HEAD冒充测试基线。Leader核读两路原始JSON、日志尾部、退出码及完整性结果，未重跑应用测试。
+- 收口fresh全分页163个业务Issue（68 OPEN/95 CLOSED，其中87 CLOSED+fixed-in-dev、needs-human 0）、156条Issue评论及244个全状态PR（6 OPEN，无目标dev开放PR）；快照起始2026-12-22T17:21:07.667Z。dev与agent/loop-memory的完整账本及LESSONS均读入；覆盖#78全部七项、#87、#122重复#121及所有关闭fixed-in-dev记录。A近邻#109/#145/#176/#182/#187/#205/#280/#301B/#318/#337/#343与B的#198/#224均维持原归属。无候选指纹、新增Issue 0，不登记占位指纹，不由正常对照声称旧问题已修复。
+- Open269导入/元信息及搜索候选、Open270 Zotero和设置取消均不接手；滚动账本写前最新远端原始Buffer追加，保全Open270/271/272/273及其他轮次。巡检期间Close267已将PR407合入dev，merge4928cec01b95c88e3292a9858b91d0fcf6d4a8c1，merged_at2026-12-22T17:00:25Z；Issue406已关闭并带fixed-in-dev。本轮结论仍只绑定原固定56e27f6d，不替代新dev的QA或CI。
+- 最近账本日更PR400于2026-12-22T10:56:52Z合入；下一24h门槛2026-12-23T10:56:52Z，收口时尚未到期，只滚动push，不另提日更PR。两支L-015 Seen4已晋升根AGENTS第55–56行，不重复提案。
+- 证据：TEMP/loop-open274-87691b1e/a-c1f7968d 的probe.mjs、tests.log、results.json、before/after.json；TEMP/open274-b-8fca81d50f894e78b8ae536034c36442 的probe.mjs、probe.log、result.json及guard-release.log。B的TEMP清理获自动审批拒绝，原文rejected: blocked by policy，未执行删除；保留固定副本与复跑材料，不改业务结论。
+- 未测真实DSH/浏览器焦点与Tab顺序、默认按键激活、视觉、真实用户库/PDF、模型/OCR/公网、物理I/O/崩溃/跨进程并写、旧回包时序、外置SQL、其他OS/Node及完整npm/CI；两路限定通过不证明全产品无缺陷。执行贡献1248/1249均done，各自精确guard已released=true；Leader仅在本轮账本远端核验后释放本人，不触碰其他轮次记录。
+
+<!-- loop-v4-open:open-20261222T163352Z result:NO_NEW_FINDING -->
