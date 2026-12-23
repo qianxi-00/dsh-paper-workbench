@@ -2991,3 +2991,13 @@
 - 未测真实DSH/浏览器UI、用户文库/PDF、真实上游/公网发生率、OCR/模型/云、PG/MySQL、其他OS/Node、全套npm/CI、在途取消/超时竞争、真实磁盘/崩溃/断电、并发编辑删除/快捷订阅。合成传输、DOM/VM及新PID冷读不外推全产品无缺陷。
 
 <!-- loop-v4-open:open-20261223T013609Z result:NO_NEW_FINDING -->
+
+## Open284 · 2026-12-23T02:33:34Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定基线：dev@3fabc386bdf047a587d98da1d78e403ad8f7159b，tree 75a46897755adcb5497f38f9bf6a937cec4fd8ee；滚动入口 4271055b9d7fcf6e2cbd0e3ea48b21604ff34286。已读取两个分支的 open-ledger.md 和 LESSONS.md。
+- 在线守卫入场两次拒绝（7/6），随后 Leader 注册成功（6/6），派发前复核仍为 6/6。4 个 live worker、本轮 Leader 和 1 条过期但未确认结束的会话占满额度；未回收其他会话。open-a、open-b 均未启动，无报告可重试。
+- 全分页核对 166 条业务 Issue（67 开放、99 关闭，其中 90 条已关闭且带 fixed-in-dev；needs-human 0）、251 个 PR（7 开放）和 164 条评论。保留 #78 的 7 个指纹、#87 和重复映射 #122 → #121、#414 → #413；唯一目标为 dev 的开放 PR #417 仍由 Close 跟进。
+- 产品检查 0，候选 0，fingerprint 为空，新增 Issue 0；不登记占位指纹。本轮未覆盖产品行为，不作“无新增”结论；下轮从新基线重新巡检。
+- L-015（dev Seen 5、滚动分支 Seen 4）已纳入根 AGENTS.md §4。上次账本 PR #400 合入时间为 2026-12-22T10:56:52Z，未到 2026-12-23T10:56:52Z 日更门槛。
+
+<!-- loop-v4-open:open-20261223T023334Z result:INCOMPLETE -->
