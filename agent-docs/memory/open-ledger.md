@@ -2969,3 +2969,25 @@
 - 未测真实浏览器/DSH/按钮视觉、真实OS权限/满盘/断电、跨进程并写、实际代理可用性、真实用户库/PDF/OCR/模型/外部SQL、公网、其他OS/Node和完整npm/CI。B额外未测真实防抖及ui.set远端持久化，A未跑前端按钮事件；合成故障、DOM/VM与冷API回读不外推全产品无缺陷。
 
 <!-- loop-v4-open:open-20261223T003602Z result:NO_NEW_FINDING -->
+
+## Open283 · 2026-12-23T01:36Z · NO_NEW_FINDING（仅已测范围）
+
+- 固定 origin/dev 3fabc386bdf047a587d98da1d78e403ad8f7159b，tree 75a46897755adcb5497f38f9bf6a937cec4fd8ee；收口 fetch 仍同 SHA/tree。Leader 原生 chat 9edb9277-655d-428f-8305-169ffccc49df，round open-20261223T013609Z，父交付1299；入场滚动记忆 f69c9c80c81d06cd003eb507a2b5c39c9cb6c899。
+- 两路专属 Bot 新 chat：初 A d6cf53ed-d75f-47a3-a57d-501228b93153，B 6dd2d2cc-eeeb-4943-ba73-ece26a74afa0；先 READY 且原生 done，再登记在线 guard、投正式 question。A5/6、B6/6，未超硬顶；统一 codex/group/xingchi-loop/ultra，正式 turn_context 已核，无嵌套代理或裸 worker。
+- 初 A 因编排字符串 SyntaxError: Unexpected identifier 'node' 在业务进程启动前结束，INCOMPLETE、业务检查0，不能计为产品通过或新发现；原始 closeout.json/log 保留，贡献1300 done。Leader 自动新开 A 第1次重试 chat 1c07210c-c9b6-476d-a2a6-445e02a426b9，READY/done 后在线 guard6/6、question msg_737b8d27cdc8 正式派发；未触发 needs-you。
+- A 重试1 · NO_NEW_FINDING，fingerprint=null。原 createApi→search.online→searchOnlinePage→proxyFetch 及原注册 paper_search_online.execute/output.render，只替换 HTTPS 响应传输；五源后续页 HTTP400、持续失败、503耗尽后普通重试仅补失败源原游标，已成功来源不重发，最终结果无漏无重。
+- A 正常对照覆盖五源合法空页/短末页、工具 limit1–4 轮转、503两次后恢复、cursor query/source/limit 绑定、预取消零传输后恢复和未入库结果零持久化。node TEMP/loop-open283-a-r1-1797991374661/probe.mjs matrix 为16场景PASS/0FAIL、227计数断言、125次合成HTTPS，fixtureErrors0、真实网络/额外业务子进程尝试0、exit0。
+- A 原仓专项经同目录 baseline-runner.mjs 加载固定 source/scripts 原文件：test-search-pagination 9P/0F、test-search-sources 6P/0F、test-pubmed-recovery 16P/0F，三个独立进程和专项均exit0，外部网络及额外业务子进程0。准备期字符串/patch/路径三类报错保留 preparation-errors.json，更正均发生在对应业务命令启动前，不计产品失败。
+- B · NO_NEW_FINDING，fingerprint=null。原完整 app 真实 input/click→createApi.settings.get/set、search.latest→原 fetchTopicFeedPage→隔离 config.json；显式编辑取消、更新后关闭设置均零 settings.set 且原字节保全。正式保存一次，方向A稳定ID及邻项保全；活动筛选名称、原查询新分类/关键词、渲染结果、设置/完整app重开及新PID冷读一致，停用项不显示。
+- B 命令：node TEMP/loop-open283-b-d91cc770/prepare.mjs；node 同目录/probe.mjs run；node 同目录/finalize.mjs。PB_DB_ENGINE=sqlite/json 各 warm32P/cold12P，合计88P/0F/0S/0fixtureErrors，四业务PID及wrapper均exit0；网络与额外业务子进程0。订阅设置共用 config.json，不外推SQLite数据表验收。
+- B 复用 test-v2-ui.mjs 的 DOM/VM、宿主/PDF/计时器夹具，等待原末尾 boot() Promise、settingsLoading=false及表单可用；仅上游 fetchImpl 返回合成Atom、health/doctor/模型目录返回元信息。两次准备工具解析错误在命令执行前返回并保留，正式专项完成，不计产品失败。
+- Leader 读取 A result-matrix/closeout、三原专项JSON/日志和 B result/四PID日志、完整性与guard回执，未代跑业务或完整测试。两路运行前后均282/282固定Git blobs一致；主checkout实际HEAD061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2，前后porcelain为空，与固定测试归档SHA分开记录。A16场景/227断言、31原专项组与B88检查的计数口径分别保留。
+- 收口快照2026-12-23T02:26:11.100Z至02:26:23.476Z，全分页166业务Issue（67OPEN/99CLOSED，90CLOSED+fixed-in-dev，needs-human0）、251全状态PR（7OPEN）、163评论；相对入场业务Issue正文/标题/状态/标签变化0。唯一dev PR417仍归Close处理；dev与agent/loop-memory两支ledger/LESSONS均重新读取。
+- 去重含#78全部七项/#87、#122→#121及#414→#413；A近邻#21/#57/#193/#208/#250及L-PR244，B近邻#105/#137/#204/#330维持原归属。不接管#177/PR417、#416和Open269元信息RAG/关闭检索候选；没有新指纹，不登记占位dedupe，不创建Issue/PR，不据正常对照关闭旧单。
+- 两支唯一Seen>=3条目L-015分别dev5/rolling4，根AGENTS §4第55–56行已有严格读改写及提交后镜像失败规则，避免重复晋升PR。最近账本日更PR400合并于2026-12-22T10:56:52Z；下一24h门槛2026-12-23T10:56:52Z，本轮未到期，仅追加agent/loop-memory。
+- 滚动追加从写前最新远端原始Buffer构造，独立TEMP index/hash-object --no-filters保全历史前缀；只变更本账本路径，经diff --check、普通非force push和远端精确字节读回核验，精确commit/tree/blob/字节记录于父事项ledger-result.json。无直接push受保护分支或主checkout源码变更。
+- 贡献1300/1301/1302均done，三原生session均done且各自精确guard已released=true、pruned=[]，其余session/claims未变。A初轮与重试仅在释放本人时使用offline保留其余未知记录，不替代执行前在线guard；Leader远端核验后释放本人，不清理其他轮次或未知会话。
+- 最小原件：初A TEMP/loop-open283-a-60b9028952c04bf7b76305c0e88e77a1 的closeout.json/log/source；A重试 TEMP/loop-open283-a-r1-1797991374661 的probe.mjs/result-matrix.json/closeout.json/dedupe.json、四日志及baseline JSON；B TEMP/loop-open283-b-d91cc770 的probe/fixture/result、四warm/cold JSON与日志、integrity和guard记录；Leader TEMP/loop-open283-MuC1qB 的入场/最终快照、spec、两路核验JSON及ledger-result.json，无审计封卷。
+- 未测真实DSH/浏览器UI、用户文库/PDF、真实上游/公网发生率、OCR/模型/云、PG/MySQL、其他OS/Node、全套npm/CI、在途取消/超时竞争、真实磁盘/崩溃/断电、并发编辑删除/快捷订阅。合成传输、DOM/VM及新PID冷读不外推全产品无缺陷。
+
+<!-- loop-v4-open:open-20261223T013609Z result:NO_NEW_FINDING -->
