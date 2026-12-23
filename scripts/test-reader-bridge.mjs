@@ -524,6 +524,63 @@ await check('normal chapter and original-page bookmarks retain their navigation'
   assert.ok(p.document.querySelector('.page-wrap[data-page="6"]'))
 })
 
+for (const tab of ['compare', 'page']) {
+  for (const activation of ['click', 'Enter', ' ']) {
+    for (const [from, target] of [[doc.sections[0], doc.sections[1]], [doc.sections[1], doc.sections[0]]]) {
+      await check(tab + ' outline ' + from.id + ' to ' + target.id + ' via ' + JSON.stringify(activation) + ' keeps chapter context', async () => {
+        const f = await fixture()
+        try {
+          await f.open()
+          await f.receive({ type: 'native-state', available: true, open: true, conversationId: 'c-one' })
+          const paragraph = doc.paragraphs.find(item => item.section === from.id)
+          await f.receive({ type: 'reader-navigate', paperId: paper.id, page: from.page, sectionId: from.id, blockId: paragraph.blockId, revision: doc.revision })
+          if (tab === 'page') { await f.button('原文页').emit('click'); await f.settle() }
+          assert.equal(f.api.state.sectionId, from.id)
+          assert.equal(f.api.state.native.blockId, paragraph.blockId, 'start with a paragraph anchor in the previous chapter')
+          const item = id => f.document.querySelectorAll('.outline-item').find(node => node.getAttribute('data-section') === id)
+          await item(target.id).querySelector('.outline-jump').emit(activation === 'click' ? 'click' : 'keydown', { key: activation })
+          await f.settle()
+          assert.equal(f.api.state.tab, tab)
+          assert.equal(f.api.state.page, target.page)
+          assert.equal(f.api.state.sectionId, target.id)
+          assert.equal(f.api.state.native.blockId, '', 'chapter navigation clears the previous paragraph anchor')
+          assert.deepEqual(f.document.querySelectorAll('.outline-item.active').map(node => node.getAttribute('data-section')), [target.id])
+          if (tab === 'page') {
+            assert.ok(f.document.querySelector('.page-wrap[data-page="' + target.page + '"]'))
+            assert.deepEqual(f.requests.filter(request => request.url.endsWith('/pdf.text')).at(-1).args.pages, [target.page])
+          } else assert.equal(f.document.getElementById('sec-' + target.id).scrolled, true)
+          const location = f.messages.findLast(message => message.data.type === 'reader-state').data.paper
+          assert.equal(location.page, target.page)
+          assert.equal(location.sectionId, target.id)
+          assert.equal(location.blockId, undefined)
+          await f.flushSave()
+          const saved = f.requests.findLast(request => request.url.endsWith('/ui.set')).args.state
+          for (const snapshot of [f.session(), saved]) {
+            assert.equal(snapshot.page, target.page)
+            assert.equal(snapshot.sectionId, target.id)
+            assert.equal(snapshot.tab, tab)
+          }
+          await f.button('讲解本节').emit('click')
+          const question = f.messages.findLast(message => message.data.type === 'paper-ask').data
+          assert.equal(question.sectionId, target.id)
+          assert.equal(question.page, target.page)
+          assert.ok(question.text.includes('《' + target.title + '》'))
+          assert.equal(question.scope, 'section')
+          assert.equal(question.blockId, null)
+          // An inline question has its own explicit target and must not navigate.
+          await item(from.id).querySelector('button[title="让对话讲解本节"]').emit('click')
+          const inline = f.messages.findLast(message => message.data.type === 'paper-ask').data
+          assert.equal(inline.sectionId, from.id)
+          assert.equal(inline.page, from.page)
+          assert.ok(inline.text.includes('《' + from.title + '》'))
+          assert.equal(f.api.state.sectionId, target.id)
+          assert.equal(f.api.state.page, target.page)
+        } finally { f.dispose() }
+      })
+    }
+  }
+}
+
 await check('native boot emits reader state without mounting or loading legacy conversations', async () => {
   const f = await fixture()
   assert.equal(f.document.querySelector('.chat'), null)

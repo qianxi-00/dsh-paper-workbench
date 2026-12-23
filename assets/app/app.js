@@ -4049,6 +4049,8 @@ function jumpToSection(section) {
     saveSessionSoon()
     paintOutlineActive()
   } else if (state.tab === 'page') {
+    state.sectionId = section.id
+    state.native.blockId = ''
     loadPage(section.page || 1).then(loaded => { if (loaded) render() })
   }
 }
