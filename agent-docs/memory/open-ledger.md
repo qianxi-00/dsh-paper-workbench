@@ -3011,3 +3011,12 @@
 - L-015（dev Seen 5、滚动分支 Seen 4）已纳入根 AGENTS.md §4。账本 PR #400 于 2026-12-22T10:56:52Z 合入，未到 2026-12-23T10:56:52Z 日更门槛。
 
 <!-- loop-v4-open:open-20261223T033320Z result:INCOMPLETE -->
+
+## Open287 · 2026-12-23T05:34:48Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@3fabc386bdf047a587d98da1d78e403ad8f7159b，tree 75a46897755adcb5497f38f9bf6a937cec4fd8ee；滚动入口 19489ddd5cc52d9de83fb2822100277958e2968c。已读取两支 open-ledger.md 与 LESSONS.md。
+- 在线守卫三次拒绝派发（13/6 → 14/6 → 14/6）。末次 status 计入 12 个外部 worker，另有 1 条过期但不可回收的守卫记录。未启动 open-a、open-b，无报告可重试；未验证产品行为，不能据此判断无新增问题。
+- 05:53–05:54 UTC 全分页核对 166 条 Issue（67 开放、99 关闭，其中 90 条关闭且带 fixed-in-dev，needs-human 0）、251 个 PR（7 开放）及 165 条评论。核对 #78 七项、#87、#122 → #121、#414 → #413；唯一面向 dev 的开放 PR #417 为草稿。候选 0，新增 Issue 0，未写占位指纹。下轮重新核验容量与基线。
+- L-015（dev Seen 5、滚动分支 Seen 4）已纳入根 AGENTS.md §4。账本 PR #400 于 2026-12-22T10:56:52Z 合入，未到 2026-12-23T10:56:52Z 日更门槛。
+
+<!-- loop-v4-open:open-20261223T053448Z result:INCOMPLETE -->
