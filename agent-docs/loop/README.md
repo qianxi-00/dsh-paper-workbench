@@ -15,10 +15,10 @@
   | Close QA | `close-qa` | `a322e28f-d6c6-4f60-b2ed-ca4d9dc70b2a` | 在独立 worktree 独立验收 exact SHA/tree、6 矩阵 CI（同步 `dev` 新 SHA 须重验）与核心流程，给出明确 `PASS`/`FAIL`/`BLOCKED` |
   | Close Release | `close-release` | `9e1d7b00-520f-4b43-81c3-10fcbdd271ba` | `dev→test→prod→main` 晋升、发布列车更新版本/CHANGELOG、调用受信 `release.yml`（分级 canary→stable）、Patch/Minor/Major 正式版自动向市场提 PR |
 - **统一模型与思考深度**：全部 6 Bot、Automation 及子 worker 统一锁定 `codex` + `group/xingchi-loop`（仅限 `xingchiapi` 五模型有序自动切换分组：`gpt-6.2-sol → gpt-6.2-astra → gpt-6.1-sol → gpt-6-astra → gpt-6.3-astra`，`routing=order`、`stays=session`）+ **`ultra`**。
-- **并发硬顶（保护上游 10 并发上限）**：Loop 总并发会话硬限 **≤ 6**（留 4 槽给人工日常对话与重试）；**所有角色严禁嵌套拉起 subagent**。
-- **每小时错峰双入口（`Asia/Shanghai`）**：
-  - `loop-close`（`829dcef9-488b-4e54-95d4-63b7e03112a7`）：`0 * * * *`（每小时 `:00`）
-  - `loop-open`（`fa4aaefb-1cdf-44d3-ac9a-1aecdf165e2f`）：`30 * * * *`（每小时 `:30`）
+- **并发硬顶（顶满上游 10 并发上限）**：本仓 Loop 总并发会话硬限 **≤ 10**（按仓库隔离，仅统计 `dsh-paper-workbench` 与专属 Bot 会话），单轮 `loop-close` 可并行推进最多 **3 单**无模块冲突 Issue；**所有角色严禁嵌套拉起 subagent**。
+- **错峰 4:1 双入口（`Asia/Shanghai`）**：
+  - `loop-close`（`829dcef9-488b-4e54-95d4-63b7e03112a7`）：`0,30 * * * *`（每 30 分钟 `:00` / `:30`，48 轮/天）
+  - `loop-open`（`fa4aaefb-1cdf-44d3-ac9a-1aecdf165e2f`）：`15 */2 * * *`（每 2 小时 `:15`，12 轮/天）
   - 每次触发新开 `leader` 会话（`--runs-in new`），绝不复用旧长会话。
 
 ## 2. 100 轮对话上限双保险

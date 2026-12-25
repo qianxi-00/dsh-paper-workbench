@@ -43,31 +43,31 @@ test('launchSpec pins codex + group/xingchi-loop + ultra and disables nested sub
   assert.equal(spec.model, 'group/xingchi-loop')
   assert.equal(spec.effort, 'ultra')
   assert.equal(spec.allowNestedSubagents, false)
-  assert.equal(spec.maxConcurrency, 6)
+  assert.equal(spec.maxConcurrency, 10)
   assert.deepEqual(spec.argv, ['--agent', 'codex', '--model', 'group/xingchi-loop', '--effort', 'ultra'])
   assert.throws(() => launchSpec({ effort: 'max' }), /ultra/)
   assert.throws(() => launchSpec({ allowNestedSubagents: true }), /subagent/i)
   assert.throws(() => launchSpec({ model: 'other/model' }), /model/)
-  assert.throws(() => launchSpec({ maxConcurrency: 7 }), /maxConcurrency/)
+  assert.throws(() => launchSpec({ maxConcurrency: 11 }), /maxConcurrency/)
   assert.throws(() => launchSpec({ maxConcurrency: 99 }), /maxConcurrency/)
   assert.throws(() => launchSpec({ maxConcurrency: 0 }), /maxConcurrency/)
 })
 
-test('concurrency guard enforces <= 6 sessions including external workers and supports release', () => {
+test('concurrency guard enforces <= 10 sessions including external workers and supports release', () => {
   const dir = mkTemp('loop-v4-conc-')
   try {
-    for (let i = 1; i <= 4; i++) {
+    for (let i = 1; i <= 8; i++) {
       const res = acquireSession(dir, { sessionId: `s-${i}`, role: 'open-a', roundId: 'r1', externalActive: 2 })
       assert.equal(res.ok, true)
     }
-    // 4 tracked + 2 external = 6 -> 7th must fail; API cannot raise maxConcurrency above 6
-    assert.throws(() => acquireSession(dir, { sessionId: 's-5', role: 'close-dev', roundId: 'r2', externalActive: 2 }), /Concurrency cap/)
-    assert.throws(() => acquireSession(dir, { sessionId: 's-5', role: 'close-dev', roundId: 'r2', externalActive: 2, maxConcurrency: 7 }), /maxConcurrency/)
+    // 8 tracked + 2 external = 10 -> 11th must fail; API cannot raise maxConcurrency above 10
+    assert.throws(() => acquireSession(dir, { sessionId: 's-9', role: 'close-dev', roundId: 'r2', externalActive: 2 }), /Concurrency cap/)
+    assert.throws(() => acquireSession(dir, { sessionId: 's-9', role: 'close-dev', roundId: 'r2', externalActive: 2, maxConcurrency: 11 }), /maxConcurrency/)
     // Idempotent re-acquire of existing session succeeds
     assert.equal(acquireSession(dir, { sessionId: 's-1', role: 'open-a', roundId: 'r1', externalActive: 2 }).idempotent, true)
     // Release frees a slot
-    assert.equal(releaseSession(dir, { sessionId: 's-4' }).released, true)
-    assert.equal(acquireSession(dir, { sessionId: 's-5', role: 'close-dev', roundId: 'r2', externalActive: 2 }).ok, true)
+    assert.equal(releaseSession(dir, { sessionId: 's-8' }).released, true)
+    assert.equal(acquireSession(dir, { sessionId: 's-9', role: 'close-dev', roundId: 'r2', externalActive: 2 }).ok, true)
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -82,7 +82,7 @@ test('guard reentry binds and updates its workspace without changing ownership o
     assert.equal(bound.idempotent, true)
     assert.equal(bound.activeCount, 1)
     assert.equal(readState(dir).activeSessions.dev.worktree, fs.realpathSync.native(first))
-    acquireSession(dir, { ...owner, worktree: second, externalActive: 5 })
+    acquireSession(dir, { ...owner, worktree: second, externalActive: 9 })
     const saved = readState(dir).activeSessions.dev
     assert.deepEqual(saved, { ...owner, worktree: fs.realpathSync.native(second), startedAt, updatedAt: saved.updatedAt, expiresAt: saved.expiresAt })
     assert.ok(Date.parse(saved.expiresAt) > Date.parse(saved.updatedAt))
@@ -91,7 +91,7 @@ test('guard reentry binds and updates its workspace without changing ownership o
     assert.deepEqual(afterOmit, { ...owner, worktree: fs.realpathSync.native(second), startedAt, updatedAt: afterOmit.updatedAt, expiresAt: afterOmit.expiresAt }, 'omitting worktree cannot clear the binding')
     assert.ok(Date.parse(afterOmit.expiresAt) >= Date.parse(saved.expiresAt))
     for (const invalid of [
-      { role: 'close-qa' }, { roundId: 'other' }, { externalActive: 6 },
+      { role: 'close-qa' }, { roundId: 'other' }, { externalActive: 10 },
       { externalActive: -1 }, { externalActive: '1' }, { externalActive: NaN },
       { worktree: '' }, { worktree: true }, { worktree: {} }, { worktree: 'relative' },
       { worktree: path.join(dir, 'missing') }, { worktree: path.join(dir, 'state.json') },
@@ -559,18 +559,18 @@ test('legacy v4 state.json remains backward compatible and status exposes v4.1 f
   }
 })
 
-test('expired guards keep working/unknown sessions and reject a seventh slot without writing', async () => {
+test('expired guards keep working/unknown sessions and reject an eleventh slot without writing', async () => {
   const dir = mkTemp('loop-v4-expiry-safety-')
   const expired = new Date(Date.now() - SESSION_TTL_MS - 1000).toISOString()
   try {
-    for (let i = 0; i < 6; i++) acquireSession(dir, { sessionId: `s${i}`, role: 'leader', roundId: 'r' })
+    for (let i = 0; i < 10; i++) acquireSession(dir, { sessionId: `s${i}`, role: 'leader', roundId: 'r' })
     const state = readState(dir)
     for (const guard of Object.values(state.activeSessions)) { guard.startedAt = expired; guard.updatedAt = expired; guard.expiresAt = expired }
     fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state))
     const before = fs.readFileSync(path.join(dir, 'state.json'), 'utf8')
     const status = await loopCli(['status', '--dir', dir, '--offline'])
-    assert.equal(status.activeSessions.length, 6, 'TTL is not evidence that execution stopped')
-    assert.throws(() => acquireSession(dir, { sessionId: 'seventh', role: 'close-dev', roundId: 'r' }), /Concurrency cap/)
+    assert.equal(status.activeSessions.length, 10, 'TTL is not evidence that execution stopped')
+    assert.throws(() => acquireSession(dir, { sessionId: 'eleventh', role: 'close-dev', roundId: 'r' }), /Concurrency cap/)
     assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before)
     assert.throws(() => acquireSession(dir, { sessionId: 's0', role: 'close-qa', roundId: 'other' }), /identity mismatch/)
     assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before)
@@ -622,11 +622,11 @@ test('TTL reclamation requires exact native idle evidence; heartbeat and release
     assert.throws(() => acquireSession(dir, { sessionId: ids[0], role: 'close-qa', roundId: 'other', nowMs: t0 }), /identity mismatch/)
     assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before)
     assert.equal(calls, beforeCalls, 'identity check precedes reclamation')
-    assert.throws(() => acquireSession(dir, { sessionId: 'new', role: 'open-a', roundId: 'new', nowMs: t0, externalActive: 6 }), /Concurrency cap/)
+    assert.throws(() => acquireSession(dir, { sessionId: 'new', role: 'open-a', roundId: 'new', nowMs: t0, externalActive: 10 }), /Concurrency cap/)
     assert.equal(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), before, 'failed admission cannot persist reclamation')
-    const renewed = acquireSession(dir, { sessionId: ids[0], role: 'leader', roundId: 'r', nowMs: t0, externalActive: 4 })
+    const renewed = acquireSession(dir, { sessionId: ids[0], role: 'leader', roundId: 'r', nowMs: t0, externalActive: 8 })
     assert.equal(renewed.idempotent, true)
-    assert.equal(renewed.activeCount, 6)
+    assert.equal(renewed.activeCount, 10)
     assert.deepEqual(renewed.pruned, [])
     const guard = readState(dir).activeSessions[ids[0]]
     assert.equal(guard.startedAt, expired)
@@ -657,7 +657,7 @@ test('native CLI counts untracked chats once, reclaims idle expiry, and fails cl
     if (mode === 'failure') return { status: 1, stdout: '' }
     return result({ truncated: mode === 'truncated', hostScope: { omittedHostIds: mode === 'omitted' ? ['remote'] : [] }, worktrees: [
       { repoId: REPO_ID, agents: mode === 'unknown-id' ? [{ state: 'unknown' }] : [] },
-      { botHome: true, bot: 'leader', agents: Array.from({ length: mode === 'full' ? 6 : 1 }, (_, i) => ({ orcaSessionId: `live-${i}`, state: i ? 'unknown' : 'working' })) },
+      { botHome: true, bot: 'leader', agents: Array.from({ length: mode === 'full' ? 10 : 1 }, (_, i) => ({ orcaSessionId: `live-${i}`, state: i ? 'unknown' : 'working' })) },
       { botHome: true, bot: 'close', agents: [{ orcaSessionId: 'live-0', state: 'working' }] },
     ] })
   })
@@ -726,9 +726,9 @@ test('guard handles >200 Orca worktrees via --limit 2000 and counts active sessi
     // Duplicate mapping of an already-live tail session deduplicates cleanly
     const dedup = await loopCli(['guard', '--dir', dir, '--role', 'close-dev', '--round', 'r205', '--session', 'tail-live-0'])
     assert.equal(dedup.activeCount, 2)
-    // 5 more live sessions past row 200 + leader-205 = 6; a 7th distinct session must be rejected
-    tailActive = 5
-    await assert.rejects(loopCli(['guard', '--dir', dir, '--role', 'open-a', '--round', 'r205', '--session', 'seventh-session']), /Concurrency cap/)
+    // 9 more live sessions past row 200 + leader-205 = 10; an 11th distinct session must be rejected
+    tailActive = 9
+    await assert.rejects(loopCli(['guard', '--dir', dir, '--role', 'open-a', '--round', 'r205', '--session', 'eleventh-session']), /Concurrency cap/)
     // Still fails closed if truncated is true
     tailActive = 1; truncated = true
     await assert.rejects(loopCli(['guard', '--dir', dir, '--role', 'open-a', '--round', 'r205', '--session', 'blocked-trunc']), /incomplete/)
