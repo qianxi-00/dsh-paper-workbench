@@ -776,9 +776,9 @@ function parseFlags(args) {
 const HELP = `Orca Loop v4.1 lightweight coordinator (GitHub is truth; local dir holds minimal locks/checkpoints)
 node scripts/loop/v4.mjs <command> [--dir DIR] [options]
 Commands:
-  status                               Show active claims, concurrency usage (<=6), locks, reworks & candidate
+  status                               Show active claims, concurrency usage (<=10), locks, reworks & candidate
   guard --role ROLE --round R --session ID [--release]
-                                       Enforce <=6 concurrent sessions (60m TTL + confirmed idle required for reclamation)
+                                       Enforce <=10 concurrent sessions (60m TTL + confirmed idle required for reclamation)
   claim --issue N --round R [--branch B] [--worktree W] [--session ID]
   unclaim --issue N [--status DONE|RELEASED|BLOCKED] [--reason TEXT]
   merge-lock --pr N --round R [--drift-count K] [--release] [--failed]
