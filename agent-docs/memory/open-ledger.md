@@ -3074,3 +3074,12 @@
 - 账本 PR #420 于 2026-12-25T10:27:00Z 合入 dev，下一次日更最早为 2026-12-26T10:27:00Z。
 
 <!-- loop-v4-open:open-20261225T181921Z result:INCOMPLETE -->
+
+## Open299 · 2026-12-25T20:19:20Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@f2dbe5cdcbacf5db9e4b116d21ba757c89dccca0，tree 53217013769afd4bb9bb438f57c39132ade9bb5b。已读取该提交与 agent/loop-memory@4995539e17ee03416dccc8f7e5e6881b586109a9 的 open-ledger.md 和 LESSONS.md。
+- 入口守卫报 11/10，复核时 Leader 登记成功，计数 10/10。8 条超时登记按精确 chat ID 查询，agent read 均缺少 result.state，agent show 均返回空 places，守卫确认可回收 0 条。open-a、open-b 顺延，本轮未执行功能巡检。
+- 全分页核对 167 个 Issue（67 开放、100 关闭，其中 91 个关闭且带 fixed-in-dev，needs-human 0）及 7 个开放 PR，含 #78 七项、#87、#122 → #121 和 #414 → #413。本轮无候选指纹，新增 Issue 0。
+- 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入 dev，下一次日更最早为 2026-12-26T10:27:00Z。
+
+<!-- loop-v4-open:open-20261225T201920Z result:INCOMPLETE -->
