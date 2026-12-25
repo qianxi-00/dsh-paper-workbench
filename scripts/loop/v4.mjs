@@ -716,12 +716,21 @@ export function recordCandidateGate(state, { envelope, phase, validated }) {
 
 const SETTLED_WORKER_STATES = new Set(['succeeded', 'failed', 'stopped', 'cancelled', 'abandoned'])
 
+function isRepoWorker(worker) {
+  const ws = typeof worker?.workspace === 'string' ? worker.workspace.trim() : ''
+  const sep = ws.indexOf('::')
+  if (sep > 0) return ws.slice(0, sep) === REPO_ID
+  // Keep fail-closed when workspace has no repoId prefix (e.g. bot folder workspace or legacy/unknown record)
+  return true
+}
+
 function countLiveOrcaWorkers() {
   const res = spawnSync(ORCA, ['orchestration', 'worker-list', '--json'], { encoding: 'utf8', timeout: 10000, shell: false, windowsHide: true })
   need(res.status === 0, 'Orca worker activity unknown; guard deferred')
   const parsed = JSON.parse(res.stdout)
   need(parsed.ok === true && Array.isArray(parsed.result?.workers), 'Orca worker snapshot incomplete; guard deferred')
   return parsed.result.workers.filter(w => {
+    if (!isRepoWorker(w)) return false
     if (w.liveness === 'exited' || w.liveness === 'dead') return false
     if (w.liveness === 'unverifiable' && SETTLED_WORKER_STATES.has(w.state)) return false
     return true

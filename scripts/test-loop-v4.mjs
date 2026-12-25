@@ -769,3 +769,29 @@ test('guard ignores settled unverifiable workers while still counting alive or u
     assert.equal(st2.liveOrcaWorkers, 3)
   } finally { patch.mock.restore(); syncBuiltinESMExports(); fs.rmSync(dir, { recursive: true, force: true }) }
 })
+
+test('guard scopes worker concurrency to dsh-paper-workbench and ignores other repos like LingPaw', async () => {
+  const dir = mkTemp('loop-v4-repo-scope-')
+  let workers = [
+    { dispatchId: 'lp1', state: 'running', liveness: 'alive', workspace: '5903e94e-729d-441a-9f60-97fe793b9bbf::C:/orca/LingPaw/w1' },
+    { dispatchId: 'lp2', state: 'running', liveness: 'alive', workspace: '5903e94e-729d-441a-9f60-97fe793b9bbf::C:/orca/LingPaw/w2' },
+    { dispatchId: 'nh1', state: 'running', liveness: 'unverifiable', workspace: '005a0a2e-18cb-463e-89dd-a7c9852f702b::C:/orca/NanHang/w1' },
+    { dispatchId: 'dsh1', state: 'running', liveness: 'alive', workspace: `${REPO_ID}::C:/orca/dsh-paper-workbench/wt1` },
+    { dispatchId: 'bot1', state: 'running', liveness: 'alive', workspace: 'folder:e18194a7-b868-44cb-9bb3-396cfd729bd4' },
+    { dispatchId: 'dsh2', state: 'succeeded', liveness: 'exited', workspace: `${REPO_ID}::C:/orca/dsh-paper-workbench/wt2` },
+  ]
+  const realSpawn = childProcess.spawnSync
+  const patch = mock.method(childProcess, 'spawnSync', (cmd, args, options) => {
+    if (!String(cmd).toLowerCase().includes('orca')) return realSpawn(cmd, args, options)
+    const result = value => ({ status: 0, stdout: JSON.stringify({ ok: true, result: value }) })
+    if (args.includes('worker-list')) return result({ workers })
+    return result({ truncated: false, hostScope: { omittedHostIds: [] }, worktrees: [] })
+  })
+  syncBuiltinESMExports()
+  try {
+    const st = await loopCli(['status', '--dir', dir])
+    assert.equal(st.liveOrcaWorkers, 2, 'only dsh-paper-workbench repo and non-repo-prefixed workers consume Loop slots')
+    const ok = await loopCli(['guard', '--dir', dir, '--role', 'leader', '--round', 'r-scope', '--session', 'leader-scope'])
+    assert.equal(ok.activeCount, 3)
+  } finally { patch.mock.restore(); syncBuiltinESMExports(); fs.rmSync(dir, { recursive: true, force: true }) }
+})
