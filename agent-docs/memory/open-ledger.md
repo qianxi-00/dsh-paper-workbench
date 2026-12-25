@@ -3047,3 +3047,12 @@
 - 建单前核对 166 个 Issue（67 开放、99 关闭，含 90 个关闭且带 fixed-in-dev，needs-human 0）、167 条评论及 8 个开放 PR，含 #78 七项、#87、#122 → #121、#414 → #413。#179 为迟到回包，#255 为应用失败反馈，#376 为标签写入后的次级分类丢失。本例在请求完成、首次应用前即可复现。v4 指纹首次登记，新增 1 单，精确编号及全分页均确认 #422。
 
 <!-- loop-v4-open:open-20261225T053405Z fingerprint:classify-scope-change-keeps-previous-preview-actionable issue:422 -->
+
+## Open293 · 2026-12-25T08:20:28Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 基线为 dev@b21e3320b51aef21796feb92326457498f2246e6，tree 747573c0827d0d42477aac76f9ef7fe1aaa00743。已读取该提交与 agent/loop-memory@dc91b7c0add2936f9817386edef727c5e0b6f87a 的 open-ledger.md、LESSONS.md。
+- Leader 首次申请时守卫计数为 11/10，随后以 9/10 入场。派发前在线守卫复核为 10/10。5 条超时记录按精确会话 ID 查询均缺少 result.state，未能确认 done，v4 status 的可回收数为 0。open-a 和 open-b 均顺延，功能巡检未执行。
+- 全分页核对 167 个 Issue（68 开放、99 关闭，含 90 个关闭且带 fixed-in-dev，needs-human 0）和 8 个开放 PR。核对了 #78 七项、#87 及重复项 #122 → #121、#414 → #413。本轮无候选指纹，新增 Issue 0。
+- 上次日更 #400 于 2026-12-22T10:56:52Z 合入，本轮记录并入已开放的账本 PR #420。
+
+<!-- loop-v4-open:open-20261225T082028Z result:INCOMPLETE -->
