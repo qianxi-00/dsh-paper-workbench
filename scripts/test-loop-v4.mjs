@@ -734,3 +734,38 @@ test('guard handles >200 Orca worktrees via --limit 2000 and counts active sessi
     await assert.rejects(loopCli(['guard', '--dir', dir, '--role', 'open-a', '--round', 'r205', '--session', 'blocked-trunc']), /incomplete/)
   } finally { patch.mock.restore(); syncBuiltinESMExports(); fs.rmSync(dir, { recursive: true, force: true }) }
 })
+
+test('guard ignores settled unverifiable workers while still counting alive or unsettled ones', async () => {
+  const dir = mkTemp('loop-v4-settled-unverifiable-')
+  let workers = [
+    { dispatchId: 'w1', state: 'succeeded', liveness: 'unverifiable' },
+    { dispatchId: 'w2', state: 'failed', liveness: 'unverifiable' },
+    { dispatchId: 'w3', state: 'stopped', liveness: 'unverifiable' },
+    { dispatchId: 'w4', state: 'cancelled', liveness: 'unverifiable' },
+    { dispatchId: 'w5', state: 'abandoned', liveness: 'unverifiable' },
+    { dispatchId: 'w6', state: 'succeeded', liveness: 'exited' },
+  ]
+  const realSpawn = childProcess.spawnSync
+  const patch = mock.method(childProcess, 'spawnSync', (cmd, args, options) => {
+    if (!String(cmd).toLowerCase().includes('orca')) return realSpawn(cmd, args, options)
+    const result = value => ({ status: 0, stdout: JSON.stringify({ ok: true, result: value }) })
+    if (args.includes('worker-list')) return result({ workers })
+    return result({ truncated: false, hostScope: { omittedHostIds: [] }, worktrees: [] })
+  })
+  syncBuiltinESMExports()
+  try {
+    const st = await loopCli(['status', '--dir', dir])
+    assert.equal(st.liveOrcaWorkers, 0)
+    const ok = await loopCli(['guard', '--dir', dir, '--role', 'leader', '--round', 'r-settled', '--session', 'leader-settled'])
+    assert.equal(ok.activeCount, 1)
+    // Unsettled unverifiable workers and alive workers still fail closed and consume slots
+    workers = [
+      { dispatchId: 'u1', state: 'running', liveness: 'unverifiable' },
+      { dispatchId: 'u2', state: 'starting', liveness: 'unverifiable' },
+      { dispatchId: 'u3', state: 'succeeded', liveness: 'alive' },
+      { dispatchId: 'u4', state: 'succeeded', liveness: 'unverifiable' },
+    ]
+    const st2 = await loopCli(['status', '--dir', dir])
+    assert.equal(st2.liveOrcaWorkers, 3)
+  } finally { patch.mock.restore(); syncBuiltinESMExports(); fs.rmSync(dir, { recursive: true, force: true }) }
+})
