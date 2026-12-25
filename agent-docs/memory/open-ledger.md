@@ -3056,3 +3056,12 @@
 - 上次日更 #400 于 2026-12-22T10:56:52Z 合入，本轮记录并入已开放的账本 PR #420。
 
 <!-- loop-v4-open:open-20261225T082028Z result:INCOMPLETE -->
+
+## Open297 · 2026-12-25T16:21:29Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@d9d9982d28e49977a78fee976e3a23cb4c142315，tree 57f1a2c44df360f867458f7091d1bd4013a4e3da。读取时 agent/loop-memory 与 dev 同指该提交，两分支的 open-ledger.md 和 LESSONS.md 均一致。
+- 入口在线守卫为 10/10，派发前复核为 11/10。7 条超时登记按精确 ID 查询均缺少 result.state，v4 status 可回收数为 0。open-a、open-b 均顺延，本轮未执行功能巡检。
+- 全分页核对 167 个 Issue（68 开放、99 关闭，其中 90 个已关闭并带 fixed-in-dev，needs-human 0）及 7 个开放 PR，复核 #78 七项、#87、#122 → #121 和 #414 → #413。本轮无候选指纹，新增 Issue 0。
+- 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入 dev，距本轮不足 24 小时。
+
+<!-- loop-v4-open:open-20261225T162129Z result:INCOMPLETE -->
