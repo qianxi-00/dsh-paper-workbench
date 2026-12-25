@@ -11298,7 +11298,9 @@ async function cancelLayoutParse() {
   try {
     const result = await rpc('layout.cancel', { id: meta.id })
     if (result && result.cancelled) {
-      toast('已请求取消：当前这一批跑完就停，已完成的页会留着')
+      toast('已请求取消，已保存的页可继续使用')
+    } else if (result?.publishing) {
+      toast('正在保存版面，已无法取消')
     } else {
       // 任务可能已经结束/被重启清掉了：把按钮复位，别让它一直显示「解析中…」
       state.layoutBusy = false
