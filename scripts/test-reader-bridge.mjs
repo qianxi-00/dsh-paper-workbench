@@ -540,6 +540,20 @@ for (const tab of ['compare', 'page']) {
           const item = id => f.document.querySelectorAll('.outline-item').find(node => node.getAttribute('data-section') === id)
           await item(target.id).querySelector('.outline-jump').emit(activation === 'click' ? 'click' : 'keydown', { key: activation })
           await f.settle()
+          if (tab === 'compare') {
+            const root = f.document.querySelector('.compare-scroll')
+            const observer = f.observers.findLast(item => item.options?.root === root)
+            const heading = observer.nodes.find(node => node.getAttribute('data-section') === from.id)
+            assert.ok(heading)
+            const crossing = { target: heading, isIntersecting: true, boundingClientRect: { top: 120 } }
+            // The departing heading crosses the reading band before the target settles above it.
+            observer.callback([crossing])
+            assert.equal(f.api.state.sectionId, target.id, 'a passing heading cannot reclaim the jump')
+            root.scrollTop = target.page * 100
+            await root.emit('scroll')
+            await root.emit('scrollend')
+            observer.callback([crossing]) // queued delivery at the final position
+          }
           assert.equal(f.api.state.tab, tab)
           assert.equal(f.api.state.page, target.page)
           assert.equal(f.api.state.sectionId, target.id)
@@ -579,6 +593,43 @@ for (const tab of ['compare', 'page']) {
       })
     }
   }
+}
+
+for (const takeover of ['scrollend', 'wheel', 'pointerdown', 'touchstart', 'keydown']) {
+  await check('compare observer follows the reader after ' + takeover + ' and discards old paper callbacks', async () => {
+    const f = await fixture()
+    try {
+      await f.open()
+      const root = f.document.querySelector('.compare-scroll')
+      const observer = f.observers.findLast(item => item.options?.root === root)
+      const enter = id => observer.callback([{
+        target: observer.nodes.find(node => node.getAttribute('data-section') === id),
+        isIntersecting: true, boundingClientRect: { top: 120 },
+      }])
+      const jump = id => f.document.querySelector('.outline-item[data-section="' + id + '"] .outline-jump').emit('click')
+      await jump('s2')
+      await jump('s1')
+      enter('s2')
+      assert.equal(f.api.state.sectionId, 's1', 'the latest jump owns the transition')
+      await root.emit(takeover, { key: 'PageDown' })
+      root.scrollTop = 540
+      await root.emit('scroll')
+      enter('s2')
+      await f.flushSave()
+      assert.equal(f.document.querySelector('.compare-scroll'), root)
+      assert.equal(f.document.querySelector('.outline-item.active').getAttribute('data-section'), 's2')
+      const reader = f.messages.findLast(message => message.data.type === 'reader-state').data.paper
+      const saved = f.requests.findLast(request => request.url.endsWith('/ui.set')).args.state
+      for (const snapshot of [f.api.state, reader, f.session(), saved]) {
+        assert.equal(snapshot.sectionId, 's2')
+        assert.equal(snapshot.page, 3)
+      }
+      await f.open(other.id)
+      const previous = f.api.state.sectionId
+      enter(previous === 's2' ? 's1' : 's2')
+      assert.equal(f.api.state.sectionId, previous, 'a disconnected observer cannot navigate the next paper')
+    } finally { f.dispose() }
+  })
 }
 
 await check('native boot emits reader state without mounting or loading legacy conversations', async () => {

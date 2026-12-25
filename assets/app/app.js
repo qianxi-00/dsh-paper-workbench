@@ -88,6 +88,7 @@ const state = {
   aiConfig: null,
   sectionId: null,
   sectionObserver: null,
+  sectionJump: null,
   streams: new Map(), // 翻译中的 key -> { status: pending|streaming|error, text, message }
   job: null, // { mode, keysBySection, totalParagraphs, totalSections, done:Set, failed:Set }
   translateAbort: null,
@@ -4041,6 +4042,8 @@ function jumpToSection(section) {
       }
       return
     }
+    // 平滑滚动会让沿途标题穿过观察带，而目标标题可能停在观察带上方。
+    state.sectionJump = { settledTop: null }
     target.scrollIntoView({ block: 'start', behavior: 'smooth' })
     state.sectionId = section.id
     state.page = section.page || state.page
@@ -4095,6 +4098,7 @@ function explainSection(sectionId) {
 }
 
 function setupSectionObserver() {
+  state.sectionJump = null
   if (state.sectionObserver) {
     state.sectionObserver.disconnect()
     state.sectionObserver = null
@@ -4104,8 +4108,16 @@ function setupSectionObserver() {
   if (!root) return
   const headings = [...root.querySelectorAll('.sec-title[data-section]')]
   if (headings.length === 0) return
-  state.sectionObserver = new IntersectionObserver(
+  const current = () => state.sectionObserver === observer && state.tab === 'compare'
+  const observer = new IntersectionObserver(
     (entries) => {
+      if (!current()) return
+      const jump = state.sectionJump
+      if (jump) {
+        // scrollend 后仍可能送达旧通知。离开落点后再按标题更新当前节。
+        if (jump.settledTop === null || root.scrollTop === jump.settledTop) return
+        state.sectionJump = null
+      }
       const visible = entries.filter((entry) => entry.isIntersecting)
       if (visible.length === 0) return
       const top = visible.reduce((best, entry) => (entry.boundingClientRect.top <= best.boundingClientRect.top ? entry : best))
@@ -4121,7 +4133,19 @@ function setupSectionObserver() {
     },
     { root, rootMargin: '-8% 0px -78% 0px', threshold: 0 },
   )
-  for (const heading of headings) state.sectionObserver.observe(heading)
+  state.sectionObserver = observer
+  for (const heading of headings) observer.observe(heading)
+  root.addEventListener('scrollend', () => {
+    if (current() && state.sectionJump?.settledTop === null) state.sectionJump.settledTop = root.scrollTop
+  })
+  // 用户可中途接管，也覆盖原地跳转没有 scrollend 的情况。
+  for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
+    root.addEventListener(type, () => {
+      if (!current() || !state.sectionJump) return
+      observer.takeRecords?.()
+      state.sectionJump = null
+    }, { passive: true })
+  }
 }
 
 function paintOutlineActive() {
