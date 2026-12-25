@@ -37,8 +37,8 @@ npm run distribution:check
 ```
 
 ## 5. 定时入口管理（均指向 `leader`，锁定 `codex` / `group/xingchi-loop` / `ultra`）
-- `loop-close` Automation：`829dcef9-488b-4e54-95d4-63b7e03112a7`（`0 * * * *` `Asia/Shanghai`，每小时 `:00`）
-- `loop-open` Automation：`fa4aaefb-1cdf-44d3-ac9a-1aecdf165e2f`（`30 * * * *` `Asia/Shanghai`，每小时 `:30`）
+- `loop-close` Automation：`829dcef9-488b-4e54-95d4-63b7e03112a7`（`0,30 * * * *` `Asia/Shanghai`，每 30 分钟 `:00`/`:30`）
+- `loop-open` Automation：`fa4aaefb-1cdf-44d3-ac9a-1aecdf165e2f`（`15 */2 * * *` `Asia/Shanghai`，每 2 小时 `:15`）
 - 仅在单轮手动演练与熔断核验通过后，由 `orca automations edit <id> --enable` 启用。
 
 ## 6. Windows 代理卫生与并发测试
