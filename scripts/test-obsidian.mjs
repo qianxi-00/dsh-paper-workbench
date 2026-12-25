@@ -516,6 +516,8 @@ async function main() {
       eq((await store.getMeta('concurrent-rpc')).vaultCard, path.join(kb, '论文', '并发测试', 'Concurrent RPC.md'))
       const { checkManagedReport } = await import('./fixtures/managed-report.mjs')
       await checkManagedReport(check, store, api, kb)
+      const { checkCardIdentity } = await import('./fixtures/card-identity.mjs')
+      await checkCardIdentity(check, store, api, kb)
     } finally {
       if (store) await store.closeDb()
       if (dataRoot === undefined) delete process.env.DSH_PAPER_WORKBENCH_DATA
