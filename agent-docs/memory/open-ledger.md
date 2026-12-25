@@ -3029,3 +3029,12 @@
 - 候选 0，新增 Issue 0，未登记占位指纹。下轮按最新基线和可用并发重新巡检。L-015（dev Seen 5、滚动分支 Seen 4）已纳入根 AGENTS.md §4。上次账本 PR #400 于 2026-12-22T10:56:52Z 合入，已到日更时点。
 
 <!-- loop-v4-open:open-20261225T043402Z result:INCOMPLETE -->
+
+## Open289 · 2026-12-25T04:13:19Z · NO_NEW_FINDING（仅已测范围）
+
+- 固定 dev@bbe0acf116fea5030a51ba2d110c80234026c819，tree aad48b5947e7867b516435d65ed510637cab15c6。读取 dev 与 agent/loop-memory@32f5bf6abe2c016770894205b412f800cdbeb94f 的 open-ledger.md 和 LESSONS.md。写入前已核对 Open290 的追加内容。
+- open-a 在独立临时目录用合成论文经真实 store/API 核验 library.list。分类更新后列表与保存值一致，保存和清除高亮均未改变列表字段。列表项没有 notesCount。未测真实浏览器、用户数据、并发迟到回包和外部 SQL。
+- open-b 核对 docs/guide.md:16 和 assets/app/app.js:2567、6045。临时目录运行 node scripts/test-reader-bridge.mjs，363 通过、0 失败，覆盖页码跳转、连续滚动边界和已有小数页码归一化。未测真实 DSH 宿主与 PDF 绘制。
+- 全分页核对 166 个 Issue（67 开放、99 关闭，关闭中 90 个带 fixed-in-dev，needs-human 0），入场时有 7 个开放 PR。已核 #78 七项、#87、#122 → #121、#414 → #413；#142、#170 已在 dev 修复，分类相关 #179、#255、#376 及 #177 / PR #417 归原单跟踪。两路候选 0，新增 Issue 0。
+
+<!-- loop-v4-open:open-20261225T041319Z result:NO_NEW_FINDING -->
