@@ -1315,7 +1315,23 @@ def cmd_render(args):
 def _rect_text(page, rect):
     """一个 bbox 内的文本层文字：按行去空白后用 _join_lines 合回一段。"""
     try:
-        raw = page.get_text("text", clip=rect, sort=True) or ""
+        # PyMuPDF 2.3 的 Page.get_text(sort=True) 会移除旋转并改写 cropbox。
+        # 在原生坐标的 TextPage 上按行排序，避免裁剪框失效或污染常驻文档缓存。
+        textpage = page.get_textpage(clip=rect, flags=fitz.TEXTFLAGS_TEXT)
+        text_lines = [line for block in textpage.extractDICT().get("blocks", [])
+                      if block.get("type") == 0 for line in block.get("lines", [])]
+        text_lines.sort(key=lambda line: line["bbox"][3])
+        rows = []
+        for line in text_lines:
+            # 与 PyMuPDF 排序取字一样容许 3pt 底边差，避免同基线字体度量决定词序。
+            # 用该行最小底边作锚，不能让容差逐段累积到下一行。
+            if not rows or line["bbox"][3] - rows[-1][0]["bbox"][3] >= 3:
+                rows.append([line])
+            else:
+                rows[-1].append(line)
+        raw = "\n".join("".join(span["text"] for span in line.get("spans", []))
+                        for row in rows
+                        for line in sorted(row, key=lambda item: item["bbox"][0]))
     except Exception:
         return ""
     lines = [re.sub(r"\s+", " ", line).strip() for line in raw.splitlines()]

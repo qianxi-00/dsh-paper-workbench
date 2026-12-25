@@ -190,6 +190,12 @@ if (process.env.PB_TOPICS_ISOLATED !== '1') {
       })
       return { f, requests, pauseNextSettingsRead }
     }
+    async function settingsReady(f) {
+      const deadline = Date.now() + 10000
+      while ((f.api.state.settingsLoading || !f.document.getElementById('topics-custom')) && !f.api.state.settingsError && Date.now() < deadline) await f.settle()
+      assert.equal(f.api.state.settingsLoading, false, 'saved settings must finish loading')
+      assert.ok(f.document.getElementById('topics-custom'), f.api.state.settingsError || 'loaded settings form is present')
+    }
     async function uiRegression() {
       const { f, requests } = await settingsPage()
       // This is the first test: no settings write has normalized the fresh config yet.
@@ -200,7 +206,7 @@ if (process.env.PB_TOPICS_ISOLATED !== '1') {
         ['KV cache, 量子纠错， graph learning', ['KV cache', '量子纠错', 'graph learning']],
         ['', []],
       ]) {
-        f.api.openSettings(); await f.settle()
+        f.api.openSettings(); await settingsReady(f)
         const field = f.document.getElementById('topics-custom')
         field.value = input
         await field.emit('input')
@@ -211,13 +217,13 @@ if (process.env.PB_TOPICS_ISOLATED !== '1') {
         assert.equal(f.toast.textContent, '设置已保存')
         assert.equal(f.document.getElementById('settings-save'), null, 'successful dialog closes')
         await consistent(await api['settings.get'](), expected)
-        f.api.openSettings(); await f.settle()
+        f.api.openSettings(); await settingsReady(f)
         assert.equal(f.document.getElementById('topics-custom').value, expected.join(', '))
         await f.button('取消').emit('click')
       }
       // The real API must reject failed persistence, with no UI success or partial commit.
       const before = await api['settings.get']()
-      f.api.openSettings(); await f.settle()
+      f.api.openSettings(); await settingsReady(f)
       const field = f.document.getElementById('topics-custom')
       field.value = 'must not commit'; await field.emit('input')
       const rename = fs.rename
@@ -274,7 +280,7 @@ if (process.env.PB_TOPICS_ISOLATED !== '1') {
         assert.deepEqual(cold, topics)
         const reopened = (await settingsPage()).f
         await reopened.button('⚙').emit('click')
-        await reopened.settle()
+        await settingsReady(reopened)
         assert.deepEqual(reopened.document.querySelectorAll('.topic-manage-row').map(row => row.getAttribute('data-topic-id')), topics.subscribed)
         const active = [...topics.subscribed, 'custom:global term']
         assert.deepEqual(arxiv.resolveSubscribedTopics(cold).map(item => item.id), active)
@@ -310,7 +316,7 @@ if (process.env.PB_TOPICS_ISOLATED !== '1') {
           assert.match(f.toast.textContent, /已加入.*cs\.AI/)
         }
         await f.button('⚙ 订阅与代理设置').emit('click')
-        await f.settle()
+        await settingsReady(f)
         const ai = f.document.querySelectorAll('.topic-manage-row').find(row => row.getAttribute('data-topic-id') === 'sub-cs-ai')
         await ai.querySelectorAll('button').find(button => button.textContent === '删除').emit('click')
         const saving = f.document.getElementById('settings-save').emit('click')

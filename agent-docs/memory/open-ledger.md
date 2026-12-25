@@ -3020,3 +3020,12 @@
 - L-015（dev Seen 5、滚动分支 Seen 4）已纳入根 AGENTS.md §4。账本 PR #400 于 2026-12-22T10:56:52Z 合入，未到 2026-12-23T10:56:52Z 日更门槛。
 
 <!-- loop-v4-open:open-20261223T053448Z result:INCOMPLETE -->
+
+## Open290 · 2026-12-25T04:34:02Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@bbe0acf116fea5030a51ba2d110c80234026c819，tree aad48b5947e7867b516435d65ed510637cab15c6。滚动入口 32f5bf6abe2c016770894205b412f800cdbeb94f。已核对两支 open-ledger.md 和 LESSONS.md。
+- 入场及两次派发前复核均为 6/6。Open289 正在同一基线核验文库与阅读器，结果归原轮。本轮按并发上限顺延，open-a、open-b 均未启动，未验证产品行为。
+- 全分页核对 166 条 Issue（67 开放、99 关闭，其中 90 条已关闭且带 fixed-in-dev，needs-human 0）、7 个开放 PR 和 165 条评论。纳入 #78 七项、#87、#122 → #121、#414 → #413。入场时唯一目标为 dev 的 PR 是草稿 #417。
+- 候选 0，新增 Issue 0，未登记占位指纹。下轮按最新基线和可用并发重新巡检。L-015（dev Seen 5、滚动分支 Seen 4）已纳入根 AGENTS.md §4。上次账本 PR #400 于 2026-12-22T10:56:52Z 合入，已到日更时点。
+
+<!-- loop-v4-open:open-20261225T043402Z result:INCOMPLETE -->

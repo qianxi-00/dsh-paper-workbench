@@ -156,6 +156,60 @@ async function check(name, run) {
   catch (error) { console.error('FAIL  ' + name, error); failed++ }
 }
 
+for (const [start, pages] of [[1, [2]], [1, [6]], [6, [5]], [6, [1]], [1, [2, 6, 5, 1, 2]]]) {
+  await check(`page spy keeps pager boundaries in sync: ${[start, ...pages].join(" → ")}`, async () => {
+    const f = await fixture()
+    try {
+      await f.open()
+      await f.button('原文页').emit('click'); await f.settle()
+      const input = f.document.querySelector('.pager input')
+      input.value = String(start); await input.emit('change'); await f.settle()
+      const stage = f.document.querySelector('.page-scroll')
+      const pager = f.document.querySelector('.pager')
+      const spy = f.observers.findLast(item => item.options?.root === stage && item.options.rootMargin === '-45% 0px -45% 0px')
+      assert.ok(spy, 'the mounted reader registers a page observer')
+      for (const page of pages) {
+        const target = stage.querySelector(`.page-wrap[data-page="${page}"]`)
+        assert.ok(target)
+        spy.callback([{ isIntersecting: true, target }])
+        assert.equal(f.api.state.page, page)
+        assert.equal(String(pager.querySelector('input').value), String(page))
+        assert.equal(f.document.querySelector('.statusbar .cur-page').textContent, '第 ' + page + ' 页')
+        assert.equal(f.messages.findLast(item => item.data.type === 'reader-state').data.paper.page, page)
+        assert.equal(Boolean(pager.querySelector('[title="上一页"]').disabled), page === 1, 'previous boundary')
+        assert.equal(Boolean(pager.querySelector('[title="下一页"]').disabled), page === 6, 'next boundary')
+        assert.equal(f.document.querySelector('.page-scroll'), stage, 'scrolling preserves page nodes')
+        assert.equal(f.document.querySelector('.pager'), pager, 'scrolling updates controls without repainting')
+      }
+    } finally { f.dispose() }
+  })
+}
+
+await check('pager buttons, legal input and tab return retain boundary navigation', async () => {
+  const f = await fixture()
+  const click = async title => {
+    const button = f.document.querySelector(`.pager button[title="${title}"]`)
+    assert.equal(Boolean(button.disabled), false, 'only activate enabled controls')
+    await button.emit('click'); await f.settle()
+  }
+  try {
+    await f.open()
+    await f.button('原文页').emit('click'); await f.settle()
+    await click('下一页'); assert.equal(f.api.state.page, 2)
+    await click('上一页'); assert.equal(f.api.state.page, 1)
+    const input = f.document.querySelector('.pager input')
+    input.value = '6'; await input.emit('change'); await f.settle()
+    assert.equal(f.api.state.page, 6)
+    assert.equal(Boolean(f.document.querySelector('.pager [title="下一页"]').disabled), true)
+    await click('上一页'); assert.equal(f.api.state.page, 5)
+    await f.document.querySelector('button[data-tab="compare"]').emit('click'); await f.settle()
+    await f.button('原文页').emit('click'); await f.settle()
+    assert.equal(f.api.state.page, 5)
+    assert.equal(Boolean(f.document.querySelector('.pager [title="上一页"]').disabled), false)
+    assert.equal(Boolean(f.document.querySelector('.pager [title="下一页"]').disabled), false)
+  } finally { f.dispose() }
+})
+
 await check('open log drawer follows the active paper', async () => {
   const reads = []
   const f = await fixture('?embed=1&native=1', async (url, init) => {
@@ -1234,10 +1288,11 @@ const ids = items => Array.from(items, item => item.id).sort()
 
 // Run the real standalone conversation controls and registry. The transport can
 // deliver a read already queued when abort fired, just as a buffered SSE chunk can.
-async function conversationFixture(count = 1, { failRemove = false } = {}) {
+async function conversationFixture(count = 1, { failRemove = false, afterRemoveList } = {}) {
   for (const conv of (await annotationApi['conv.list']()).items) await annotationApi['conv.remove']({ id: conv.id })
   for (let i = 0; i < count; i++) await annotationApi['conv.create']({ title: 'Synthetic conversation ' + i, paperIds: [] })
   const streams = [], calls = [], pending = new Set()
+  let removed = false
   const f = await fixture('', async (url, init = {}) => {
     if (url.startsWith('/paper-workbench/session/follow?')) {
       const queue = [], readers = []
@@ -1260,7 +1315,12 @@ async function conversationFixture(count = 1, { failRemove = false } = {}) {
       if (failRemove && method === 'conv.remove') return { ok: true, json: async () => ({ ok: false, error: 'SYNTHETIC_REMOVE_FAILURE' }) }
       const request = annotationApi[method](args)
       pending.add(request)
-      try { return response(await request) } finally { pending.delete(request) }
+      try {
+        const value = await request
+        if (method === 'conv.remove') removed = true
+        if (removed && method === 'conv.list' && afterRemoveList) return await afterRemoveList(value)
+        return response(value)
+      } finally { pending.delete(request) }
     }
   })
   const settle = f.settle
@@ -1586,6 +1646,77 @@ try {
   })
   const { checkTrashPurgeUi } = await import('./fixtures/trash-purge-consistency.mjs')
   await checkTrashPurgeUi(check, fixture, store, annotationApi)
+  // Deletion has committed in the real registry, but its next list response is
+  // held and then lost at the transport boundary. Later retries are healthy.
+  for (const count of [1, 2]) for (const kind of ['snapshot', 'message', 'delta', 'error', 'done', 'transport-error', 'read-error', 'eof']) {
+    await check(`delete from ${count} conversation(s), failed refresh and queued ${kind} recover through reconnect`, async () => {
+      let release, ready, listCalls = 0
+      const gate = new Promise(resolve => { release = resolve })
+      const refreshing = new Promise(resolve => { ready = resolve })
+      const f = await conversationFixture(count, { afterRemoveList: async value => {
+        if (++listCalls === 1) { ready(); await gate; throw new Error('SYNTHETIC_LIST_TRANSPORT_FAILURE') }
+        return response(value)
+      } })
+      const old = f.streams.at(-1), deletedId = old.id
+      let removing
+      try {
+        const before = await annotationApi['conv.list']()
+        const remaining = before.items.filter(item => item.id !== deletedId)
+        const expectedId = remaining[0]?.id || ''
+        old.frame({ kind: 'snapshot', messages: [{ role: 'assistant', text: 'DELETED_HISTORY' }] }); await f.settle()
+        const input = f.document.getElementById('chat-input')
+        input.value = 'DELETED_DRAFT'; await input.emit('input')
+        await f.menu()
+        removing = f.button('删除').emit('click')
+        await refreshing; await f.settle()
+        const during = {
+          ids: ids(f.api.state.chats.items), activeId: f.api.state.chats.activeId,
+          title: f.document.querySelector('.conv-name-text').textContent,
+          text: f.document.querySelector('.chat-messages').textContent,
+          draft: f.document.getElementById('chat-input').value, aborted: old.signal.aborted,
+        }
+        const committed = await annotationApi['conv.list']()
+        assert.deepEqual(ids(committed.items), ids(remaining))
+        assert.equal(committed.activeId || '', expectedId)
+        const disk = JSON.parse(await fsp.readFile(store.CHATS_FILE, 'utf8'))
+        assert.deepEqual(disk, committed, 'deletion really committed before the refresh response')
+        release(); await removing; await f.settle()
+        if (kind === 'transport-error') old.event('error', { error: 'REMOVED_STREAM_ERROR' })
+        else if (kind === 'read-error') old.fail()
+        else if (kind === 'eof') old.end()
+        else old.frame({ kind, role: 'assistant', text: 'REMOVED_STREAM_TEXT', messages: [{ role: 'assistant', text: 'REMOVED_STREAM_SNAPSHOT' }] })
+        await f.settle()
+        assert.deepEqual(ids(f.api.state.chats.items), ids(remaining), 'failed refresh cannot restore a committed deletion')
+        assert.equal(f.api.state.chats.activeId, expectedId)
+        assert.equal(f.api.state.session.started, expectedId)
+        assert.equal(f.streams.filter(stream => stream.id === deletedId).length, 1, 'never follow the deleted ID again')
+        assert.deepEqual(during.ids, ids(remaining), 'exclude deleted ID while refresh is still pending')
+        assert.equal(during.activeId, expectedId)
+        assert.equal(during.title, remaining[0]?.title || '新建对话')
+        assert.doesNotMatch(during.text, /DELETED_HISTORY/)
+        assert.equal(during.draft, '')
+        assert.equal(during.aborted, true, 'unsubscribe immediately after commit')
+        assert.equal(f.api.state.session.error, '')
+        assert.equal(f.api.state.session.streaming, count === 2)
+        assert.match(f.app.textContent, /SYNTHETIC_LIST_TRANSPORT_FAILURE/)
+        assert.doesNotMatch(f.document.querySelector('.chat-messages').textContent, /DELETED_HISTORY|REMOVED_STREAM/)
+        assert.equal(f.api.state.chats.available, false)
+        void f.button('重连').emit('click'); await f.settle()
+        assert.equal(listCalls, 2, 'the original reconnect button retries the list')
+        assert.equal(f.api.state.chats.available, true)
+        assert.equal(f.api.state.chats.error, '')
+        assert.equal(f.api.state.chats.activeId, expectedId)
+        assert.deepEqual(await annotationApi['conv.list'](), committed, 'retry is read-only')
+        assert.equal(f.streams.filter(stream => stream.id === deletedId).length, 1)
+        await f.menu()
+        assert.equal(Boolean(f.button('删除').disabled), count === 1)
+        assert.equal(Boolean(f.button('改名').disabled), count === 1)
+        if (count === 1) { await f.click('＋ 新建'); assert.notEqual(f.streams.at(-1).id, deletedId) }
+        else assert.equal(f.streams.at(-1).id, expectedId)
+        assert.equal(f.calls.some(call => call.method === 'session.cancel'), false)
+      } finally { release(); if (removing) await removing; await f.dispose() }
+    })
+  }
   for (const kind of ['snapshot', 'message', 'delta', 'error', 'done', 'transport-error', 'read-error', 'eof']) {
     await check('last conversation deletion rejects queued ' + kind + ' and preserves empty controls', async () => {
       const f = await conversationFixture(), old = f.streams.at(-1), seq = f.api.state.session.seq
@@ -2714,6 +2845,8 @@ try {
   await checkPageHighlights(check, fixture, store, annotationApi, response)
   const { checkExportDelivery } = await import('./fixtures/export-delivery.mjs')
   await checkExportDelivery(check, fixture)
+  const { checkSettingsReadAndStudyDraft } = await import('./fixtures/settings-read-and-study-draft.mjs')
+  await checkSettingsReadAndStudyDraft(check, fixture, store, annotationApi)
 } finally {
   closeDb()
   const relative = path.relative(os.tmpdir(), dataRoot)

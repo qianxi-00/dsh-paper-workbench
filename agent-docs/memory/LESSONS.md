@@ -9,6 +9,22 @@
 
 ## 活跃教训记录
 
+### L-I176：已提交删除不能依赖后续列表刷新更新选择
+- **Seen**：1（2026-12-23 #176；`assets/app/app.js`、`scripts/test-reader-bridge.mjs`）
+- **现象**：删除 RPC 已从真实注册表移除对话并返回新 activeId，页面却等待列表刷新再更新；传输失败保留旧列表，继续选择和 follow 已删除 ID，原重连按钮也没有重试列表。此根因不同于 L-032 的退订代次及 L-015 的读取失败写空库。
+- **规避做法**：删除提交后立即过滤该 ID，按返回身份选择已知合法剩余项或空态，并沿统一切换路径废弃旧观察，再刷新列表；失败显示原因，原重连入口重新读取列表恢复可用性。回归穿过原按钮、真实 API/store 与隔离注册表，在刷新挂起及失败后检查选择、落盘、草稿、旧流八类迟到事件、健康重试与零 Agent cancel，保留取消及删除失败正对照。真实 Chromium 的合成库另核对原页面点击及 HTTP 注册表；这些证据不替代真实 DSH、用户库或云模型验收。
+
+### L-I170：滚动提交页码时也要同步分页控件的边界
+- **Seen**：1（2026-12-23 #170；`assets/app/app.js`、`scripts/test-reader-bridge.mjs`、`scripts/test-reader-zoom.mjs`）
+- **现象**：连续滚动已更新当前页、输入框、状态栏和 reader-state，但按钮的 disabled 只在完整渲染时计算；离开首末页仍无法使用对应方向，到达边界又可能仍显示可用。
+- **规避做法**：在观察器、主动滚动取消导航和短页锚定释放共用的页码提交入口更新按钮属性，保留节点与滚动位置，不通过整页重绘修正。六页 DOM/VM 回归覆盖双向首末页、连续滚动、原生消息与正常导航；真实浏览器以自然滚动观察器和 HTMLButtonElement.click() 核对 disabled 属性、点击抑制、合法输入与页签返回。DOM/VM 旧实现为 342 PASS / 5 FAIL；补齐合成页图和 PDF 元信息的浏览器夹具在旧实现只剩 4 项边界失败，首次页图 404 造成的额外布局失败单独保留，不算产品证据。合成 HTTP/PDF 响应不替代真实 DSH、用户 PDF 或触控输入验收。
+
+### L-I406：裁剪取字不能改写常驻 PDF 页的几何
+- **Seen**：1（2026-12-22 #406，`assets/pdf_tool.py`、`scripts/test-pdf-quality.py`）
+- **现象**：PyMuPDF 2.1 原始回归通过，CI 升到 2.3 后六个旋转/cropbox 场景取字为空；实测 `Page.get_text("text", sort=True)` 调用 `remove_rotation()`，改写旋转、cropbox 和缓存页，已逆旋转的框失效，后续渲染也受影响。
+- **规避做法**：在原生坐标的 TextPage 上保留文本提取 flags，按行几何排序，再沿用空白与断行合并。保留原始八场景断言，另在同一 JSONL worker 内覆盖重复框、空框、两个裁剪入口、乱序写入行、裁剪前后页面尺寸/行框及源文件字节；2.1 与 2.3 各 14 项通过。依赖差异先对照实际 CI 安装版本复现，不靠固定旧版依赖隐藏行为变化。
+- **同 Issue 返工**：独立 QA 发现同基线 11pt Courier / Helvetica 的行框底边相差约 0.2pt，精确按底边排序会把 `FIRST second.` 反转；两个裁剪入口及 Node worker / 单进程均复现。按 PyMuPDF 的 3pt 底边容差归行，以每行最小底边为固定锚，再按横坐标排序；新增真实混合字体、反向写入、轻微基线偏移及跨行/空白/连字符/中文对照。替换依赖排序行为时必须同时验证阅读顺序与几何保全，不能用六 CI 绿替代独立反例；本次返工不增加 Seen。
+
 ### L-I338：整表保存的回包也要校验打开代次
 - **Seen**：1（2026-12-15 #338，`assets/app/app.js`、`scripts/fixtures/page-highlights.mjs`）
 - **现象**：A 的高亮已按正确 ID 落盘，迟到的成功回包却把 A 的卡片显示在 B。此时 B 文件仍然完好，直到读者删除错位卡片，整表替换才覆盖 B 的原有高亮和备注。
@@ -364,7 +380,10 @@
 - **规避做法**：提取失败时返回旧文档及旧身份并标 stale，不持久化新身份；没有可用旧文档则报错，普通读取可重试恢复。译文继续共用内容键，批注统一按已确认的 block/page/section 及复核状态解析唯一实例；歧义保留摘录和备注，回原页提示复核。回归覆盖磁盘与重启、同页重复、译文重绘及删除入口，并用真实浏览器补充保存和跳转证据。
 
 ### L-015：读改写不能将读取失败当空库，导航不能将缺失锚点当完成
-- **Seen**：4（2026-12-05 #109；2026-12-11 #126 A；2026-12-12 #292、#301 A；`scripts/fixtures/conversation-read-errors.mjs`、`scripts/test-reader-bridge.mjs`、`scripts/test-browse-history.mjs`、`scripts/fixtures/annotation-mirror-consistency.mjs`、`scripts/test-ai.mjs`）
+- **Seen**：5（2026-12-05 #109；2026-12-11 #126 A；2026-12-12 #292、#301 A；2026-12-23 #186 A；`scripts/fixtures/conversation-read-errors.mjs`、`scripts/test-reader-bridge.mjs`、`scripts/test-browse-history.mjs`、`scripts/fixtures/annotation-mirror-consistency.mjs`、`scripts/test-ai.mjs`、`scripts/test-config-read-recovery.mjs`）
+- **#186 A 同根补充**：config.json 首读须 strict，只有 ENOENT 能初始化默认值；读取与解析错误不得发布共享缓存，串行队列恢复后普通读取和无关局部 patch 可重试。设置表单也必须等本轮已保存配置交付后才开放编辑保存，关闭/重开使旧成功和失败回包失效，失败保留明确重试入口。回归以单次/持续 EIO、EACCES、坏 JSON、首次启动、旧 Vault 迁移、真实 API/磁盘及新进程核对缓存与字段保全；本条已晋升 AGENTS §4，只补实际 Seen，不重复治理。
+- **#186 B 交付边界补充**：顶层独立页没有接收 insert-prompt 的宿主，快捷入口应同步写入当前可见 textarea 与共享草稿，并保留已有输入；写前核对论文、会话、模式和草稿归属，目标不可用或变化时保留原稿并明确未写入。嵌入页只发出请求不宣告已接收，原生 paper-ask 继续等待宿主回执。DOM/VM 回归分别覆盖本地/会话模式、三个入口、空/已有草稿、接收失败及原生正对照；不替代真实浏览器焦点或 DSH 宿主验收。
+- **#186 夹具跟进**：加载门禁使旧订阅设置测试的固定八轮 setImmediate 暴露为不可靠就绪条件。正常编辑用实际 settingsLoading 结束及目标表单挂载作为有界等待条件，原输入、API、磁盘与新进程断言保持完整；延迟回包探针继续独立控制响应，不改产品门禁来迎合夹具。
 - **#301 A 同根补充**：本地兼容聊天的追加必须传 strict 至 chat.json 的源读取；EIO/EACCES/坏 JSON 不覆盖旧字节，ENOENT 才允许首次初始化。回答已流出后用 done/end 的 historySaved:false 区分生成成功与持久化失败，页面保留回答并提示复制；真实 AI→pipeSse→页面消费验证未保存提示、正常保存、重新生成及 busy/abort 清理，同/新进程核对旧 ID、邻篇与解除故障恢复。仅本单 A；连续移除论文的 B 属于另一根因。本条已晋升 AGENTS §4，本次只补 Seen 与证据，不重复晋升；DOM/VM 与合成磁盘故障不替代真实宿主或物理故障验收。
 - **#292 同根补充**：富标注完成迁移后，save/delete 共用镜像仍须 strict 读取 notes；EIO/EACCES/解析失败必须原字节保全页高亮及附带笔记。DB 已提交后的镜像故障用明确的 partial/committed 错误报告，不能声称整体回滚或默报成功；共享队列释放后可原操作重试（包括已删除 ID），新 PID 仍以 DB 为富标注事实源。SQLite/JSON 覆盖单次/持续失败、邻篇、首次迁移与合法空库/ENOENT；不将故障读改写与 #289 正常批量清空的语义合并。本条 Seen 达 3，持久化 JSON 严格读改写及提交后镜像失败规则已晋升至根 [AGENTS.md §4「状态、身份与持久化」](../../AGENTS.md#4-状态身份与持久化)。
 - **#126 A 同根边界补充**：`ui.json` 的普通读取仍可只读降级，但 ui.set/history.record/remove/clear 的共享串行读改写必须传递 strict 至原 JSON 读取；只有 ENOENT 可用于首次初始化。故障注入只覆盖目标文件，EIO 与真实坏 JSON 分别检查写前拒绝、原字节不变、队列恢复、正常重试和同/新进程读回；清空历史仍保留会话和偏好。旧实现专项 8 PASS / 8 FAIL，修复后 16 PASS / 0 FAIL；保留200条、可信书目字段及并发局部 patch 对照。此补充不改变 #109 的书签导航结论，也不与 #126 B 的合法偏好来源冲突合并计数。

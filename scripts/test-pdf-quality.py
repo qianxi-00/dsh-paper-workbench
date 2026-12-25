@@ -171,6 +171,119 @@ class PdfQuality(unittest.TestCase):
                           for i in range(0, len(pixels), pix.n))
                 self.assertGreater(red / (pix.width * pix.height), 0.8)
 
+    def test_clip_text_preserves_cached_rotated_crop_geometry(self):
+        cases = [
+            (0, (560, 740), (60, 100, 180, 140)),
+            (90, (740, 560), (600, 60, 640, 180)),
+            (180, (560, 740), (380, 600, 500, 640)),
+            (270, (740, 560), (100, 380, 140, 500)),
+        ]
+        pdf = self.root / "cached-crops.pdf"
+        with fitz.open() as doc:
+            for rotation, _size, _box in cases:
+                page = doc.new_page(width=640, height=840)
+                # Insert the lower line first: extraction must still sort by position.
+                page.insert_text((110, 194), "Second sentence.", fontsize=10)
+                page.insert_text((110, 180), "TARGET fixed text.", fontsize=10)
+                page.insert_text((350, 500), "CONTROL elsewhere.", fontsize=10)
+                page.set_cropbox(fitz.Rect(40, 60, 600, 800))
+                page.set_rotation(rotation)
+            doc.save(pdf)
+        source = pdf.read_bytes()
+        requests = []
+        for number, (_rotation, _size, box) in enumerate(cases, 1):
+            clip = [box[0], box[1], box[2] - box[0], box[3] - box[1]]
+            image = str(self.root / f"cached-crop-{number}.png")
+            for command, args in [
+                ("page_lines", {}),
+                ("clip_text", {"rects": [box, box, [0, 0, 20, 20]]}),
+                ("page_lines", {}),
+                ("crop_region", {"clip": clip, "scale": 1, "out": image}),
+                ("page_lines", {}),
+                ("render", {"clip": clip, "scale": 1, "out": image}),
+            ]:
+                requests.append({"reqId": len(requests), "command": command,
+                                 "payload": {"path": str(pdf), "page": number, **args}})
+        worker = subprocess.run([sys.executable, str(TOOL), "--worker"],
+                                input="\n".join(json.dumps(req) for req in requests) + "\n",
+                                capture_output=True, text=True, encoding="utf-8",
+                                env=self.env, timeout=30)
+        self.assertEqual(worker.returncode, 0, worker.stderr)
+        responses = [json.loads(line) for line in worker.stdout.splitlines()]
+        self.assertEqual(len(responses), len(requests), worker.stderr)
+        for index, response in enumerate(responses):
+            self.assertEqual(response.pop("reqId"), index)
+        for index, (rotation, size, box) in enumerate(cases):
+            with self.subTest(rotation=rotation):
+                before, clipped, after_clip, cropped, after_crop, rendered = responses[index * 6:(index + 1) * 6]
+                self.assertTrue(before.get("ok"), before)
+                self.assertEqual((before["width"], before["height"]), size)
+                self.assertEqual(after_clip, before)
+                self.assertEqual(after_crop, before)
+                expected = "TARGET fixed text. Second sentence."
+                self.assertEqual(clipped.get("texts"), [expected, expected, ""])
+                self.assertEqual(cropped.get("text"), expected)
+                for result in (cropped, rendered):
+                    self.assertTrue(result.get("ok"), result)
+                    self.assertEqual((result["width"], result["height"]),
+                                     (box[2] - box[0], box[3] - box[1]))
+        self.assertEqual(pdf.read_bytes(), source)
+
+    def test_crop_text_same_baseline_mixed_fonts(self):
+        for fonts, reverse, offset in [
+            (("cour", "helv"), False, 0),
+            (("cour", "helv"), True, 0),
+            (("helv", "cour"), True, 0),
+            (("cour", "helv"), True, -1),
+        ]:
+            with self.subTest(fonts=fonts, reverse=reverse, offset=offset):
+                pdf = self.root / "mixed-fonts.pdf"
+                with fitz.open() as doc:
+                    page = doc.new_page(width=400, height=300)
+                    entries = [(100, 100, "FIRST", fonts[0]),
+                               (160, 100 + offset, "second.", fonts[1])]
+                    for x, y, text, font in entries[::(-1 if reverse else 1)]:
+                        page.insert_text((x, y), text, fontname=font, fontsize=11)
+                    doc.save(pdf)
+                source = pdf.read_bytes()
+                clipped = self.command("clip_text", pdf, page=1,
+                                       rects=[[90, 80, 250, 120]])
+                self.assertEqual(clipped["texts"], ["FIRST second."])
+                cropped = self.command("crop_region", pdf, page=1,
+                                       rect={"x0": .225, "y0": 80/300,
+                                             "x1": .625, "y1": .4},
+                                       scale=1, out=str(self.root / "mixed.png"))
+                self.assertEqual(cropped["text"], "FIRST second.")
+                self.assertEqual(pdf.read_bytes(), source)
+
+    def test_crop_text_preserves_line_order_whitespace_and_joins(self):
+        cases = [
+            ([(160, 100, "FIRST", "cour"), (100, 120, "second.", "helv")],
+             "FIRST second."),
+            ([(100, 100, "FIRST   words", "helv"), (100, 120, "second.", "helv")],
+             "FIRST words second."),
+            ([(100, 100, "text-", "cour"), (100, 120, "only.", "helv")],
+             "text-only."),
+            ([(100, 100, "本文", "china-s"), (100, 120, "提出方法", "china-s")],
+             "本文提出方法"),
+        ]
+        for entries, expected in cases:
+            with self.subTest(expected=expected):
+                pdf = self.root / "line-joins.pdf"
+                with fitz.open() as doc:
+                    page = doc.new_page(width=400, height=300)
+                    # PDF content order deliberately opposes reading order.
+                    for x, y, text, font in reversed(entries):
+                        page.insert_text((x, y), text, fontname=font, fontsize=11)
+                    doc.save(pdf)
+                clipped = self.command("clip_text", pdf, page=1,
+                                       rects=[[90, 80, 300, 140]])
+                self.assertEqual(clipped["texts"], [expected])
+                cropped = self.command("crop_region", pdf, page=1,
+                                       clip=[90, 80, 210, 60], scale=1,
+                                       out=str(self.root / "joins.png"))
+                self.assertEqual(cropped["text"], expected)
+
     def test_single_column_preserves_vertical_order(self):
         pdf = self.document("single", [
             (60, 110, "S1 A short single column paragraph."),
