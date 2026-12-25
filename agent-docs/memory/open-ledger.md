@@ -3038,3 +3038,12 @@
 - 全分页核对 166 个 Issue（67 开放、99 关闭，关闭中 90 个带 fixed-in-dev，needs-human 0），入场时有 7 个开放 PR。已核 #78 七项、#87、#122 → #121、#414 → #413；#142、#170 已在 dev 修复，分类相关 #179、#255、#376 及 #177 / PR #417 归原单跟踪。两路候选 0，新增 Issue 0。
 
 <!-- loop-v4-open:open-20261225T041319Z result:NO_NEW_FINDING -->
+
+## Open291 · 2026-12-25T05:34:05Z · P2 · [#422](https://github.com/qianxi-00/dsh-paper-workbench/issues/422)
+
+- 固定 dev@bbe0acf116fea5030a51ba2d110c80234026c819，tree aad48b5947e7867b516435d65ed510637cab15c6。已核对 dev 与 agent/loop-memory@0bdafdd6ac9163f26961cd0602878f614418badf 的 open-ledger.md 和 LESSONS.md。回报后复核 dev@b21e3320 和滚动头 397fed89，相关应用与分类文件相对固定版无差异。
+- open-a · NO_NEW_FINDING（限定范围）。合成论文移出、恢复并重开后，分组计数 2→1→2，第 4 页、阅读状态和高亮保留，对照论文未变。SQLite 与 JSON 下 node scripts/fixtures/library-remove-focus.mjs 合计 14/14，临时 node probe.mjs warm 与 cold 合计 270/270。采用轻量 DOM 和 PDF 响应夹具，未测真实 PDF 解析或外部数据库。
+- open-b · NEW_FINDING · P2。智能分类范围从已勾选切到仅未分类后，旧行仍勾选并可应用。1→0→1 和 A、B 各 1 篇双向切换均复现。assets/app/app.js:3476–3485 只改变范围并重绘，重新分析后才更换预览。临时 node probe/scope.mjs one、two、rules 共 42 通过、6 项切换断言失败。node scripts/test-v2-ui.mjs 32/32，node scripts/test-classify.mjs 7/7。取消后零写入，未点应用或验证落库，未测真实 DSH、浏览器和外部模型。
+- 建单前核对 166 个 Issue（67 开放、99 关闭，含 90 个关闭且带 fixed-in-dev，needs-human 0）、167 条评论及 8 个开放 PR，含 #78 七项、#87、#122 → #121、#414 → #413。#179 为迟到回包，#255 为应用失败反馈，#376 为标签写入后的次级分类丢失。本例在请求完成、首次应用前即可复现。v4 指纹首次登记，新增 1 单，精确编号及全分页均确认 #422。
+
+<!-- loop-v4-open:open-20261225T053405Z fingerprint:classify-scope-change-keeps-previous-preview-actionable issue:422 -->
