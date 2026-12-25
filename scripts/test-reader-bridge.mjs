@@ -76,6 +76,7 @@ class Element {
   contains(node) { return node === this || this.children.some(child => child.contains(node)) }
   scrollIntoView() { this.scrolled = true }
   focus() {}
+  setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end }
   getBoundingClientRect() { return { left: 30, top: 80 } }
 }
 
@@ -3061,6 +3062,8 @@ try {
   await checkExportDelivery(check, fixture)
   const { checkSettingsReadAndStudyDraft } = await import('./fixtures/settings-read-and-study-draft.mjs')
   await checkSettingsReadAndStudyDraft(check, fixture, store, annotationApi)
+  const { checkLibraryRefresh } = await import('./fixtures/library-refresh.mjs')
+  await checkLibraryRefresh(check, fixture, store, annotationApi, response)
 } finally {
   closeDb()
   const relative = path.relative(os.tmpdir(), dataRoot)

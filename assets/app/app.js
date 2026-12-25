@@ -40,6 +40,7 @@ const COLLAPSE_THRESHOLD = 120
 const state = {
   papers: [],
   topics: [],
+  librarySeq: 0,
   filter: '',
   picked: new Set(),
   categoryEditor: null,
@@ -2373,9 +2374,21 @@ function aiReadyHint() {
 
 // ---------------------------------------------------------------- 数据加载
 
+// 保存与刷新是两次独立请求。先保留已提交的字段，刷新失败也不能撤回分类或阅读状态。
+async function updateLibraryPaper(id, patch) {
+  const result = await rpc('library.update', { id, patch })
+  if (result?.meta?.id !== id) return
+  const meta = result.meta
+  const changes = Object.fromEntries(Object.keys(patch).map(key => [key, meta[key]]))
+  state.papers = state.papers.map(paper => paper.id === id ? { ...paper, ...changes } : paper)
+  if (state.current?.meta.id === id) state.current.meta = { ...state.current.meta, ...changes }
+}
+
 async function loadLibrary() {
+  const seq = ++state.librarySeq
   try {
     const value = await rpc('library.list')
+    if (seq !== state.librarySeq) return
     state.papers = value.items || []
     state.topics = value.topics || []
     // 按完整文库校准选择，保留搜索和折叠分组隐藏的论文。
@@ -2390,6 +2403,13 @@ async function loadLibrary() {
       if (fresh) state.current.meta = fresh
     }
   } catch (error) {
+    if (seq !== state.librarySeq) return
+    // 仅刷新失败时从保留的文库重建分类建议，避免继续推荐已移空的分组。
+    const counts = new Map()
+    for (const paper of state.papers) {
+      for (const topic of paper.topics || []) counts.set(topic, (counts.get(topic) || 0) + 1)
+    }
+    state.topics = [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count)
     toast('读取文献库失败：' + error.message)
   }
 }
@@ -2532,7 +2552,7 @@ async function openPaper(id, options = {}) {
       })
       .catch(() => {})
     if (value.meta.status === 'unread') {
-      await rpc('library.update', { id, patch: { status: 'reading' } }).catch(() => {})
+      await updateLibraryPaper(id, { status: 'reading' }).catch(() => {})
       if (seq !== state.openSeq) return
       await loadLibrary()
       if (seq !== state.openSeq) return
@@ -3272,7 +3292,7 @@ function renderCategoryEditor() {
     renderModals()
     let saved = false
     try {
-      await rpc('library.update', { id: editor.id, patch: { topics: category ? [category] : [] } })
+      await updateLibraryPaper(editor.id, { topics: category ? [category] : [] })
       if (category) state.expanded.add(category)
       else state.expanded.add('未分类')
       saveTree()
