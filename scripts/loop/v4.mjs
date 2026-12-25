@@ -714,12 +714,18 @@ export function recordCandidateGate(state, { envelope, phase, validated }) {
   return state
 }
 
+const SETTLED_WORKER_STATES = new Set(['succeeded', 'failed', 'stopped', 'cancelled', 'abandoned'])
+
 function countLiveOrcaWorkers() {
   const res = spawnSync(ORCA, ['orchestration', 'worker-list', '--json'], { encoding: 'utf8', timeout: 10000, shell: false, windowsHide: true })
   need(res.status === 0, 'Orca worker activity unknown; guard deferred')
   const parsed = JSON.parse(res.stdout)
   need(parsed.ok === true && Array.isArray(parsed.result?.workers), 'Orca worker snapshot incomplete; guard deferred')
-  return parsed.result.workers.filter(w => w.liveness !== 'exited' && w.liveness !== 'dead').length
+  return parsed.result.workers.filter(w => {
+    if (w.liveness === 'exited' || w.liveness === 'dead') return false
+    if (w.liveness === 'unverifiable' && SETTLED_WORKER_STATES.has(w.state)) return false
+    return true
+  }).length
 }
 
 function liveNativeSessions() {
