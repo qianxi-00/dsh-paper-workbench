@@ -95,8 +95,30 @@ async function fixture(id) {
     assert.deepEqual(JSON.parse(current.projection), current.layout)
     await assert.rejects(fs.stat(file('layout.partial.json')), { code: 'ENOENT' })
   }
-  const api = createApi({ layoutJobDeps: { pdf, ocr, archive } })
-  return { runner, api, pdf, archive, calls, before, read, checkPreserved, checkPublished }
+  // 记录 RPC 启动的真实执行器 Promise。Windows 上高频读取 partial 会干扰同名文件的原子替换。
+  let execution
+  const api = createApi({ layoutJobRunner: {
+    runLayout(...args) {
+      execution = runner.runLayout(...args)
+      return execution
+    },
+  } })
+  async function waitForJob() {
+    // 取消或失败也由后台任务处理，等执行器停止写版面后再查终态。
+    await execution.catch(() => {})
+    const deadline = Date.now() + 10000
+    while (Date.now() < deadline) {
+      const status = await api['layout.status']({ id })
+      // at 只在持久化快照上，等内存任务释放后再检查磁盘终态。
+      if (status.job?.at && status.job.state !== 'running') {
+        assert.deepEqual(status.job, JSON.parse(await read('layout.job.json')))
+        return status
+      }
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    assert.fail('等待版面任务落盘超时 ' + id)
+  }
+  return { runner, api, pdf, archive, calls, before, read, waitForJob, checkPreserved, checkPublished }
 }
 
 for (const stage of ['last-page', 'text-progress', 'tables', 'before-publish']) {
@@ -147,34 +169,23 @@ test('普通文本提取失败仍可降级并正常发布重跑结果', async ()
   await f.checkPublished()
 })
 
-async function waitForJob(api, id, read) {
-  const deadline = Date.now() + 10000
-  while (Date.now() < deadline) {
-    const status = await api['layout.status']({ id })
-    // at 只在持久化快照上，等内存任务释放后再检查磁盘终态。
-    if (status.job?.at && status.job.state !== 'running') {
-      assert.deepEqual(status.job, JSON.parse(await read('layout.job.json')))
-      return status
-    }
-    await new Promise(resolve => setTimeout(resolve, 10))
-  }
-  assert.fail('等待版面任务落盘超时 ' + id)
-}
-
 test('layout.start/cancel/status：末页等待期间取消，落盘 cancelled 并可从两页续跑', async () => {
   const id = 'rpc-cancel'
   const f = await fixture(id)
   const { api } = f
-  let response, textSignal, partial
+  let response, textSignal, partial, waiting
   f.pdf.lastPage = async signal => {
     textSignal = signal
+    waiting = await api['layout.status']({ id })
     partial = await f.read('layout.partial.json')
     response = await api['layout.cancel']({ id })
   }
   const initial = await api['layout.start']({ id, resume: false })
   assert.equal(initial.state, 'running')
-  const status = await waitForJob(api, id, f.read)
-  assert.equal(response?.cancelled, true)
+  const status = await f.waitForJob()
+  assert.equal(response?.cancelled, true, status.job.error || '未进入末页文本提取')
+  assert.equal(waiting.job.state, 'running')
+  assert.equal(waiting.savedPages, 2)
   assert.deepEqual({
     state: status.job.state, savedPages: status.savedPages, resumable: status.resumable,
     revision: status.layout.revision, aborted: textSignal?.aborted,
@@ -187,7 +198,7 @@ test('layout.start/cancel/status：末页等待期间取消，落盘 cancelled �
   delete f.pdf.lastPage
   f.calls.length = 0
   await api['layout.start']({ id, resume: true, model: LAYOUT_MODEL })
-  const resumed = await waitForJob(api, id, f.read)
+  const resumed = await f.waitForJob()
   assert.equal(resumed.job.state, 'done')
   assert.equal(resumed.job.resumed, true)
   assert.equal(resumed.savedPages, 0)
@@ -208,9 +219,9 @@ test('layout.cancel：current 已提交后拒绝取消，正常完成并清断�
     return published
   }
   await api['layout.start']({ id, resume: false })
-  const status = await waitForJob(api, id, f.read)
-  assert.equal(status.job.state, 'done')
-  assert.deepEqual(response, { ok: false, cancelled: false, publishing: true })
+  const status = await f.waitForJob()
+  assert.equal(status.job.state, 'done', status.job.error)
+  assert.deepEqual(response, { ok: false, cancelled: false, publishing: true }, status.job.error || '提交后未收到取消回执')
   await f.checkPublished()
 })
 
@@ -223,8 +234,8 @@ test('layout.cancel：开始提交后取消不能掩盖归档失败', async () =
     throw new Error('fixture publish failed')
   }
   await f.api['layout.start']({ id, resume: false })
-  const status = await waitForJob(f.api, id, f.read)
-  assert.deepEqual(response, { ok: false, cancelled: false, publishing: true })
+  const status = await f.waitForJob()
+  assert.deepEqual(response, { ok: false, cancelled: false, publishing: true }, status.job.error || '未进入发布阶段')
   assert.equal(status.job.state, 'failed')
   assert.equal(status.job.error, 'fixture publish failed')
   await f.checkPreserved()
