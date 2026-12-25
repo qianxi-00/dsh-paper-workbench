@@ -2713,3 +2713,346 @@
 - 最近账本日更 #381 于 2026-12-14T18:26:37Z 合入，已超过 24 小时；唯一日更 #400 仍开放，由 Open245 维护。本轮段与 Open249 暂存段在下一安全写入点批量追加到 agent/loop-memory，保持历史字节、非 force 推送并核验远端，不另建日更 PR。发布准备 #401 保持合入队头优先；普通账本 PR 继续走最新基线、独立 QA、六项 CI 与 merge-lock。
 
 <!-- loop-v4-open:open-20261216T113319Z result:INCOMPLETE -->
+
+
+## Open268 · 2026-12-22T10:33:48Z · NO_NEW_FINDING（限定范围）
+
+- 固定 `dev@061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2`，tree `8b1d971addc955124f17c68c68b20267e0821ac9`，基线 CI [50016664687](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/50016664687) 六项通过。两路专属 Bot 均以 `codex/group/xingchi-loop/ultra` 新 chat、原生 READY/done 后正式派发，派发前在线 guard 为 6/6，未开嵌套执行会话。
+- A · `NO_NEW_FINDING`。普通订阅刷新沿 arXiv/OpenAlex、三键归并、partialErrors、分页与重试位置至界面完成状态；`node scripts/test-arxiv-feed.mjs` 35 PASS，`node scripts/test-search-pagination.mjs` 9 PASS，均 exit 0、0 FAIL。只对上述专项覆盖作结论，不声称真实外网或额外场景已验证。源码 `lib/arxiv.js:2229,2384,3100`、`assets/app/app.js:9560`。
+- B · `NO_NEW_FINDING`。真实完整 app.js 的 DOM/VM、createApi/store/RAG 与 FTS5，4 篇合成论文：题名大小写、年份、Unicode 标签、第二分类、arXiv 号及无命中筛选；隐藏选择仍保留 C/B 两篇，分类预览取消零 apply，对比综述原生桥仅发一次且仅含两篇 ID；清空/折叠/取消选择与全库检索 all/notes/doc 均符合。API 按 addedAt 倒序，侧栏按首遇分类分组并保留组内顺序，检索卡片符合 API 排名；界面没有独立排序控件，不推称有相关功能承诺。
+- B 命令 `node C:/Users/15146/AppData/Local/Temp/open268-b-875fd0bb92fa41ce89321b00f49923fb/run.mjs run`：25 PASS；同脚本 `cold`：4 PASS；`baseline` 执行原 `scripts/test-v2-ui.mjs`：32 PASS；均 exit 0、0 FAIL/0 SKIP，正式累计 61 PASS。独立进程仅冷读 API、顺序与字节，不等同冷启动 UI。4 篇 meta.json 和 index.json 前后字节一致，207 个固定源码 blob 差异 0。源码 `lib/store.js:444`、`lib/index.js:1309,1450`、`lib/rag.js:892`、`assets/app/app.js:3054,3285,3303,13292,13339`、`docs/guide.md:14`。
+- B 夹具准备另列：首次 file: URL 作文件路径导致 0 断言停止；次轮 23P/2 红来自 DOM 替身未反射 checked 与不存在的标题选择器，只修 TEMP 夹具后最终 25P；另两次转义命令未执行产品断言。准备轮不累计，不据此登记产品问题。原准备日志保留，最终 fixtureErrors=0。
+- Leader 收口重读 163 个业务 Issue（69 开放、94 关闭，其中 86 个关闭且带 `fixed-in-dev`、`needs-human` 0）和 6 个开放 PR；两分支完整账本/LESSONS 已读。纳入 #78 七项、#87、#122 重复 #121；A 对照 #208/#204/#105/#137/#330，B 补查 #144/#179/#257/#278/#376/#315/#389/#223/#216/#224 及 7 条评论。无新 fingerprint，不写空 dedupe 记录，新增 Issue 0。
+- Windows / Node v24.22.3，仅隔离合成库；两路合计 105 个正式断言通过。未验真实浏览器/DSH 原生接收与模型、真实 PDF/用户文库、外网/收费服务/OCR/Vault、B 的 JSON 回退/PG/MySQL、跨进程并发/故障或完整 npm/CI；不将结果外推到 Open267 讲解/目录图表或 Open266 报告导出。两路执行项均 done，原身份 guard 各自释放。
+- 账本日更 [#400](https://github.com/qianxi-00/dsh-paper-workbench/pull/400) 已于 `2026-12-22T10:56:52Z` 合入，merge `56e27f6d3a54ceb353008878b290c57eb5082294`。写入前已确认 dev 与恢复后的滚动分支均包含账本 blob `7dda917eff5b33d04b6f9c8eaff6e661372ba070`，仅保全最新原始字节前缀后追加；下一 24h 门槛为 `2026-12-23T10:56:52Z`，本轮不新建日更 PR。
+- 收口时最新 dev `56e27f6d` 的 [CI 51039752200](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/51039752200) 六项失败，已存在 [#406](https://github.com/qianxi-00/dsh-paper-workbench/issues/406) 跟踪；本轮固定旧 SHA 的限定巡检不等于最新 dev 全量验收。仅写滚动账本，不推进普通合入或发布。L-015 Seen 4 已晋升 AGENTS.md，不重复提案。
+
+<!-- loop-v4-open:open-20261222T103348Z result:NO_NEW_FINDING -->
+
+## Open266 · 2026-12-22 · NO_NEW_FINDING（限定已执行范围）
+
+- 固定 dev SHA 061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2，tree 8b1d971addc955124f17c68c68b20267e0821ac9。两路均经专属新 chat 执行，运行参数 codex / group/xingchi-loop / ultra 已核对；在线守卫获准占用最高 6/6，未启动嵌套代理。
+- A 首轮补充夹具在暂停前等待节流缓存落盘，完成 16 个断言后发生 2 次夹具超时，记 INCOMPLETE；不计产品失败，也不叠加到重试总数。新会话重试1以 manager completed=6 触发暂停，等待正常 pause 收尾后再读持久库。
+- A 重试1：node probe.mjs run 在 SQLite、JSON 各完成 warm 19 / cold 17 / verify 13 项，补充共 98 PASS；node repo/scripts/test-translate-jobs.mjs 原专项 12 PASS，合计 110 PASS / 0 FAIL。每后端三进程 exit0：16 次并发 start 共用任务，8 次 pause 后持久缓存 6/7，独立进程 16 次 resume 仅补缺译 p6，第三进程冷读 done；邻篇与范围外段落保全。280/280 固定源码 blob 一致。
+- B 原会话回邮前中断，新会话重试1回收真实工具记录：test-native-client 6、test-native-workbench 79、test-paper-context 20、test-session 26 项均 PASS / exit0；test-reader-bridge 可见末尾 321 PASS / 0 FAIL，但原日志中段被裁剪且退出码未记录，历史日志回收完整性仍为 INCOMPLETE，不能补称全部 exit0。五项可见汇总 452 PASS / 0 FAIL，未重复运行整套。
+- B 最小续验：node --check probe-extension.mjs 与 node probe-extension.mjs 均 exit0，18 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors。正常 Provider 与仅缺 Provider 各 9 项：阅读器保留、诊断明确、同 session 单次提交、草稿附件保全、完整页打开同一会话；未证实偏离现行能力分层契约。旧扩展工具解析错误发生在产品断言前，另列而不计产品失败。
+- 去重覆盖固定 dev 与滚动分支的 ledger / LESSONS、巡检时全部 162 个 Issue（68 OPEN / 94 CLOSED，含 86 CLOSED + fixed-in-dev，needs-human 0）和 7 个开放 PR；核对 #78、#87、#122 重复 #121 及 #404 等近邻。两路 fingerprint 均为 null，无可复现新候选，新增 Issue 0；不注册占位指纹。
+- 仅合成临时库及宿主 DOM/VM；未验真实 DSH/浏览器、在线模型/OCR、真实论文、PG/MySQL、运行中强杀/断电、跨进程同时控制及磁盘故障，未跑全量 npm/CI。结论只覆盖已执行范围，不表示既有登记问题已修复。A 临时目录递归清理被自动审批拒绝，保留原目录，未尝试替代删除。
+- 摘要等待账本冻结解除后补记：日更 PR #400 已于 2026-12-22T10:56:52Z 合入 dev 56e27f6d3a54ceb353008878b290c57eb5082294，ledger blob 7dda917eff5b33d04b6f9c8eaff6e661372ba070。本次只追加滚动分支，保全原始历史前缀；距日更不足 24h，不再新建账本 PR。
+
+<!-- loop-v4-open:open-20261222T163448Z result:NO_NEW_FINDING -->
+
+## Open267 · 2026-12-22T09:30:00Z · NO_NEW_FINDING（限定范围）
+
+- 固定 `dev@061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2`，tree `8b1d971addc955124f17c68c68b20267e0821ac9`，基线 CI [50016664687](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/50016664687) 六项通过。两路均通过专属 Bot 新 chat 执行，参数 `codex/group/xingchi-loop/ultra`，无嵌套代理。首次 A 在报告前因上游 `invalid_prompt` 结束；首次 B 在守卫 7/6 时停止、产品断言 0。各自新会话重试 1 次后完成，重试登记分别为 3/6、4/6；未将未执行或夹具错误计作产品失败。
+- A · `NO_NEW_FINDING`。双篇分别携带正文、译文、研读笔记和富标注，经真实 createApi 及完整 app.js 的 DOM/VM 验证讲解、review/rebuttal/slides 材料开关、重叠评审各自落盘、三模板预览/下载一致，以及切模板、切篇、A→B→A、关闭后重开的迟到回包保护。`node probe.mjs run` 在 SQLite 和 JSON 各暖 30 / 冷 18，共 96 PASS / 0 FAIL / 0 SKIP，四业务进程及 runner 均 exit 0；监测到的 global fetch 外部请求为 0。
+- A 原专项分列：`node scripts/test-review.mjs` 37 PASS、`node scripts/test-v2-ui.mjs` 32 PASS、`node scripts/test-explain-skills.mjs` 95 PASS，共 164 PASS / 0 FAIL，均 exit 0，无输出 SKIP。首次补充夹具遗漏文档 version/outlineHash 且未 await 异步 info，暖进程 exit 13、依赖冷读 6 红；只修 TEMP 夹具后在全新合成库取得上述正式结果，准备日志保留且不叠加计数。
+- B · `NO_NEW_FINDING`。目录 Methods 的 click/Enter/Space 均定位 s2/3 页；有效 revision 的图 3 页、表 4 页及节锚点准确，图片 URL、大图入口与 reader-state 一致；旧 revision、缺 block、无 revision 均回原请求 2 页并清空块定位、提示版本变化。localStorage、真实 ui.get 与 ui.json 均保存第 4 页/滚动 456，同 origin、空 origin 重开及独立 PID 冷读一致。`node open-b-probe.mjs` 117 PASS / 0 FAIL / 0 SKIP / 0 fixtureErrors，exit 0；未重跑无关专项或全套。
+- 两路固定副本均为 280/280 跟踪文件 Git blob 一致，B 运行前后均核对，主仓无 tracked 改动。Windows / Node v24.22.3，仅 TEMP 合成库、真实本地 API 和 DOM/VM 边界替身；合计正式补充断言 213 PASS，A 原专项 164 PASS 分列。不外推真实浏览器/DSH、PDF 解析或像素几何、图片实际解码、在线模型/OCR/用户文库、PG/MySQL、取消超时、跨进程并写、物理 I/O 故障、其他 OS/Node 或完整 npm/CI。
+- Leader 收口重读完整分页的 163 个 Issue（69 开放、94 关闭，其中关闭且带 `fixed-in-dev` 86 个、`needs-human` 0）和 243 个 PR（6 个开放），并核对两支账本与 LESSONS。纳入 #78 七项、#87、#122 重复 #121；A 排除 #45/#103B/#114/#233/#238/#291/#327/#349，B 排除 #109/#126/#156/#167/#170/#177/#188/#198/#225/#294/#378/#386/#398。两路 fingerprint 均为空，新增 Issue 0，不注册占位指纹，不把限定通过解释为既有问题已修复。
+- 日更 [#400](https://github.com/qianxi-00/dsh-paper-workbench/pull/400) 于 `2026-12-22T10:56:52Z` 合入，merge `56e27f6d3a54ceb353008878b290c57eb5082294`。本轮在最新滚动分支原始字节后追加，保留 Open268 与补记 Open266；下一日更门槛为 `2026-12-23T10:56:52Z`，本轮不另提 PR。L-015 Seen 4 已晋升 AGENTS §4，不重复提案。最新 dev 的 [CI 51039752200](https://github.com/qianxi-00/dsh-paper-workbench/actions/runs/51039752200) 失败已有 [#406](https://github.com/qianxi-00/dsh-paper-workbench/issues/406) 跟踪，本轮旧固定基线的限定巡检不替代最新 dev 全量验收。
+
+<!-- loop-v4-open:open-20261222T0930Z result:NO_NEW_FINDING -->
+
+## Open271 · 2026-12-22T13:33:51Z · COALESCED / NOT_DISPATCHED
+
+- 固定 dev SHA 56e27f6d3a54ceb353008878b290c57eb5082294，tree 6269e6a2d72f5cdd104d0c04ef427aa5d413ad49。Leader chat 9ea5e917-1a14-4205-b8a6-dd4dc6270fdb，Orca 执行事项 1234。git fetch origin 成功，主 checkout 干净。
+- 在线 guard 首次与续检为 5/6，后续为 6/6；本轮未启动 A/B、新 worker 或子代理。Open270 事项 1230 / chat 31c85c68-35f6-4f89-b9ff-c76293909b04 正在同一 SHA/tree 恢复既有双路巡检，已通过原 question 明确同基线归并；其结果仍由原 chat 去重收口，本轮无独立产品断言，不能记为无新增问题。
+- Close267 仍负责 Issue406 / PR407 的唯一修红返工，优先保留其已登记执行槽位；未释放任何其他会话或未知槽位，未合入、发布或发起跨 chat 终态等待链。
+- 已核对 dev 和 agent/loop-memory 两支完整账本及 LESSONS，并读取 GitHub 全部分页 163 个业务 Issue（69 OPEN / 94 CLOSED，含 86 CLOSED + fixed-in-dev、needs-human 0）与 244 个 PR（7 OPEN，其中唯一目标 dev 的 PR407）。纳入 #78 七项、#87、#122 重复 #121；本轮无候选 fingerprint、新增 Issue 0，不登记占位指纹。快照时间 2026-12-22T13:49:49.220Z。
+- 仅追加本轮运行记录，保全滚动账本原始字节与其他轮次。最近日更 PR400 于 2026-12-22T10:56:52Z 合入；下一 24h 门槛为 2026-12-23T10:56:52Z，本轮不另建日更 PR。L-015 Seen 4 已晋升 AGENTS §4，不重复提案。
+- 本轮只读状态/去重核对；没有运行产品测试或用旧报告替代新验收。Open270 候选、PR407 修复及真实宿主/外部服务均不在本轮完成声明内；只释放本 Leader guard。
+
+<!-- loop-v4-open:open-20261222T133351Z result:COALESCED into:Open270 -->
+
+## Open272 · 2026-12-22T14:33:51Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 origin/dev SHA 56e27f6d3a54ceb353008878b290c57eb5082294，tree 6269e6a2d72f5cdd104d0c04ef427aa5d413ad49。Leader chat fd77b202-7aac-4967-a33a-64a4f4bbbbf9，执行事项 1239；git fetch origin 成功，固定值与在途 Open270 相同。
+- 首次在线 guard 拒绝 Concurrency cap reached (7/6)；复核通过 activeCount=6/maxConcurrency=6。本轮 open-a/open-b 均 NOT_DISPATCHED，产品断言 0、候选 fingerprint 0、新增 Issue 0；不将未执行记作无新增。没有新开 worker 或嵌套代理，没有释放其他轮次的活动/未知记录。
+- 完整原生快照 85 工作区，truncated=false，omittedHostIds=[]；Open270 原 Leader 正在安排 A 第二次新会话重试、B 首次重试仍 working，Close267 原开发在维护 PR407。保留原归属，不建立跨 chat 终态等待链；既有报告不充作本轮新验收。
+- 已加载 dev 与 agent/loop-memory 两支完整 open-ledger/LESSONS；GitHub 全分页 407 条 Issue/PR，其中业务 Issue 163（69 OPEN/94 CLOSED、86 CLOSED+fixed-in-dev、needs-human 0），全状态 PR244、开放7，唯一目标 dev 的 PR407 head08f6d33e0d20a68391bea344463e444191f9f983。纳入 #78 七项、#87、#122 与 #121 重复关系；本轮无候选，不登记占位指纹或创建重复单。事实快照 2026-12-22T15:01:33.453Z。
+- 最近账本日更 PR400 于 2026-12-22T10:56:52Z 合入 dev；下一 24h 门槛 2026-12-23T10:56:52Z，本轮不另提日更 PR。L-015 Seen4 已晋升根 AGENTS，不重复提案。仅在滚动分支保全原始字节后追加，普通非 force push 并远端核验。
+- 本轮结果限于状态与防重核查；未运行产品测试、未验收 PR407、未合入 dev 或推进发布。新巡检按既有每小时 Open 自动化下轮重读实时容量后调度；本轮仅释放本人 Leader guard，活动 Open270/Close267 守卫由各自归属收口。
+
+<!-- loop-v4-open:open-20261222T143351Z result:INCOMPLETE -->
+
+
+## Open273 · 2026-12-22T15:33:52Z · COALESCED / NOT_DISPATCHED
+
+- 固定 origin/dev SHA 56e27f6d3a54ceb353008878b290c57eb5082294，tree 6269e6a2d72f5cdd104d0c04ef427aa5d413ad49。Leader chat 9e4cdea1-f09c-45ac-9eab-29b725045659，执行事项 1243；fetch 成功，主 checkout 无未提交改动。
+- 首次在线 guard 返回 Orca terminal identity unknown; guard deferred。全量快照 86 工作区、truncated=false、omittedHostIds=[]；唯一未知终端归属 Close267 的 qa407-close267-08f6d33e。原归属核对 screen 为空闲 PS 后正常关闭终端、保留工作区，随后本 Leader guard 通过 activeCount=5/maxConcurrency=6；没有 offline 或放宽上限。
+- 本轮未派发 open-a/open-b。Open270 原 chat 31c85c68-35f6-4f89-b9ff-c76293909b04 已确认同一 SHA/tree，A 第二次新会话重试回报现有专项 59 个检查组通过、限定范围 NO_NEW_FINDING；B 第二次重试仍由原 chat 续接。本轮归并至 Open270，不重复调研、不计入独立产品断言，不能据此宣布两路巡检全部完成。
+- 核对 dev 与 agent/loop-memory 两支账本和 LESSONS；两支教训 blob 同为 edb5d3c1dd56f025d3b1eb155bbb3cd5410436e0。GitHub 全分页 163 个业务 Issue（69 OPEN、94 CLOSED，86 CLOSED + fixed-in-dev、needs-human 0）及 244 个 PR（7 OPEN，唯一目标 dev 为 PR407），快照 2026-12-22T15:51:10.846Z。包含 #78 七项、#87 fixed-in-dev 关闭记录、#122 重复 #121；本轮候选 fingerprint 0、新增 Issue 0，不注册占位指纹。
+- 最近账本日更 PR400 于 2026-12-22T10:56:52Z 合入 dev；下一 24h 门槛为 2026-12-23T10:56:52Z，本轮只追加 agent/loop-memory，不另建日更 PR。L-015 Seen 4 已晋升根 AGENTS §4，不重复提案。原始历史前缀逐字保全，普通非 force push 后核验远端。
+- 本轮结果限于状态、去重和归并记录；未运行产品测试或验收 PR407，未合入 dev 或推进发布。Open270 通过其既有 question 回邮继续收齐报告，本轮不创建跨 chat 终态等待链，只释放本人 Leader guard；本轮没有 worker 守卫。
+
+<!-- loop-v4-open:open-20261222T153352Z result:COALESCED into:Open270 -->
+
+
+## Open270 · 2026-12-22T12:36:50Z · NO_NEW_FINDING（仅已测范围）
+
+- 固定 dev SHA 56e27f6d3a54ceb353008878b290c57eb5082294，tree 6269e6a2d72f5cdd104d0c04ef427aa5d413ad49；父交付 1230，由原 Leader 31c85c68 在 70 轮 checkpoint 后交给 c1a98084 续办，同一交付不重复派发。两路专属 Bot 均为 codex/group/xingchi-loop/ultra，无嵌套代理。
+- A 首轮及重试1、B首轮及重试1均因上游响应错误终止，无正式产品断言；核实原生终态后释放其槽位，各自全新专属会话重试2完成。失败尝试不累计产品通过数；旧B执行1231/1238按INCOMPLETE归档，A执行1240和B执行1246已done。
+- A：PB_DB_ENGINE=sqlite node scripts/test-citations.mjs 为9 PASS/0 FAIL/0 SKIP；JSON同专项9/0/0；JSON node scripts/test-copy-import.mjs 为41 PASS/0 FAIL。三命令均exit0，共59检查组，非逐assert计数；fingerprint=null。
+- A覆盖Zotero dryRun零入库、导入/重复/缺PDF与题录补齐、源SQLite只读副本字节/mtime及写锁，以及普通copy/link同路径/同内容复用ID、copy字节/link原路径、copy回滚及暖/冷PID重试和既有并发专项。Zotero copy/link API组合、源附件离线后重开、Zotero双引擎冷读未测，不扩大结论。
+- B：node scripts/test-settings-topics.mjs 为23 PASS/0 FAIL/0 SKIP（22子测试+1父测试）；TEMP ordinary-settings.mjs 为5/0/0（4子测试+1父测试），均exit0、外网尝试0；非逐assert计数，fingerprint=null。
+- B覆盖订阅关键词增删清空、别名迁移、并发patch、快捷订阅时序、写失败保留提交值；普通模型/目标语言/模式/并发/温度/文本值经原UI保存后与真实API、磁盘、重开及独立冷读一致；快捷重绘保留草稿，取消/关闭零写、重开还原提交值。
+- B首次TEMP补查0 PASS/5 FAIL/0 SKIP、exit1，来自夹具用getAttribute读取应用写入的option.value并级联失败；只修TEMP检查后全量重跑通过，原始失败保留，不作为产品缺陷或累计正式通过。
+- A/B各自固定源码运行前后均280/280 blob与基线一致，missing/mismatch=0；使用隔离TEMP合成库。Leader核读原日志、exit、源码核验与B守卫释放证据，未重跑应用测试或修改业务代码。
+- 收口fresh全分页163业务Issue（69 OPEN/94 CLOSED，86 CLOSED+fixed-in-dev、needs-human0）、156评论及244全状态PR（7 OPEN），快照2026-12-22T16:49:10.115Z；两支完整账本和LESSONS按交接全文及fresh字节增量复核。PR407仍由Close267独立QA负责，不改变其归属。
+- 去重包含#78七项/#87/#122重复#121、A邻近#243/#250/#383/#404/#160及设置相关#8/#105/#131/#161/#186/#204/#330/#360；排除Open269元信息RAG同步和搜索关闭迟到回包候选。两路无新指纹，新增Issue0，不登记占位指纹，不据限定通过关闭既有问题。
+- 滚动账本在写入时最新远端原始Buffer后CAS追加，保全Open271/272/273与其他轮次；git hash-object --no-filters、独立TEMP index、普通非force push并远端原始字节读回。dev两支教训同blob edb5d3c1dd56f025d3b1eb155bbb3cd5410436e0；L-015 Seen4已晋升AGENTS §4，无新增晋升。
+- 日更PR400于2026-12-22T10:56:52Z合入；下一24h门槛2026-12-23T10:56:52Z，收口时未满24h，仅滚动push，不另提日更PR、不合入dev或发布。
+- 在线guard：新Leader续期3/6，B重试2正式登记4/6，结果回邮后Leader重入5/6、写前续期6/6；B已自行released=true、activeCount3。Leader在元数据同步核验完成后仅释放本人槽位，不清其他轮次或未知记录。
+- 未测真实DSH窗口/浏览器、真实用户文库、实际模型/凭据/外置服务、真实外部SQL、AI/提示词分步保存故障、全套npm/test-v2-ui/完整CI、跨进程同时写入及物理断电；两路限定通过不替代最新dev全量验收，也不证明全产品无缺陷。
+
+<!-- loop-v4-open:open-20261222T123650Z result:NO_NEW_FINDING -->
+
+
+## Open274 · 2026-12-22T16:33:52Z · NO_NEW_FINDING（仅已测范围）
+
+- 固定 dev SHA 56e27f6d3a54ceb353008878b290c57eb5082294，tree 6269e6a2d72f5cdd104d0c04ef427aa5d413ad49；Leader 原生 chat 87691b1e-591c-4aa2-a02e-9026f488db18，事项1247。open-a/open-b 各自新开 codex/group/xingchi-loop/ultra chat，READY 且 done 后正式投递，登记 guard 分别5/6与6/6，无嵌套代理。
+- A · NO_NEW_FINDING，fingerprint=null。真实 createApi/store/conv/paper-context、三篇合成论文及两个会话核验健康添加、重复添加、移除、选择、清除范围/焦点、附件移除、provider 注销重建与独立PID冷读；邻会话、原sessionId、材料包及附件字节保全。provider 使用正式注册契约的最小宿主替身，interpolate=false。
+- A 命令：node source/scripts/test-conv.mjs 为73 PASS，node source/scripts/test-paper-context.mjs 为20 PASS；两命令均exit0。TEMP node run.mjs probe-only 在SQLite与JSON各暖12/冷4，共32 PASS/0 FAIL/0 SKIP/0最终fixtureErrors，四业务进程均exit0；正式合计125检查组通过，不重复累计原专项。首次run.mjs exit1来自两个暖探针argv夹具错误，各0产品断言/1 fixtureError；修正TEMP参数后只重跑补查，保留首次日志。Git归档首次ENOBUFS改用Git --output后成功，不计产品失败。
+- B · NO_NEW_FINDING，fingerprint=null。完整原app.js及仓库原DOM平台，在引用导出弹层向文本域、格式按钮、关闭按钮及dialog投递Ctrl+F/Escape，检查关闭重开、普通键、按钮/遮罩关闭、APA选择、单一监听、正文与论文位置；node probe.mjs exit0，20 PASS/0 FAIL/0 SKIP/0 fixtureErrors，无导入或修改RPC。平台focus()为空，不据role/aria-modal或合成事件推断真实焦点缺陷。
+- 两路各自280/280固定Git blobs运行前后一致，无源码差异；测试使用TEMP固定SHA副本。主checkout测试期间HEAD始终061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2且porcelain为空，不将该本地HEAD冒充测试基线。Leader核读两路原始JSON、日志尾部、退出码及完整性结果，未重跑应用测试。
+- 收口fresh全分页163个业务Issue（68 OPEN/95 CLOSED，其中87 CLOSED+fixed-in-dev、needs-human 0）、156条Issue评论及244个全状态PR（6 OPEN，无目标dev开放PR）；快照起始2026-12-22T17:21:07.667Z。dev与agent/loop-memory的完整账本及LESSONS均读入；覆盖#78全部七项、#87、#122重复#121及所有关闭fixed-in-dev记录。A近邻#109/#145/#176/#182/#187/#205/#280/#301B/#318/#337/#343与B的#198/#224均维持原归属。无候选指纹、新增Issue 0，不登记占位指纹，不由正常对照声称旧问题已修复。
+- Open269导入/元信息及搜索候选、Open270 Zotero和设置取消均不接手；滚动账本写前最新远端原始Buffer追加，保全Open270/271/272/273及其他轮次。巡检期间Close267已将PR407合入dev，merge4928cec01b95c88e3292a9858b91d0fcf6d4a8c1，merged_at2026-12-22T17:00:25Z；Issue406已关闭并带fixed-in-dev。本轮结论仍只绑定原固定56e27f6d，不替代新dev的QA或CI。
+- 最近账本日更PR400于2026-12-22T10:56:52Z合入；下一24h门槛2026-12-23T10:56:52Z，收口时尚未到期，只滚动push，不另提日更PR。两支L-015 Seen4已晋升根AGENTS第55–56行，不重复提案。
+- 证据：TEMP/loop-open274-87691b1e/a-c1f7968d 的probe.mjs、tests.log、results.json、before/after.json；TEMP/open274-b-8fca81d50f894e78b8ae536034c36442 的probe.mjs、probe.log、result.json及guard-release.log。B的TEMP清理获自动审批拒绝，原文rejected: blocked by policy，未执行删除；保留固定副本与复跑材料，不改业务结论。
+- 未测真实DSH/浏览器焦点与Tab顺序、默认按键激活、视觉、真实用户库/PDF、模型/OCR/公网、物理I/O/崩溃/跨进程并写、旧回包时序、外置SQL、其他OS/Node及完整npm/CI；两路限定通过不证明全产品无缺陷。执行贡献1248/1249均done，各自精确guard已released=true；Leader仅在本轮账本远端核验后释放本人，不触碰其他轮次记录。
+
+<!-- loop-v4-open:open-20261222T163352Z result:NO_NEW_FINDING -->
+
+
+## Open275 · 2026-12-22T17:33:53Z · NO_NEW_FINDING（仅已测范围）
+
+- 固定 dev SHA 4928cec01b95c88e3292a9858b91d0fcf6d4a8c1，tree 0acc2ab67b5b18cda470fd9f9035d2e0064371eb；基线 push CI 51116936169 completed/success。Leader chat 63972d31-fc4c-4a35-9e43-53aef1d264f2，事项1254；open-a/open-b 各自新开 codex/group/xingchi-loop/ultra chat，READY 且 done 后正式投递，登记 guard 分别5/6和6/6，无嵌套代理。
+- A · NO_NEW_FINDING，fingerprint=null。原 app 分类编辑与公开 paper_library action=update，经真实 createApi/store 验证新建/移动/清空/取消、中文空格、100/101字符边界、双分类标签替换/清空及分类标签并发 patch；meta/index/list/getMeta、邻篇字节、标签搜索与分组计数经独立PID重开一致。node TEMP/open275-a-7f6e9dac/probe.mjs：SQLite/JSON 各暖14组、冷4组，合计36 PASS/0 FAIL/0 SKIP/0最终fixtureErrors，四进程及包装器exit0、网络尝试0；源码前后280/280 Git blobs一致。
+- B · NO_NEW_FINDING，fingerprint=null。原设置主题/PDF深色与顶栏切换、系统主题变化、400ms保存及空localStorage冷开；原笔记页 review/rebuttal/slides 经真实 explain.export 核对预览、复制与UTF-8下载字节、文件名/MIME、复制等待/拒绝/下载回退和失败重试，邻篇及正文/笔记/标注/译文快照保全。node TEMP/orca-open275-b-6fa59fa6/probe.mjs run：SQLite/JSON 各暖31、冷7，合计76 PASS/0 FAIL/0 SKIP/0最终fixtureErrors，四业务进程和runner exit0，固定源码无diff。
+- 两路正式共112个有效检查组通过，不重复累计首跑。A 首跑34P/2夹具失败来自DOM缺setSelectionRange；B首跑60P/6F/2fixtureErrors来自未等启动/渲染、配置比较漏await及合成缓存缺outlineHash。均仅修TEMP平台/准备后重跑，原始代码与结果保留，不记产品缺陷；Leader核读原始JSON、日志和release凭据，未重跑应用测试。
+- 收口2026-12-22T18:01:36Z全分页163业务Issue（68 OPEN/95 CLOSED，其中87 CLOSED+fixed-in-dev、needs-human0）、158评论及246全状态PR（8 OPEN）；覆盖#78七项、#87、#122重复#121。A近邻#376/#255/#179/#144与B近邻#126B/#160B/#291/#349/#233及#186/#360/#245/#258/#343维持原归属；普通入口对照不证明旧问题已修复。Open269元信息RAG和搜索在途候选不接手；PR408发布、PR409设置修复由Close原流程负责。无新fingerprint，新增Issue0，不登记占位指纹。
+- 写前重读dev与agent/loop-memory完整账本和LESSONS；dev新增L-I406 Seen1，滚动LESSONS仍为原blob edb5d3c1dd56f025d3b1eb155bbb3cd5410436e0。L-015 Seen4已晋升根AGENTS §4，无新增晋升。滚动账本在最新远端原始Buffer后追加，保全Open270/271/272/273/274及所有历史字节；独立TEMP index、hash-object --no-filters、普通非force push及远端原始字节读回，仅改本文件。
+- 最近账本日更PR400于2026-12-22T10:56:52Z合入，下次24h门槛2026-12-23T10:56:52Z；本轮仅同步agent/loop-memory，不重复建日更PR。A/B执行事项1256/1255均done，精确原生guard均released=true；Leader完成远端核验后仅释放本人，不清其他轮次或未知会话记录。
+- 证据：TEMP/open275-a-7f6e9dac/ 的probe.mjs、results.json、first-run.json、guard-release.json；TEMP/orca-open275-b-6fa59fa6/ 的probe.mjs、result.json、warm/cold-sqlite/json.json及.log、first-run-preparation.json、probe.initial.mjs、guard-release.log。A的TEMP递归清理获自动审批拒绝（rejected: blocked by policy），保留原隔离运行目录，未绕路删除，不影响巡检结论。
+- 未测真实DSH/浏览器焦点几何、用户库/PDF、模型/OCR/公网、外部SQL、其他OS/Node、完整npm/CI、延迟旧回包、物理I/O/崩溃及跨进程并写；限定通过不等于全产品无缺陷。
+
+<!-- loop-v4-open:open-20261222T173353Z result:NO_NEW_FINDING -->
+
+
+
+## Open276 · 2026-12-22T18:33:29Z · NO_NEW_FINDING（仅已测范围）
+
+- 固定 dev SHA 4928cec01b95c88e3292a9858b91d0fcf6d4a8c1，tree 0acc2ab67b5b18cda470fd9f9035d2e0064371eb；Leader chat f8492306-37fd-492b-ab97-1424b5d09a52、事项1259。open-a 23ee527b 与 open-b 0abe08d2 各自专属新 chat，codex/group/xingchi-loop/ultra；READY 且 done 后正式 question，在线 guard 峰值6/6，无嵌套代理。
+- A · NO_NEW_FINDING，fingerprint=null。真实 search.online → searchOnlinePage → proxyFetch，仅以合成 HTTPS 响应核对四源并发查询、单源第二页失败、独立续页、旧游标重放、末页及 query/source/limit 绑定；另一PID凭公开游标从第二批继续，配置字节保全且候选未入库。node --import network.mjs scripts/test-search-pagination.mjs 为9 PASS，test-pubmed-recovery.mjs 为16 PASS，test-search-sources.mjs 为6 PASS；TEMP run.mjs 补查暖6/冷5，共42检查组通过、0 FAIL/0 SKIP，五业务进程及runner均exit0，真实网络尝试0。
+- B · NO_NEW_FINDING，fingerprint=null。原完整 app.js 事件、DOM/VM平台与真实createApi/store验证 addedAt倒序和首分类分组、题名/年份/标签/arXiv/第二分类筛选、隐藏多选计数及精确paperIds、分类预览取消零apply、取消选择和暖/冷重开。侧栏没有独立排序控件，作者查询不在搜索提示契约内，不以未承诺功能建单。TEMP probe.mjs run 在SQLite/JSON各暖29/冷9，共76 PASS/0 FAIL/0 SKIP/0最终fixtureErrors；四业务进程及runner均exit0、48次实际API调用、外部fetch尝试0。书目meta/index共用JSON文件层，不称为两种书目存储实现验收。
+- 两路正式共118检查组通过，不累计首次或重复执行。A首次四子进程在导入前因Windows --import未使用file URL退出1，均0产品断言；修TEMP runner后重跑。B首跑66P/8F来自误要求开篇meta零写入；核对正常lastReadPage保存后只修TEMP预期，全新数据根复跑，邻篇字节与除updatedAt外业务字段保全。两路准备时误传不支持的native-session选项均被拒绝，改回标准session在线guard通过，未放宽门禁。
+- 两路复用各自已终态、同SHA且干净的独立受管副本，运行前后各280/280 Git blobs匹配，源码差异0、porcelain为空。Leader核读原始JSON、日志、退出码、原生终态及guard释放凭据，未重跑业务测试。A执行事项1261与B执行1260均done，两路精确session guard均released=true。
+- 收口2026-12-22T18:58:03Z全分页163业务Issue（68 OPEN/95 CLOSED，其中87 CLOSED+fixed-in-dev、needs-human0）、158条Issue评论及246全状态PR（7 OPEN）；覆盖#78七项、#87、#122重复#121及两支完整账本/LESSONS。A近邻#21/#193/#208/#250/#333与L-PR244，B近邻#144/#179/#255/#376/#378均保留原归属；Open269元信息RAG/关闭后搜索回包候选不接手。两路无新fingerprint，新增Issue0，不登记占位指纹或据正常对照关闭既有单。
+- 巡检期间发布准备PR408合入dev，最新659780d0308e5408631997c01cb79e8dd542eec1/tree204e1938f799cd55cad905e5f848ef228b742ed3，较本轮固定基线仅CHANGELOG.md增加一行；本轮结论仍仅绑定4928cec0。PR409由Close流程负责。dev教训blob54b68e9f5d4cd666c2e90eaba163b1e24695174e包含L-I406，滚动教训blobedb5d3c1dd56f025d3b1eb155bbb3cd5410436e0；L-015 Seen4已晋升AGENTS §4，无新增晋升。
+- 最近账本日更PR400于2026-12-22T10:56:52Z合入，下一24h门槛2026-12-23T10:56:52Z，未到期只追加agent/loop-memory。采用最新远端原始Buffer、独立TEMP index及hash-object --no-filters，保全全部历史字节，普通非force push后远端读回核验；不另建日更PR。Leader仅释放本人守卫，不清理其他轮次或未知记录。
+- 证据根：TEMP/open276-a-23ee527b 的run.mjs、probe.mjs、network.mjs、results.json、warm/cold/resume.json、正式及首跑日志、guard-release.json；TEMP/orca-open276-b-0abe08d2 的probe.mjs、result.json、四份暖冷JSON/log、first-run.json、probe.initial.mjs、report.txt及guard-release.log。Leader元数据快照与账本同步凭据位于TEMP/loop-open276-f8492306。
+- 未测真实DSH/浏览器焦点与布局、原生模型实际交付、真实PDF/用户库/公网提供方/付费服务、实际代理/超时取消、旧回包/ABA、移出恢复/分类应用失败、跨进程并写/物理I/O/崩溃/断电、外部SQL、其他OS/Node及全量npm/CI；公开游标跨PID续页不等于数据库崩溃恢复，限定通过不外推全产品无缺陷。
+
+<!-- loop-v4-open:open-20261222T183329Z result:NO_NEW_FINDING -->
+
+## Open277 · 2026-12-22T19:32:55Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 origin/dev@659780d0308e5408631997c01cb79e8dd542eec1，tree 204e1938f799cd55cad905e5f848ef228b742ed3；两次 fetch 后仍为同一基线，主工作区 porcelain 为空。该 SHA 的 CI 51149438991 与 51140954593 在核对时均为 completed/success；本轮未跑业务测试或外部能力验收。
+- 首次在线 guard 返回 Orca terminal identity unknown; guard deferred，重试后 Leader 成功登记4/6。open-a 与 open-b 各自在专属 Bot home 新建 codex/group/xingchi-loop/ultra chat，精确原生 session 分别为8f126c89-b06f-4ac9-a417-4c4cdfa3eb36、7c870523-f884-4c96-8d5a-7fbb1c41db84；仅下发 READY 预检，均已原生读回 done 与对应 READY。两路 guard 先后成功登记5/6、6/6，未启动裸 worker 或嵌套代理。
+- 正式巡检派发前，A 的在线 guard 复核连续3次返回 Orca worker activity unknown; guard deferred；B 的首次登记也曾出现同一暂态，随后登记成功。直接 worker-list 最终返回的记录均为 exited，但未拿该诊断替代在线 guard，也未放宽10000ms查询或改用offline。故A/B正式question均未发送，产品检查0项；不能记为NO_NEW_FINDING或声称任何功能正常。
+- 全分页快照覆盖163个业务Issue（68 OPEN/95 CLOSED，其中87 CLOSED+fixed-in-dev、needs-human0）、158条Issue评论及全部PR（8 OPEN），包含#78、#87与两支完整open-ledger/LESSONS。开放PR409/#186及Open269元信息RAG/关闭后搜索回包候选维持原归属；未接手Close修复或发布PR410。
+- 本轮无候选fingerprint、不登记占位指纹、新增Issue0；未将运行时暂态未经专属Bot复核就另建产品单。两支教训库唯一Seen>=3项L-015（Seen4）已晋升AGENTS §4，本轮不重复提案。
+- 两路预检session均确认done后，各自guard释放返回released=true（计数依次5、4），未释放其他轮次记录。Leader在最终汇报前释放本人6595f24e-f6ee-4db8-8883-b891a70b80f7守卫；父事项1266记录本轮实际边界并收口。
+- 最近账本日更PR400于2026-12-22T10:56:52Z合入，下一24h门槛2026-12-23T10:56:52Z；未到期，仅追加agent/loop-memory。使用最新远端原始Buffer、独立TEMP index及hash-object --no-filters保全历史前缀，普通非force push后远端读回核验。
+- 证据为本会话命令输出与父事项短摘要；TEMP下loop-open277前缀的全量去重/双支文档快照及两份未发送任务草稿仅作本轮操作材料。未测产品运行、真实DSH/浏览器、原生模型、PDF/OCR、用户库、外部数据库、网络提供方及全量npm/CI。
+
+<!-- loop-v4-open:open-20261222T193255Z result:INCOMPLETE_DISPATCH_DEFERRED -->
+
+
+## Open278 · 2026-12-22T20:32:57Z · NEW_FINDING · [#413](https://github.com/qianxi-00/dsh-paper-workbench/issues/413)
+
+- 固定 dev SHA 58c858c1835e3dc0a30e2bc0fc7af49d9f512d8f，tree ddb279a1daf062325767b2140c9e59d5845ae4b7；push CI 51154935966 attempt1 completed/success。Leader chat c9d795db-f165-4516-bff8-985a16bbd084，父事项1272；两路专属 codex/group/xingchi-loop/ultra 新chat在原生READY且done后正式派发，在线guard分别5/6和6/6，无嵌套代理。
+- A · NO_NEW_FINDING，fingerprint=null。公开studyNotes.save(notes数组)经真实store/db-backend核对混合编辑新增、Unicode/嵌套payload、空批次、中间空正文拒绝、SQLite事务第二条停止及JSON最终write/rename合成ENOSPC；失败保全文件与内存、后续无关保存不夹带失败批次、普通重试及同ID幂等、独立PID冷读与db.export字段一致。
+- A命令为TEMP证据根node prepare.mjs及node run.mjs；SQLite20组、JSON21组，共41 PASS/0 FAIL/0 SKIP/0 fixtureErrors，8业务PID含4专门冷读PID及wrapper均exit0，业务网络/额外业务子进程尝试0。前后282/282固定Git blob匹配。辅助查询旧夹具、bot reply和rg表达式错误单列，业务首跑无失败；不把本轮通过扩大至UI迟到回包、重复提交或备份/RAG遗漏。
+- B · NEW_FINDING，fingerprint=reader-formula-without-block-id-jumps-section-start-instead-of-formula-page。原buildDoc生成pdf-text同一节s1跨页1至3，第三页行内式无blockId；真实doc.formulas返回page3/sectionId=s1/null blockId且卡片标p.3。主/侧面板跳转及同篇重开均进入compare/page1并滚动sec-s1；章节首页覆盖了公式页。应精确定位或至少回退公式原页。有blockId的段落定位、显式原页引用、复制与拒绝提示、A-B-A列表保全均通过，无持久数据损坏证据，登记P2。
+- B命令为TEMP证据根node prepare.mjs、node probe.mjs warm、node probe.mjs repeat、node finalize.mjs；两个独立PID各32 PASS/4 FAIL，共64P/8F/0SKIP/0最终fixtureErrors，probe均exit1表示检出。8红为同一根因重复观测，不拆单。原node scripts/test-v2-ui.mjs为32P/0F，test-clips-and-formulas.mjs为7P/0F，均exit0。首次不完整夹具13P/5F/1fixtureError源于未等FS回包，修TEMP等待后重跑，首跑保留且不计正式结果。源码前后各282/282 blob一致、三篇doc.json原字节保全，业务外网及额外业务子进程尝试0。
+- 最终去重快照2026-12-22T21:00:39Z覆盖163业务Issue（67 OPEN/96 CLOSED，其中88 CLOSED+fixed-in-dev、needs-human0）、249全状态PR、158条Issue评论及dev/agent/loop-memory双支完整ledger和LESSONS；包含#78七项、#87及#122重复#121。B不同于#109无doc书签降级、#177正确页但旧章节上下文、#225旧timer和#315清空旧词；#214/#219为原功能契约。A近邻#183/#203/#337/#341/#349/#380/#383/#385与Open269候选保留原归属。
+- v4首次指纹登记duplicate=false。Leader创建有效问题#413；创建后的列表未及时确认，重试误生成同正文#414，已核对账号/正文后将#414以not_planned关闭并指向#413；不计为第二项发现。正式issue及开放状态均直接按精确编号回读，后续跟进唯一保留#413；本轮实际创建两张记录的偏差保留，不写成只创建一次。
+- 两执行事项1273/1274均done、两精确原生session均done，guard释放原件均ok=true/released=true；Leader核读原始JSON、逐进程日志、完整性及导航对象，没有重跑产品测试。收口只释放本人guard，不清理其他轮次记录；#170/PR411及发布晋升保持原归属。
+- 最近账本日更PR400于2026-12-22T10:56:52Z合入，下一24h门槛2026-12-23T10:56:52Z，未到期，仅追加agent/loop-memory。写前重读最新远端原始Buffer，独立TEMP index、hash-object --no-filters、普通非force push并逐字读回；保全全部历史前缀。dev教训L-015 Seen5已晋升AGENTS第4节，滚动教训为历史Seen4，不重复提晋升PR。
+- 证据根：TEMP/open278-a-3ecb3a813b8a4932b0e1fa10f2a7653a/run-IaSBvg；TEMP/open278-b-e0c052b0；Leader元数据、精确Issue及账本读写凭据在TEMP/open278-545d06c1ae8248a89c1549210d4ff87b。使用原件与短摘要，不增设审计包。
+- Windows/Node24.22.3隔离合成数据。A为真实本地存储的合成故障；B仅公式RPC为真实createApi→clips→store，doc.get/元信息经真实store合成transport，DOM/PDF/宿主/KaTeX/剪贴板为平台夹具。未测真实DSH/浏览器、真实PDF抽取质量/文库、模型/OCR/付费服务、PG/MySQL、多进程同时写入、真实OS故障/崩溃/断电、其他OS/Node或全量npm/CI；限定对照不等于全产品验收。
+
+<!-- loop-v4-open:open-20261222T203257Z result:NEW_FINDING issue:413 duplicate-closed:414 -->
+
+
+## Open279 · 2026-12-22T21:30:00Z · NO_NEW_FINDING（仅已测范围）
+
+- 固定 origin/dev SHA d70db6b3ff54f7668702567e43ee77832f56f988，tree 82f1f0540b7492f060bef44610e3b2e26f86ccd4；精确 push CI 51173753695 completed/success。Leader 原生 chat 51e2e70f-1f3b-4b60-a469-ad31100f8171，父交付1276；open-a/open-b 各自新 chat 以 codex/group/xingchi-loop/ultra 启动，READY 且原生 done 后正式发 question，无嵌套代理。
+- 在线守卫：Leader入场2/6，两路精确原生session登记分别3/6、4/6；A为91eb36de-f73a-4a7e-81dd-3afe0c94cfb6，B为6859785a-d8b0-4d71-b0d6-41bc83e51157。交付回邮后Leader重入2/6；不使用offline或未登记worker替代守卫。
+- A · NO_NEW_FINDING，fingerprint=null。真实数据库导出三篇合成文献，原备份入口核验导出JSON头/范围/四类内容、文件选择取消零RPC、读取失败不导入、重复merge、单篇恢复；SQLite第二篇写入停止与JSON提交文件不可写对照验证整批回滚、邻篇保全、解除故障重试及独立PID冷读一致。本基线没有独立备份预览接口，不将JSON结构核验写成预览功能验收。
+- A命令：TEMP/open279-a-91eb36de 下 node run.mjs 调度SQLite/JSON各warm与repeat两个独立业务PID，各10P/0F/0S/0fixtureErrors，共40P，四次exit0；原 node scripts/test-db-import.mjs 为SQLite53P/JSON53P，共106P/0F，exit0。正式合计146P；预设 synthetic second-paper write paused 与 EISDIR 保留在原结果，不计产品失败。
+- B · NO_NEW_FINDING，fingerprint=null。每引擎31篇合成文献含同题不同ID，原完整app.js事件接真实createApi/store/classify/citations/RAG，验证筛选后两篇隐藏选择保留、31/30/10/2/1/0计数和按钮、分类预览逐行选择及取消零apply；仅修改目标篇，其余30篇meta字节保全，独立PID冷读一致。
+- B命令：TEMP/open279-b-6859785a 下 node probe.mjs run，SQLite/JSON各warm26P、cold8P，共68P/0F/0S/0fixtureErrors，四进程及runner均exit0；74次真实API调用、外部fetch尝试0。五种引用格式全库各31条且唯一DOI齐全，下载Blob逐字匹配预览；当前篇仅1条。侧栏无独立排序/分页控件，引用范围仅当前/全库，不据侧栏筛选或多选推断导出范围承诺。
+- 两路固定归档源码运行前后各282/282 Git blobs一致、源码差异0；主checkout实际HEAD061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2，与固定测试基线不同，前后HEAD相同且porcelain为空。Leader读取原JSON、日志、退出码、完整性与guard凭据，未重跑业务测试；两路共214P仅为上述检查组之和，不代表全量npm或宿主验收。
+- A/B准备阶段路径、分页数组展开、PowerShell参数与工具转义错误均保留原件，正式业务探针首跑没有失败；Leader只读教训扫描的正则转义错误已用文件脚本修正重查，不计产品问题。没有安全审查中断或受限动作重试，不触发新chat重试。
+- 最终去重快照2026-12-22T21:52:38.588Z全分页165业务Issue（67OPEN/98CLOSED，其中89CLOSED+fixed-in-dev、needs-human0）、249全状态PR（6OPEN、目标dev为0）、160条Issue评论；dev与agent/loop-memory完整ledger及LESSONS均载入。覆盖#78全部七项、#87、#122重复#121及近期关闭fixed-in-dev。
+- A近邻#121/#122/#257A/#286/#337B/#380/#383A，B近邻#144/#179B/#224/#255/#376保持原归属；#170/PR411已fixed-in-dev关闭，#413为上一轮有效公式跳转单、#414已关闭重复；不接管Open269元信息RAG/关闭后搜索回包候选。两路无新指纹，新增Issue0，不登记占位指纹，不因普通对照通过关闭旧单。
+- 两支唯一Seen>=3条目L-015分别Seen5/4，已晋升根AGENTS第4节严格读改写/提交后镜像错误规则，无新增晋升PR。最近账本日更PR400于2026-12-22T10:56:52Z合入，下一24h门槛2026-12-23T10:56:52Z；本轮未到期，仅追加agent/loop-memory。
+- 滚动追加从写前最新远端原始Buffer构造，保全历史前缀；使用独立TEMP index与hash-object --no-filters，普通非force push后读回精确字节及单文件diff核验。执行事项1278/1277均done、两原生session均done，各自精确guard已ok=true/released=true；Leader在远端核验后只释放本人，不触碰其他轮次记录。
+- 最小证据：TEMP/open279-a-91eb36de 的probe.mjs/run.mjs、summary.json、warm/repeat-sqlite/json-result.json与日志、original-db-import.log、integrity-final.json及guard-release.txt；TEMP/open279-b-6859785a 的probe.mjs、result.json、四份warm/cold JSON/log、integrity.json、report.txt及guard-release.log。Leader元数据与核验摘要在TEMP/loop-open279-51e2e70f，不另建审计封卷。
+- 未测真实DSH/浏览器焦点几何、原生文件对话框/下载/剪贴板、真实用户库/PDF/公网/模型/OCR/付费服务、运行中取消、迟到回包/ABA、导出并发写一致性、多进程并写、实际OS权限或物理崩溃/断电、PG/MySQL及其他OS/Node。A仅运行原备份入口函数的VM，B的DOM/宿主桥/下载锚点为仓库替身；书目meta/index共用JSON层，不外推为两种书目持久实现验收。
+
+<!-- loop-v4-open:open-20261222T213000Z result:NO_NEW_FINDING -->
+
+## Open280 · 2026-12-22T22:30Z · NEW_FINDING · [#416](https://github.com/qianxi-00/dsh-paper-workbench/issues/416)
+
+- 固定 origin/dev d70db6b3ff54f7668702567e43ee77832f56f988，tree 82f1f0540b7492f060bef44610e3b2e26f86ccd4；建单前刷新远端仍为同一SHA，相关app/store/db/index/原平台夹具无漂移。原生Leader 5a3287c6-5343-4a46-a488-3bbefb504958，round标识open-20261223T063257Z，父交付1282。
+- open-a/open-b分别新chat 4383643f-0136-4fcd-bbc0-13e82f766d78 / 2ffdfcb1-e954-4539-89dc-ac8cb18adf93；先READY且done，再登记在线guard并发送正式question。Leader入场3/6，A/B分别4/6、5/6，回邮续办Leader重入6/6；未超限、未使用offline、未嵌套代理。两路正式turn_context均为group/xingchi-loop、effort=ultra。
+- A · NO_NEW_FINDING，fingerprint=null。真实createApi→共享ui队列→本地ui.json，48条访问与阅读位置交错写、API模块重载、一次目标rename合成EACCES明确拒绝后重试、并行定向删除、clear/record顺序及邻接字节保全均通过。两套独立合成库各warm14P/cold4P，共36P/0F/0S/0fixtureErrors；原test-browse-history另19P/0F，正式合计55P，四业务PID及runner/原专项均exit0。仅共享JSON界面状态，不称SQLite/JSON双引擎验证。
+- A命令：node TEMP/open280-a-4383643f/probe.mjs run；原专项经同目录offline.mjs预加载运行source/scripts/test-browse-history.mjs，外部传输尝试0。EACCES与原测试预设读取错误为预期对照，不计产品失败；#126/#172/#264近邻维持原归属，不据对照关闭旧单。
+- B · NEW_FINDING / P2。fingerprint=reader-study-note-previous-save-closes-newer-composer-draft。同篇同openSeq中，甲一次有ID保存的真实成功响应晚于乙编辑/新建草稿；旧完成回调将当前composer置空并重绘，更新草稿消失。甲已提交正文、乙原保存正文、数量和邻篇均保全，独立冷PID一致；顺序等待甲完成后再编辑乙正常。不涉及切篇、重复提交、存储故障或乙的保存。
+- B源码准确行号：assets/app/app.js:6313替换commentsPanel、:6316建立composer，:6790为编辑入口；:6581仅核论文/openSeq，:6583无编辑器身份检查即composer:null，:6585重绘。原报告6312偏移一行，已由执行Bot更正原件，结论及计数不变。docs/guide.md:17仅作查看路径对照，不解释为自动保存承诺。
+- B命令：node TEMP/loop-open280-5a3287c6/open-b-probe.mjs run。原完整app实际input/click→传输适配→真实createApi/studyNotes/store/SQLite或JSON；DOM/VM与宿主、PDF平台为原夹具，doc.get正文为合成模型，仅延迟真实成功值交付。每引擎warm22P/2F、cold8P/0F，总60P/4F/0S/0fixtureErrors；两warm exit1、两cold exit0、wrapper exit1。4红属于同一未修复根因，非修复通过；各业务PID外部网络/额外子进程尝试0。
+- 两路源码完整性凭据均282/282固定Git blobs一致；主checkout实际HEAD061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2、porcelain空，与测试归档SHA分开记录。Leader核原JSON、日志、退出码、固定源码及近邻正文/评论，未重跑业务或全量测试。A+B专项和原专项总计115P/4F，计数仅表示本轮已执行检查。
+- 建单前全分页165业务Issue（67OPEN/98CLOSED，其中89CLOSED+fixed-in-dev，needs-human0）、250全状态PR（7OPEN）及161评论，双支ledger/LESSONS完整载入；含#78全部七项、#87与重复关闭#122/#121、#414/#413。B不同于#183跨篇/打开代次列表、#385A同一无ID草稿重复提交、#343B提示词保存回调、#341B提交后读失败重试，也不接管#176/PR415和Open269候选。
+- v4 dedupe首次duplicate:false后，Leader只创建1次Issue416；gh返回精确URL，随即按416点读核实标题、fingerprint、marker、SHA、OPEN及bug标签，2026-12-22T22:56:20Z确认。第二次dedupe是已登记命中，不回填其issue:null；指纹到#416的正式映射由本账本和GitHub保持，未重建Issue。
+- 两支唯一Seen>=3条目L-015分别Seen5/4，根AGENTS第4节已有晋升，不重复提PR。上次日更PR400于2026-12-22T10:56:52Z合入，下一24h门槛2026-12-23T10:56:52Z，本轮未到期，仅追加agent/loop-memory。从写前最新远端原始Buffer追加，独立TEMP index/hash-object --no-filters、普通非force push并读回精确字节，保全历史前缀与主checkout。
+- 最小证据：TEMP/open280-a-4383643f 的probe.mjs/offline.mjs/summary.json、warm/cold原JSON及original-history.log、integrity-before/after.json、guard-release.txt；TEMP/loop-open280-5a3287c6 的open-b-probe.mjs/result及四日志、integrity/dedupe/report，Leader issue-receipt/ledger-result和快照。准备期PowerShell/正则/工具转义错误均在外部写前修正，不计产品缺陷；业务探针无最终fixtureErrors，无安全审查中断，不触发新chat重试，不生成审计包。
+- 账本预检捕获新增段尾空行（new blank line at EOF），在push前仅规范新增段结尾为单个LF；历史前缀字节不变，保留diff --check验证。
+- A原生done并已释放本人guard；B原生done、guard释放，贡献1284已done。Leader完成远端核验后释放本人守卫并将本轮checkpoint/父事项收口，不释放其他轮次会话。
+- 未测真实DSH/浏览器几何与焦点、真实用户库/PDF/OCR/模型/公网、PG/MySQL、其他OS/Node、真实OS权限/断电、多进程并写、完整npm/CI；B迟到失败与草稿后续保存/取消列入修复验收，A未执行UI事件。没有真实已保存笔记删除的证据。
+
+| fingerprint | 状态 | 追踪 | 影响 |
+| --- | --- | --- | --- |
+| reader-study-note-previous-save-closes-newer-composer-draft | REPORTED / P2 | [#416](https://github.com/qianxi-00/dsh-paper-workbench/issues/416) | 同篇前次笔记保存成功回包关闭后来编辑/新建的composer，丢失未提交文字；持久已存内容保全。 |
+
+<!-- loop-v4-open:open-20261223T063257Z result:NEW_FINDING issue:416 -->
+
+## Open281 · 2026-12-22T23:32Z · NO_NEW_FINDING（仅已测范围）
+
+- 固定 origin/dev d70db6b3ff54f7668702567e43ee77832f56f988，tree 82f1f0540b7492f060bef44610e3b2e26f86ccd4；原生 Leader 31e50016-6da4-46a6-9c4d-1af398561a75，父交付1287。运行态 round 标识沿用 open-20261223T073258Z（标识采用本地钟值，真实入场为前一日23:32Z），不据其字面推断UTC时间。
+- 两路专属 Bot 分别新建 chat：A 5368692e-be5e-41ed-b46f-50ae3057903d、B 6bbd7b57-3abc-47ea-be6b-85d7d9e85a17；均以 codex/group/xingchi-loop/ultra 启动并核验正式 turn_context；READY 且原生 done 后登记 guard，再并行投递正式 question。入场3/6、A4/6、B5/6、回邮续办 Leader5/6，未超6、未用offline、无嵌套代理。
+- A · NO_NEW_FINDING，fingerprint=null：区域截图保存/列出/删除、两页合成PDF的真实PyMuPDF裁图、Unicode caption/page2 sidecar、真实图片handler GET/HEAD/ETag304/删除后404、移入回收站并恢复；仅对目标PNG删除设置一次合成EACCES，真实API拒绝且图片/sidecar/可发现ID保全，新PID普通重试与第三PID持久删除确认、邻篇图片及完整笔记保全。
+- A命令：node TEMP/loop-open281-a-5368692e/probe.mjs run；SQLite/JSON各warm16/cold8/verify6，合计60P/0F/0S/0最终fixtureErrors，六业务PID及runner exit0。固定source隔离目录内 PB_DB_ENGINE=sqlite node scripts/test-clips-and-formulas.mjs 另7P/0F、exit0，共67检查组；PNG和sidecar属共享文件层，不将检查组当逐assert计数。实际调用Python辅助进程，六业务PID global fetch外网尝试0。
+- B · NO_NEW_FINDING，fingerprint=null：完整未修改app实际点击/媒体change→传输适配→真实createApi ui.get/ui.set→共享ui.json队列；界面跟随系统/手动深浅/设置恢复跟随、PDF深色独立、单监听、真实400ms定时保存最新双模式、localStorage独立键、空origin重开及独立PID全字节冷读，保全nativeChat.activeConv。附属诊断RPC为平台替身，不称双数据库引擎验证。
+- B命令：node TEMP/orca-open281-b-6bbd7b57/probe.mjs run；three/four两套独立数据各warm25P/cold7P，合计64P/0F/0S/0最终fixtureErrors，四业务PID及runner exit0；固定source隔离目录 node scripts/test-v2-ui.mjs 另32P/0F、exit0，共96检查组。各定向PID networkAttempts/externalProcessAttempts均0。
+- 两路均为Windows/Node v24.22.3，源码运行前后282/282固定Git blobs匹配；Leader已点读A summary.json/totals/六PID exitCode/完整性/原专项日志与B result.json/四PID exitCode/完整性/原专项日志，未代跑业务测试。主checkout HEAD061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2、porcelain空，与测试归档SHA分开记录。
+- 防重初快照166业务Issue（68OPEN/98CLOSED，其中89CLOSED+fixed-in-dev、needs-human0）、7开放PR、双支ledger/LESSONS原始快照；两路核对#78全部7项、#87/#413/#414/#416，A近邻#227/#337/#280及已修#39/#171/#185，B近邻#126/#156；不接管Open269既有候选。本轮无新fingerprint，不为凑单调用登记或创建Issue，不关闭旧单。
+- 收口前全分页复核仍166业务Issue，67OPEN/99CLOSED，其中90CLOSED+fixed-in-dev、needs-human0；开放PR6且无指向dev。#176/PR415已由Close独立QA与合入流程收口；最新origin/dev为3fabc386bdf047a587d98da1d78e403ad8f7159b/tree75a46897755adcb5497f38f9bf6a937cec4fd8ee，较固定基线变更app.js的对话移除/重连、reader-bridge及LESSONS。本轮结论仅绑定固定d70db6b3，不外推最新dev已复验。
+- 准备错误单列保留：A首跑同源路径正常去重致2 fixtureErrors、第二轮写入字符串payload与读回对象payload跨接口比较致2红，改为同一读取边界前后全字段比较后完成全新正式数据；B空labels解析错误、初验附属RPC遗漏在TEMP修正并留原件，正式three/four全新数据增加RPC清单断言。Leader临时同步脚本的Windows ESM导入路径在远端写入前改为合法file URL；不计产品缺陷或通过数。没有安全检查中断，无需新chat重试。
+- 两支唯一Seen>=3记录L-015为dev Seen5/rolling Seen4；根AGENTS第4节已有对应规则，不重复提晋升PR。最近账本日更PR400于2026-12-22T10:56:52Z合入，下一门槛2026-12-23T10:56:52Z，当前未满24h，只追加agent/loop-memory，不另提日更PR。
+- 滚动账本从写前最新远端原始Buffer追加；独立TEMP index与hash-object --no-filters保全历史前缀，diff --check、仅账本路径、普通非force push后远端逐字节读回及主checkout未变检查作为收口条件，不直接推受保护分支。精确commit/tree/blob和字节计数见父事项的ledger-result.json。
+- 最小证据：TEMP/loop-open281-a-5368692e 的probe.mjs/summary.json、六份正式JSON/log、backend-*.json、integrity-before/after.json、original-clips.log、guard-release.json；TEMP/orca-open281-b-6bbd7b57 的probe.mjs/fixture.mjs/result.json、three/four暖冷JSON/log、integrity.json、dedupe.json、original-ui.log；Leader快照/同步脚本位于TEMP/orca-open281-31e50016。仅本机最小原件，不制作审计包。
+- 两路贡献1289/1288已done，原生state均done，已各自释放精确守卫；Leader完成远端核验后释放本人并将父交付done，不回收其他轮次或未知记录。
+- 未测真实DSH/浏览器视觉/焦点及OS媒体事件、实际PDF画布像素与真实PDF质量、真实用户库/OCR/模型/公网/外部SQL、跨进程并写、物理占用/崩溃/断电、sidecar清理失败、其他OS/Node和完整npm/CI；合成平台与受控错误结果不外推全产品无缺陷。
+
+<!-- loop-v4-open:open-20261223T073258Z result:NO_NEW_FINDING -->
+
+## Open282 · 2026-12-23T00:36Z · NO_NEW_FINDING（仅已测范围）
+
+- 固定 origin/dev 3fabc386bdf047a587d98da1d78e403ad8f7159b，tree 75a46897755adcb5497f38f9bf6a937cec4fd8ee；原生 Leader ac638eac-2f77-4f74-9d43-0de945bcd3b3，round open-20261223T003602Z，父交付1292。收口刷新远端仍同SHA；主checkout始终HEAD061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2且porcelain空，与固定测试归档分开记录。
+- 两路专属Bot各自新chat：A 5e7c3e6d-d5dd-424f-bd0a-c768f2c0be9a、B e708bb4f-9747-43bb-9931-5b54192be275；READY且原生done后登记在线guard并投正式question，入场3/6、A4/6、B5/6。B因临时夹具错误按规则新chat重试1次：0ba0e704-5f6c-436c-a243-c6f13d3fdf7c，guard4/6；续办Leader3/6。统一codex/group/xingchi-loop/ultra并核验正式turn_context，无offline、无嵌套代理、不超6。
+- A · NO_NEW_FINDING，fingerprint=null。未修改createApi→settings.set→store/net，真实隔离文件验证网络模式正常保存、feed-cache删除EACCES和config替换ENOSPC明确拒绝、权威旧字节/两模块缓存保全、无关局部patch不复活失败设置、同入口普通重试及并发mode/URL字段保留，新PID全配置哈希一致。派生缓存已清除而配置提交失败时，不要求回灌派生缓存。
+- A命令：node TEMP/loop-open282-a-e90e9c315b7a42af815b20a26abac044/probe.mjs run；control warm10/cold5、缓存失败warm13/cold5、提交失败warm13/cold5，共51P/0F/0S/0fixtureErrors，六业务PID及runner均exit0，网络尝试0。固定source原node scripts/test-config-concurrency.mjs另18P/0F（17子测试+1父测试），exit0；共享配置文件路径，不称SQLite/JSON双引擎验收。
+- B初轮INCOMPLETE：probe.mjs把file URL字符串传给fs.readFile，ENOENT发生于app加载前；两cold因expected文件缺失连锁报错，共6P/0F/4fixtureErrors，不计产品通过或新发现。保留原件TEMP/open282-b-e708bb4f，不改业务源码/预期，Leader新chat重试。
+- B重试1 · NO_NEW_FINDING，fingerprint=null。完整未修改app真实checkbox/input/click/keydown→传输适配→真实createApi/library.list/library.update/store；六篇合成元数据验证跨组p-a/p-e勾选、标题筛选中移动与清空分类、有效隐藏选择和综述paperIds一致、单选拒绝/取消、标题/标签/arXiv/第二分类筛选、折叠及localStorage重开、addedAt倒序与同时间稳定排序、updatedAt变化不重排，邻篇与第二分类保全。
+- B命令：node TEMP/open282-b-retry1-0ba0e704/probe-complete.mjs run；SQLite与JSON各warm35/cold10，最终90P/0F/0S/0fixtureErrors，wrapper及四子进程exit0。暖进程实际加载app并产出expected后才启动对应cold，冷进程仅真实API/磁盘回读；四PID外部fetch/http/https/net/dgram及额外业务子进程尝试均0。书目meta/index属共享文件层，不外推两种书目持久实现。
+- B重试中间轮84P/2F源于DOM夹具未等待末尾boot() Promise即检查重开；原probe.mjs/log/result.json保留。probe-complete.mjs只等待vm.runInContext返回Promise，在全新合成数据完整重跑为90P，不累计中间轮通过数，不作为产品候选。ui.set虽然接真实API，但夹具防抖计时器未触发，不声称远端UI状态持久化已验收。
+- Leader点读A result/六PID退出码/原专项日志/三次完整性及B result-complete/四PID退出码/原始日志/guard-release，不代跑业务或完整测试。两路源码运行前后均282/282固定Git blobs匹配、mismatches=[]；A最终51P+原专项18P、B最终90P，合计159检查组，仅表示本轮执行范围。
+- 防重入场及收口全分页均166业务Issue（67OPEN/99CLOSED、90CLOSED+fixed-in-dev、needs-human0）、251全状态PR（7OPEN，唯一dev PR417由Close处理）和163评论；收口快照2026-12-23T01:33:07.425Z至01:33:13.478Z。双支ledger/LESSONS完整载入，含#78七项/#87；A近邻#8/#32/#131/#186/#325，B近邻#144/#179/#255/#376维持原归属。不接管#177/PR417、Open269既有候选及#416，不以本轮正常对照关闭旧单。
+- 无新候选或指纹，不登记占位dedupe、不建Issue/PR、不改业务源码。两支唯一Seen>=3条目L-015为dev5/rolling4，根AGENTS第4节已有晋升，避免重复提PR。上次账本PR400于2026-12-22T10:56:52Z合入，下一24h门槛2026-12-23T10:56:52Z，本轮未到期，仅推agent/loop-memory。
+- 滚动账本从写前最新远端原始Buffer追加，独立TEMP index、hash-object --no-filters保全全部历史前缀；只变更本账本路径，diff --check、普通非force push及远端精确字节读回作为同步条件，精确commit/tree/blob/字节计数记于父事项ledger-result.json；主checkout和受保护分支均不直接修改。
+- 最小原件：A TEMP/loop-open282-a-e90e9c315b7a42af815b20a26abac044 下probe.mjs/result.json/probe.log/original-config.log/guard-release.json；B TEMP/open282-b-retry1-0ba0e704 下probe-complete.mjs/result-complete.json/probe-complete.log/dedupe.json/report.txt及中间轮原件；Leader TEMP/loop-open282-ccecb1f583f44da18190008cac9c5fbd 下快照/委派/账本同步结果。无审计封卷。
+- B报告其TEMP源码副本和合成数据删除被自动审批以blocked by policy拒绝，删除未执行，原件保留。A贡献1294、初B1293及重试B1296均done并已释放各自精确guard；Leader远端核验后释放本人并完成父事项，不回收其他轮次会话或未知记录。
+- 未测真实浏览器/DSH/按钮视觉、真实OS权限/满盘/断电、跨进程并写、实际代理可用性、真实用户库/PDF/OCR/模型/外部SQL、公网、其他OS/Node和完整npm/CI。B额外未测真实防抖及ui.set远端持久化，A未跑前端按钮事件；合成故障、DOM/VM与冷API回读不外推全产品无缺陷。
+
+<!-- loop-v4-open:open-20261223T003602Z result:NO_NEW_FINDING -->
+
+## Open283 · 2026-12-23T01:36Z · NO_NEW_FINDING（仅已测范围）
+
+- 固定 origin/dev 3fabc386bdf047a587d98da1d78e403ad8f7159b，tree 75a46897755adcb5497f38f9bf6a937cec4fd8ee；收口 fetch 仍同 SHA/tree。Leader 原生 chat 9edb9277-655d-428f-8305-169ffccc49df，round open-20261223T013609Z，父交付1299；入场滚动记忆 f69c9c80c81d06cd003eb507a2b5c39c9cb6c899。
+- 两路专属 Bot 新 chat：初 A d6cf53ed-d75f-47a3-a57d-501228b93153，B 6dd2d2cc-eeeb-4943-ba73-ece26a74afa0；先 READY 且原生 done，再登记在线 guard、投正式 question。A5/6、B6/6，未超硬顶；统一 codex/group/xingchi-loop/ultra，正式 turn_context 已核，无嵌套代理或裸 worker。
+- 初 A 因编排字符串 SyntaxError: Unexpected identifier 'node' 在业务进程启动前结束，INCOMPLETE、业务检查0，不能计为产品通过或新发现；原始 closeout.json/log 保留，贡献1300 done。Leader 自动新开 A 第1次重试 chat 1c07210c-c9b6-476d-a2a6-445e02a426b9，READY/done 后在线 guard6/6、question msg_737b8d27cdc8 正式派发；未触发 needs-you。
+- A 重试1 · NO_NEW_FINDING，fingerprint=null。原 createApi→search.online→searchOnlinePage→proxyFetch 及原注册 paper_search_online.execute/output.render，只替换 HTTPS 响应传输；五源后续页 HTTP400、持续失败、503耗尽后普通重试仅补失败源原游标，已成功来源不重发，最终结果无漏无重。
+- A 正常对照覆盖五源合法空页/短末页、工具 limit1–4 轮转、503两次后恢复、cursor query/source/limit 绑定、预取消零传输后恢复和未入库结果零持久化。node TEMP/loop-open283-a-r1-1797991374661/probe.mjs matrix 为16场景PASS/0FAIL、227计数断言、125次合成HTTPS，fixtureErrors0、真实网络/额外业务子进程尝试0、exit0。
+- A 原仓专项经同目录 baseline-runner.mjs 加载固定 source/scripts 原文件：test-search-pagination 9P/0F、test-search-sources 6P/0F、test-pubmed-recovery 16P/0F，三个独立进程和专项均exit0，外部网络及额外业务子进程0。准备期字符串/patch/路径三类报错保留 preparation-errors.json，更正均发生在对应业务命令启动前，不计产品失败。
+- B · NO_NEW_FINDING，fingerprint=null。原完整 app 真实 input/click→createApi.settings.get/set、search.latest→原 fetchTopicFeedPage→隔离 config.json；显式编辑取消、更新后关闭设置均零 settings.set 且原字节保全。正式保存一次，方向A稳定ID及邻项保全；活动筛选名称、原查询新分类/关键词、渲染结果、设置/完整app重开及新PID冷读一致，停用项不显示。
+- B 命令：node TEMP/loop-open283-b-d91cc770/prepare.mjs；node 同目录/probe.mjs run；node 同目录/finalize.mjs。PB_DB_ENGINE=sqlite/json 各 warm32P/cold12P，合计88P/0F/0S/0fixtureErrors，四业务PID及wrapper均exit0；网络与额外业务子进程0。订阅设置共用 config.json，不外推SQLite数据表验收。
+- B 复用 test-v2-ui.mjs 的 DOM/VM、宿主/PDF/计时器夹具，等待原末尾 boot() Promise、settingsLoading=false及表单可用；仅上游 fetchImpl 返回合成Atom、health/doctor/模型目录返回元信息。两次准备工具解析错误在命令执行前返回并保留，正式专项完成，不计产品失败。
+- Leader 读取 A result-matrix/closeout、三原专项JSON/日志和 B result/四PID日志、完整性与guard回执，未代跑业务或完整测试。两路运行前后均282/282固定Git blobs一致；主checkout实际HEAD061f3ffac7a476d463fec105a3d4f6d9ed3c5cf2，前后porcelain为空，与固定测试归档SHA分开记录。A16场景/227断言、31原专项组与B88检查的计数口径分别保留。
+- 收口快照2026-12-23T02:26:11.100Z至02:26:23.476Z，全分页166业务Issue（67OPEN/99CLOSED，90CLOSED+fixed-in-dev，needs-human0）、251全状态PR（7OPEN）、163评论；相对入场业务Issue正文/标题/状态/标签变化0。唯一dev PR417仍归Close处理；dev与agent/loop-memory两支ledger/LESSONS均重新读取。
+- 去重含#78全部七项/#87、#122→#121及#414→#413；A近邻#21/#57/#193/#208/#250及L-PR244，B近邻#105/#137/#204/#330维持原归属。不接管#177/PR417、#416和Open269元信息RAG/关闭检索候选；没有新指纹，不登记占位dedupe，不创建Issue/PR，不据正常对照关闭旧单。
+- 两支唯一Seen>=3条目L-015分别dev5/rolling4，根AGENTS §4第55–56行已有严格读改写及提交后镜像失败规则，避免重复晋升PR。最近账本日更PR400合并于2026-12-22T10:56:52Z；下一24h门槛2026-12-23T10:56:52Z，本轮未到期，仅追加agent/loop-memory。
+- 滚动追加从写前最新远端原始Buffer构造，独立TEMP index/hash-object --no-filters保全历史前缀；只变更本账本路径，经diff --check、普通非force push和远端精确字节读回核验，精确commit/tree/blob/字节记录于父事项ledger-result.json。无直接push受保护分支或主checkout源码变更。
+- 贡献1300/1301/1302均done，三原生session均done且各自精确guard已released=true、pruned=[]，其余session/claims未变。A初轮与重试仅在释放本人时使用offline保留其余未知记录，不替代执行前在线guard；Leader远端核验后释放本人，不清理其他轮次或未知会话。
+- 最小原件：初A TEMP/loop-open283-a-60b9028952c04bf7b76305c0e88e77a1 的closeout.json/log/source；A重试 TEMP/loop-open283-a-r1-1797991374661 的probe.mjs/result-matrix.json/closeout.json/dedupe.json、四日志及baseline JSON；B TEMP/loop-open283-b-d91cc770 的probe/fixture/result、四warm/cold JSON与日志、integrity和guard记录；Leader TEMP/loop-open283-MuC1qB 的入场/最终快照、spec、两路核验JSON及ledger-result.json，无审计封卷。
+- 未测真实DSH/浏览器UI、用户文库/PDF、真实上游/公网发生率、OCR/模型/云、PG/MySQL、其他OS/Node、全套npm/CI、在途取消/超时竞争、真实磁盘/崩溃/断电、并发编辑删除/快捷订阅。合成传输、DOM/VM及新PID冷读不外推全产品无缺陷。
+
+<!-- loop-v4-open:open-20261223T013609Z result:NO_NEW_FINDING -->
+
+## Open284 · 2026-12-23T02:33:34Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定基线：dev@3fabc386bdf047a587d98da1d78e403ad8f7159b，tree 75a46897755adcb5497f38f9bf6a937cec4fd8ee；滚动入口 4271055b9d7fcf6e2cbd0e3ea48b21604ff34286。已读取两个分支的 open-ledger.md 和 LESSONS.md。
+- 在线守卫入场两次拒绝（7/6），随后 Leader 注册成功（6/6），派发前复核仍为 6/6。4 个 live worker、本轮 Leader 和 1 条过期但未确认结束的会话占满额度；未回收其他会话。open-a、open-b 均未启动，无报告可重试。
+- 全分页核对 166 条业务 Issue（67 开放、99 关闭，其中 90 条已关闭且带 fixed-in-dev；needs-human 0）、251 个 PR（7 开放）和 164 条评论。保留 #78 的 7 个指纹、#87 和重复映射 #122 → #121、#414 → #413；唯一目标为 dev 的开放 PR #417 仍由 Close 跟进。
+- 产品检查 0，候选 0，fingerprint 为空，新增 Issue 0；不登记占位指纹。本轮未覆盖产品行为，不作“无新增”结论；下轮从新基线重新巡检。
+- L-015（dev Seen 5、滚动分支 Seen 4）已纳入根 AGENTS.md §4。上次账本 PR #400 合入时间为 2026-12-22T10:56:52Z，未到 2026-12-23T10:56:52Z 日更门槛。
+
+<!-- loop-v4-open:open-20261223T023334Z result:INCOMPLETE -->
+
+## Open285 · 2026-12-23T03:33:20Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@3fabc386bdf047a587d98da1d78e403ad8f7159b，tree 75a46897755adcb5497f38f9bf6a937cec4fd8ee；滚动入口 1130e574adb99cf7d7e1de5e5c542f548aa4b6e4。已读取两支 open-ledger.md 与 LESSONS.md。
+- 在线守卫三次均拒绝（11/6）。末次快照：7 个 live、2 个 unverifiable worker，本轮原生会话及 1 条过期但未确认结束的守卫记录。可回收 0，未启动 open-a 或 open-b，无下游报告可重试。
+- 03:43:42Z 全分页核对 166 条 Issue（67 开放、99 关闭，其中 90 条关闭且带 fixed-in-dev；needs-human 0）、251 个 PR（7 开放）及 165 条评论。保留 #78 七项、#87、#122 → #121 和 #414 → #413；唯一面向 dev 的开放 PR #417 仍由 Close 跟进。
+- 本轮未验证产品行为，候选 0，新增 Issue 0，不登记占位指纹。下轮重新核验容量与基线，不能据此认定无新增问题。
+- L-015（dev Seen 5、滚动分支 Seen 4）已纳入根 AGENTS.md §4。账本 PR #400 于 2026-12-22T10:56:52Z 合入，未到 2026-12-23T10:56:52Z 日更门槛。
+
+<!-- loop-v4-open:open-20261223T033320Z result:INCOMPLETE -->
+
+## Open287 · 2026-12-23T05:34:48Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@3fabc386bdf047a587d98da1d78e403ad8f7159b，tree 75a46897755adcb5497f38f9bf6a937cec4fd8ee；滚动入口 19489ddd5cc52d9de83fb2822100277958e2968c。已读取两支 open-ledger.md 与 LESSONS.md。
+- 在线守卫三次拒绝派发（13/6 → 14/6 → 14/6）。末次 status 计入 12 个外部 worker，另有 1 条过期但不可回收的守卫记录。未启动 open-a、open-b，无报告可重试；未验证产品行为，不能据此判断无新增问题。
+- 05:53–05:54 UTC 全分页核对 166 条 Issue（67 开放、99 关闭，其中 90 条关闭且带 fixed-in-dev，needs-human 0）、251 个 PR（7 开放）及 165 条评论。核对 #78 七项、#87、#122 → #121、#414 → #413；唯一面向 dev 的开放 PR #417 为草稿。候选 0，新增 Issue 0，未写占位指纹。下轮重新核验容量与基线。
+- L-015（dev Seen 5、滚动分支 Seen 4）已纳入根 AGENTS.md §4。账本 PR #400 于 2026-12-22T10:56:52Z 合入，未到 2026-12-23T10:56:52Z 日更门槛。
+
+<!-- loop-v4-open:open-20261223T053448Z result:INCOMPLETE -->
+
+## Open290 · 2026-12-25T04:34:02Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@bbe0acf116fea5030a51ba2d110c80234026c819，tree aad48b5947e7867b516435d65ed510637cab15c6。滚动入口 32f5bf6abe2c016770894205b412f800cdbeb94f。已核对两支 open-ledger.md 和 LESSONS.md。
+- 入场及两次派发前复核均为 6/6。Open289 正在同一基线核验文库与阅读器，结果归原轮。本轮按并发上限顺延，open-a、open-b 均未启动，未验证产品行为。
+- 全分页核对 166 条 Issue（67 开放、99 关闭，其中 90 条已关闭且带 fixed-in-dev，needs-human 0）、7 个开放 PR 和 165 条评论。纳入 #78 七项、#87、#122 → #121、#414 → #413。入场时唯一目标为 dev 的 PR 是草稿 #417。
+- 候选 0，新增 Issue 0，未登记占位指纹。下轮按最新基线和可用并发重新巡检。L-015（dev Seen 5、滚动分支 Seen 4）已纳入根 AGENTS.md §4。上次账本 PR #400 于 2026-12-22T10:56:52Z 合入，已到日更时点。
+
+<!-- loop-v4-open:open-20261225T043402Z result:INCOMPLETE -->
+
+## Open289 · 2026-12-25T04:13:19Z · NO_NEW_FINDING（仅已测范围）
+
+- 固定 dev@bbe0acf116fea5030a51ba2d110c80234026c819，tree aad48b5947e7867b516435d65ed510637cab15c6。读取 dev 与 agent/loop-memory@32f5bf6abe2c016770894205b412f800cdbeb94f 的 open-ledger.md 和 LESSONS.md。写入前已核对 Open290 的追加内容。
+- open-a 在独立临时目录用合成论文经真实 store/API 核验 library.list。分类更新后列表与保存值一致，保存和清除高亮均未改变列表字段。列表项没有 notesCount。未测真实浏览器、用户数据、并发迟到回包和外部 SQL。
+- open-b 核对 docs/guide.md:16 和 assets/app/app.js:2567、6045。临时目录运行 node scripts/test-reader-bridge.mjs，363 通过、0 失败，覆盖页码跳转、连续滚动边界和已有小数页码归一化。未测真实 DSH 宿主与 PDF 绘制。
+- 全分页核对 166 个 Issue（67 开放、99 关闭，关闭中 90 个带 fixed-in-dev，needs-human 0），入场时有 7 个开放 PR。已核 #78 七项、#87、#122 → #121、#414 → #413；#142、#170 已在 dev 修复，分类相关 #179、#255、#376 及 #177 / PR #417 归原单跟踪。两路候选 0，新增 Issue 0。
+
+<!-- loop-v4-open:open-20261225T041319Z result:NO_NEW_FINDING -->
+
+## Open291 · 2026-12-25T05:34:05Z · P2 · [#422](https://github.com/qianxi-00/dsh-paper-workbench/issues/422)
+
+- 固定 dev@bbe0acf116fea5030a51ba2d110c80234026c819，tree aad48b5947e7867b516435d65ed510637cab15c6。已核对 dev 与 agent/loop-memory@0bdafdd6ac9163f26961cd0602878f614418badf 的 open-ledger.md 和 LESSONS.md。回报后复核 dev@b21e3320 和滚动头 397fed89，相关应用与分类文件相对固定版无差异。
+- open-a · NO_NEW_FINDING（限定范围）。合成论文移出、恢复并重开后，分组计数 2→1→2，第 4 页、阅读状态和高亮保留，对照论文未变。SQLite 与 JSON 下 node scripts/fixtures/library-remove-focus.mjs 合计 14/14，临时 node probe.mjs warm 与 cold 合计 270/270。采用轻量 DOM 和 PDF 响应夹具，未测真实 PDF 解析或外部数据库。
+- open-b · NEW_FINDING · P2。智能分类范围从已勾选切到仅未分类后，旧行仍勾选并可应用。1→0→1 和 A、B 各 1 篇双向切换均复现。assets/app/app.js:3476–3485 只改变范围并重绘，重新分析后才更换预览。临时 node probe/scope.mjs one、two、rules 共 42 通过、6 项切换断言失败。node scripts/test-v2-ui.mjs 32/32，node scripts/test-classify.mjs 7/7。取消后零写入，未点应用或验证落库，未测真实 DSH、浏览器和外部模型。
+- 建单前核对 166 个 Issue（67 开放、99 关闭，含 90 个关闭且带 fixed-in-dev，needs-human 0）、167 条评论及 8 个开放 PR，含 #78 七项、#87、#122 → #121、#414 → #413。#179 为迟到回包，#255 为应用失败反馈，#376 为标签写入后的次级分类丢失。本例在请求完成、首次应用前即可复现。v4 指纹首次登记，新增 1 单，精确编号及全分页均确认 #422。
+
+<!-- loop-v4-open:open-20261225T053405Z fingerprint:classify-scope-change-keeps-previous-preview-actionable issue:422 -->
+
+## Open293 · 2026-12-25T08:20:28Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 基线为 dev@b21e3320b51aef21796feb92326457498f2246e6，tree 747573c0827d0d42477aac76f9ef7fe1aaa00743。已读取该提交与 agent/loop-memory@dc91b7c0add2936f9817386edef727c5e0b6f87a 的 open-ledger.md、LESSONS.md。
+- Leader 首次申请时守卫计数为 11/10，随后以 9/10 入场。派发前在线守卫复核为 10/10。5 条超时记录按精确会话 ID 查询均缺少 result.state，未能确认 done，v4 status 的可回收数为 0。open-a 和 open-b 均顺延，功能巡检未执行。
+- 全分页核对 167 个 Issue（68 开放、99 关闭，含 90 个关闭且带 fixed-in-dev，needs-human 0）和 8 个开放 PR。核对了 #78 七项、#87 及重复项 #122 → #121、#414 → #413。本轮无候选指纹，新增 Issue 0。
+- 上次日更 #400 于 2026-12-22T10:56:52Z 合入，本轮记录并入已开放的账本 PR #420。
+
+<!-- loop-v4-open:open-20261225T082028Z result:INCOMPLETE -->
