@@ -52,15 +52,15 @@ async function fixture(id) {
     },
   }
   const ocr = {
-    async submitJob() {
+    async submitJob({ model }) {
       calls.push('submit')
-      return { jobId: id }
+      return { jobId: model }
     },
-    async pollJob() {
+    async pollJob({ jobId }) {
       calls.push('poll')
-      return { jsonUrl: 'https://fixture.invalid/result' }
+      return { jsonUrl: jobId }
     },
-    async fetchResults() {
+    async fetchResults({ jsonUrl }) {
       calls.push('fetch')
       const layoutParsingResults = sizes.map(({ n, w, h }) => ({ prunedResult: {
         page_index: n - 1, width: w, height: h,
@@ -70,6 +70,11 @@ async function fixture(id) {
         block_label: 'table', block_bbox: [20, 100, 580, 200],
         block_content: '<table><tr><td>A</td><td>B</td></tr><tr><td>1</td><td>2</td></tr></table>',
       })
+      if (ocr.shortBatch) {
+        const page = layoutParsingResults[jsonUrl === 'PaddleOCR-VL-1.6' ? 1 : 0]
+        page.prunedResult.page_index = 0
+        return { text: JSON.stringify({ result: { layoutParsingResults: [page] } }) }
+      }
       return { text: JSON.stringify({ result: { layoutParsingResults } }) }
     },
   }
@@ -118,7 +123,7 @@ async function fixture(id) {
     }
     assert.fail('等待版面任务落盘超时 ' + id)
   }
-  return { runner, api, pdf, archive, calls, before, read, waitForJob, checkPreserved, checkPublished }
+  return { runner, api, pdf, ocr, archive, calls, before, read, waitForJob, checkPreserved, checkPublished }
 }
 
 for (const stage of ['last-page', 'text-progress', 'tables', 'before-publish']) {
@@ -169,10 +174,11 @@ test('普通文本提取失败仍可降级并正常发布重跑结果', async ()
   await f.checkPublished()
 })
 
-test('layout.start/cancel/status：末页等待期间取消，落盘 cancelled 并可从两页续跑', async () => {
-  const id = 'rpc-cancel'
+async function checkRpcCancel(id, shortBatch) {
   const f = await fixture(id)
   const { api } = f
+  f.ocr.shortBatch = shortBatch
+  const options = { id, model: LAYOUT_MODEL, batchPages: 2, maxCloudPages: shortBatch ? 1 : 0 }
   let response, textSignal, partial, waiting
   f.pdf.lastPage = async signal => {
     textSignal = signal
@@ -180,12 +186,13 @@ test('layout.start/cancel/status：末页等待期间取消，落盘 cancelled �
     partial = await f.read('layout.partial.json')
     response = await api['layout.cancel']({ id })
   }
-  const initial = await api['layout.start']({ id, resume: false })
+  const initial = await api['layout.start']({ ...options, resume: false })
   assert.equal(initial.state, 'running')
   const status = await f.waitForJob()
   assert.equal(response?.cancelled, true, status.job.error || '未进入末页文本提取')
   assert.equal(waiting.job.state, 'running')
   assert.equal(waiting.savedPages, 2)
+  assert.equal(status.job.pages, 2)
   assert.deepEqual({
     state: status.job.state, savedPages: status.savedPages, resumable: status.resumable,
     revision: status.layout.revision, aborted: textSignal?.aborted,
@@ -195,9 +202,12 @@ test('layout.start/cancel/status：末页等待期间取消，落盘 cancelled �
   })
   assert.equal(await f.read('layout.partial.json'), partial)
   await f.checkPreserved()
+  const refs = JSON.parse(partial).pages.map(page => page.rawRef)
+  assert.deepEqual(refs.map(ref => ref.model), [LAYOUT_MODEL, shortBatch ? 'PaddleOCR-VL-1.6' : LAYOUT_MODEL])
+  for (const ref of refs) await f.archive.readRaw(id, ref)
   delete f.pdf.lastPage
   f.calls.length = 0
-  await api['layout.start']({ id, resume: true, model: LAYOUT_MODEL })
+  await api['layout.start']({ ...options, resume: true })
   const resumed = await f.waitForJob()
   assert.equal(resumed.job.state, 'done')
   assert.equal(resumed.job.resumed, true)
@@ -205,6 +215,18 @@ test('layout.start/cancel/status：末页等待期间取消，落盘 cancelled �
   assert.equal(resumed.resumable, false)
   assert.deepEqual(f.calls, [])
   await f.checkPublished()
+  const published = await f.runner.readLayout(id)
+  assert.equal(published.resumedPages, 2)
+  assert.equal(published.blocks.find(block => block.page === 2).sourceBlocks[0].source, shortBatch ? 'vl' : 'service')
+  assert.deepEqual(published.rawRefs, shortBatch ? refs : [refs[0]])
+}
+
+test('layout.start/cancel/status：末页等待期间取消，落盘 cancelled 并可从两页续跑', async () => {
+  await checkRpcCancel('rpc-cancel', false)
+})
+
+test('layout.start/cancel/status：VL 补页后取消，两页均落盘且续跑不再请求 OCR', async () => {
+  await checkRpcCancel('rpc-vl-cancel', true)
 })
 
 test('layout.cancel：current 已提交后拒绝取消，正常完成并清断点', async () => {
