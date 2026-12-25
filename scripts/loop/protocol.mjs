@@ -23,7 +23,7 @@ export const EXECUTION_DEFAULTS = Object.freeze({
   agent: 'codex',
   model: 'group/xingchi-loop',
   effort: 'ultra',
-  maxConcurrency: 6,
+  maxConcurrency: 10,
   upstreamConcurrencyLimit: 10,
   checkpointTurnThreshold: 70,
   allowNestedSubagents: false,
