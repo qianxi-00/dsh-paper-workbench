@@ -557,6 +557,10 @@ for (const tab of ['compare', 'page']) {
             await root.emit('scrollend')
             observer.callback([crossing])
             assert.equal(f.api.state.sectionId, target.id, 'a stale scrollend cannot reclaim the jump')
+            // The previous scroll can also finish after the first frame of this jump.
+            root.scrollTop = from.page * 100 + (target.page - from.page)
+            await root.emit('scroll')
+            await root.emit('scrollend')
             // The departing heading crosses the reading band before the target settles above it.
             root.scrollTop = 200
             await root.emit('scroll')
@@ -611,6 +615,29 @@ for (const tab of ['compare', 'page']) {
     }
   }
 }
+
+await check('a chapter below the last possible alignment still settles at the scroll boundary', async () => {
+  const f = await fixture()
+  try {
+    await f.open()
+    const root = f.document.querySelector('.compare-scroll')
+    root.scrollHeight = 600
+    root.clientHeight = 200
+    const target = f.document.getElementById('sec-s2')
+    target.getBoundingClientRect = () => ({ top: root.getBoundingClientRect().top + 500 - root.scrollTop })
+    await f.document.querySelector('.outline-item[data-section="s2"] .outline-jump').emit('click')
+    root.scrollTop = 400
+    await root.emit('scroll')
+    await root.emit('scrollend')
+    assert.equal(f.session().scrollTop, 400)
+    assert.equal(f.session().sectionId, 's2')
+    root.scrollTop = 180
+    await root.emit('scroll')
+    const observer = f.observers.findLast(item => item.options?.root === root)
+    observer.callback([{ target: f.document.getElementById('sec-s1'), isIntersecting: true, boundingClientRect: { top: 120 } }])
+    assert.equal(f.api.state.sectionId, 's1')
+  } finally { f.dispose() }
+})
 
 for (const phase of ['frame', 'timer']) {
   await check('a reverse outline jump supersedes the pending compare anchor ' + phase, async () => {

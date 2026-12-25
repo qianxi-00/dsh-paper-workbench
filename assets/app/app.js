@@ -4052,7 +4052,7 @@ function jumpToSection(section) {
     // 目录在滚动区之外，显式跳转也要停止上次重绘的段落校准。
     cancelCompareRestore?.()
     // 平滑滚动会让沿途标题穿过观察带，而目标标题可能停在观察带上方。
-    state.sectionJump = { startTop: target.closest('.compare-scroll').scrollTop, settledTop: null }
+    state.sectionJump = { settledTop: null }
     target.scrollIntoView({ block: 'start', behavior: 'smooth' })
     state.sectionId = section.id
     state.page = section.page || state.page
@@ -4147,14 +4147,13 @@ function setupSectionObserver() {
   root.addEventListener('scrollend', () => {
     const jump = state.sectionJump
     if (!current() || jump?.settledTop !== null) return
-    // 快速改选时，起点收到的 scrollend 可能来自上次滚动。只有原地对齐才接受它。
-    if (root.scrollTop === jump.startTop) {
-      const target = document.getElementById('sec-' + state.sectionId)
-      if (!target) return
-      const margin = parseFloat(window.getComputedStyle?.(target).scrollMarginTop) || 0
-      const delta = target.getBoundingClientRect().top - root.getBoundingClientRect().top - margin
-      if (Math.abs(delta) > 1) return
-    }
+    // 旧 scrollend 可能在新跳转开始移动后才送达。标题对齐或已到该方向的边界才算落定。
+    const target = document.getElementById('sec-' + state.sectionId)
+    if (!target) return
+    const margin = parseFloat(window.getComputedStyle?.(target).scrollMarginTop) || 0
+    const delta = target.getBoundingClientRect().top - root.getBoundingClientRect().top - margin
+    const remaining = delta < 0 ? root.scrollTop : root.scrollHeight - root.clientHeight - root.scrollTop
+    if (Math.abs(delta) > 1 && remaining > 1) return
     jump.settledTop = root.scrollTop
     // 动画可能跨过保存窗口，落点立即替换途中快照。
     flushSessionSave()
