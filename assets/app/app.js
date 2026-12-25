@@ -1126,12 +1126,15 @@ function pickSession(local, remote) {
 function saveSessionSoon(extra = {}) {
   sessionSavePreferences ||= hasSessionPreferences(extra)
   if (sessionSaveTimer) return
-  sessionSaveTimer = setTimeout(() => {
-    sessionSaveTimer = 0
-    const preferences = sessionSavePreferences
-    sessionSavePreferences = false
-    saveSession({}, { preferences })
-  }, 400)
+  sessionSaveTimer = setTimeout(flushSessionSave, 400)
+}
+
+function flushSessionSave() {
+  clearTimeout(sessionSaveTimer)
+  sessionSaveTimer = 0
+  const preferences = sessionSavePreferences
+  sessionSavePreferences = false
+  saveSession({}, { preferences })
 }
 
 function loadAiState() {
@@ -2791,6 +2794,7 @@ async function runOcr() {
 let deferredRender = false
 let deferredSince = 0
 let deferredTimer = 0
+let cancelCompareRestore = null
 const RENDER_DEFER_MAX_MS = 1200
 // 选区一直不消失时最多拖这么久也要补绘一次：否则搜索框 / 弹层会被选区卡住永不出现
 const RENDER_DEFER_FALLBACK_MS = 600
@@ -2898,6 +2902,7 @@ function render(force = false) {
   // 重绘会换掉输入框节点：正在对话里打字时把焦点与光标还回去
   const focusChat = !!(document.activeElement && document.activeElement.id === 'chat-input')
   pendingScrollReset = false
+  cancelCompareRestore?.()
   app.replaceChildren(renderShell())
   if (focusChat) {
     const input = document.getElementById('chat-input')
@@ -2928,11 +2933,13 @@ function render(force = false) {
           let settleTimer = 0
           const cancelRestore = () => {
             restoringAnchor = false
+            if (cancelCompareRestore === cancelRestore) cancelCompareRestore = null
             if (settleTimer) {
               clearTimeout(settleTimer)
               settleTimer = 0
             }
           }
+          cancelCompareRestore = cancelRestore
           // 用户主动滚轮/拖拽/按键时立刻交还滚动控制权
           for (const evName of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
             scroller.addEventListener(evName, cancelRestore, { passive: true, once: true })
@@ -2953,7 +2960,7 @@ function render(force = false) {
                 if (restoringAnchor && state.openSeq === seqAtRestore && state.tab === 'compare' && scroller.isConnected !== false) {
                   alignCompareAnchor(scroller, previousAnchor)
                 }
-                restoringAnchor = false
+                cancelRestore()
               }, 160)
               return
             }
@@ -4042,8 +4049,10 @@ function jumpToSection(section) {
       }
       return
     }
+    // 目录在滚动区之外，显式跳转也要停止上次重绘的段落校准。
+    cancelCompareRestore?.()
     // 平滑滚动会让沿途标题穿过观察带，而目标标题可能停在观察带上方。
-    state.sectionJump = { settledTop: null }
+    state.sectionJump = { startTop: target.closest('.compare-scroll').scrollTop, settledTop: null }
     target.scrollIntoView({ block: 'start', behavior: 'smooth' })
     state.sectionId = section.id
     state.page = section.page || state.page
@@ -4136,7 +4145,19 @@ function setupSectionObserver() {
   state.sectionObserver = observer
   for (const heading of headings) observer.observe(heading)
   root.addEventListener('scrollend', () => {
-    if (current() && state.sectionJump?.settledTop === null) state.sectionJump.settledTop = root.scrollTop
+    const jump = state.sectionJump
+    if (!current() || jump?.settledTop !== null) return
+    // 快速改选时，起点收到的 scrollend 可能来自上次滚动。只有原地对齐才接受它。
+    if (root.scrollTop === jump.startTop) {
+      const target = document.getElementById('sec-' + state.sectionId)
+      if (!target) return
+      const margin = parseFloat(window.getComputedStyle?.(target).scrollMarginTop) || 0
+      const delta = target.getBoundingClientRect().top - root.getBoundingClientRect().top - margin
+      if (Math.abs(delta) > 1) return
+    }
+    jump.settledTop = root.scrollTop
+    // 动画可能跨过保存窗口，落点立即替换途中快照。
+    flushSessionSave()
   })
   // 用户可中途接管，也覆盖原地跳转没有 scrollend 的情况。
   for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {

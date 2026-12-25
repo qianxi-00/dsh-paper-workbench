@@ -538,21 +538,37 @@ for (const tab of ['compare', 'page']) {
           assert.equal(f.api.state.sectionId, from.id)
           assert.equal(f.api.state.native.blockId, paragraph.blockId, 'start with a paragraph anchor in the previous chapter')
           const item = id => f.document.querySelectorAll('.outline-item').find(node => node.getAttribute('data-section') === id)
+          const root = f.document.querySelector('.compare-scroll')
+          if (tab === 'compare') {
+            root.scrollTop = from.page * 100
+            root.scrollHeight = 600
+            const heading = f.document.getElementById('sec-' + target.id)
+            f.window.getComputedStyle = () => ({ scrollMarginTop: '14px' })
+            heading.getBoundingClientRect = () => ({ top: root.getBoundingClientRect().top + 14 + target.page * 100 - root.scrollTop })
+          }
           await item(target.id).querySelector('.outline-jump').emit(activation === 'click' ? 'click' : 'keydown', { key: activation })
           await f.settle()
           if (tab === 'compare') {
-            const root = f.document.querySelector('.compare-scroll')
             const observer = f.observers.findLast(item => item.options?.root === root)
             const heading = observer.nodes.find(node => node.getAttribute('data-section') === from.id)
             assert.ok(heading)
             const crossing = { target: heading, isIntersecting: true, boundingClientRect: { top: 120 } }
+            // A stale scrollend at the pre-jump position cannot settle the new jump.
+            await root.emit('scrollend')
+            observer.callback([crossing])
+            assert.equal(f.api.state.sectionId, target.id, 'a stale scrollend cannot reclaim the jump')
             // The departing heading crosses the reading band before the target settles above it.
+            root.scrollTop = 200
+            await root.emit('scroll')
             observer.callback([crossing])
             assert.equal(f.api.state.sectionId, target.id, 'a passing heading cannot reclaim the jump')
+            await f.flushSave() // the 400ms window can end mid-animation
             root.scrollTop = target.page * 100
             await root.emit('scroll')
             await root.emit('scrollend')
             observer.callback([crossing]) // queued delivery at the final position
+            assert.equal(f.session().scrollTop, root.scrollTop)
+            assert.equal(f.requests.findLast(request => request.url.endsWith('/ui.set')).args.state.scrollTop, root.scrollTop)
           }
           assert.equal(f.api.state.tab, tab)
           assert.equal(f.api.state.page, target.page)
@@ -573,6 +589,7 @@ for (const tab of ['compare', 'page']) {
             assert.equal(snapshot.page, target.page)
             assert.equal(snapshot.sectionId, target.id)
             assert.equal(snapshot.tab, tab)
+            if (tab === 'compare') assert.equal(snapshot.scrollTop, target.page * 100)
           }
           await f.button('讲解本节').emit('click')
           const question = f.messages.findLast(message => message.data.type === 'paper-ask').data
@@ -595,6 +612,42 @@ for (const tab of ['compare', 'page']) {
   }
 }
 
+for (const phase of ['frame', 'timer']) {
+  await check('a reverse outline jump supersedes the pending compare anchor ' + phase, async () => {
+    const f = await fixture()
+    try {
+      await f.open()
+      const frames = []
+      f.context.requestAnimationFrame = callback => frames.push(callback)
+      f.document.querySelector('.compare-scroll').scrollTop = 300
+      await f.receive({ type: 'reader-navigate', paperId: paper.id, page: 3, sectionId: 's2', blockId: 'b-two', revision: doc.revision })
+      const root = f.document.querySelector('.compare-scroll')
+      const anchor = root.querySelector('[data-key]')
+      anchor.getBoundingClientRect = () => ({ top: root.getBoundingClientRect().top + 300 - root.scrollTop })
+      assert.equal(root.scrollTop, 300)
+      assert.ok(frames.length)
+      if (phase === 'timer') {
+        frames.shift()()
+        frames.shift()()
+        assert.ok([...f.timers.values()].some(timer => timer.ms === 160))
+      }
+      await f.document.querySelector('.outline-item[data-section="s1"] .outline-jump').emit('keydown', { key: 'Enter' })
+      root.scrollTop = 100
+      await root.emit('scroll')
+      for (const callback of frames.splice(0)) callback()
+      for (const timer of f.timers.values()) if (timer.ms === 160) timer.fn()
+      await root.emit('scrollend')
+      await f.flushSave()
+      assert.equal(root.scrollTop, 100, 'the old paragraph must not pull the viewport back to Methods')
+      assert.equal(f.api.state.compareScrollTop, 100)
+      const saved = f.requests.findLast(request => request.url.endsWith('/ui.set')).args.state
+      for (const snapshot of [f.session(), saved]) {
+        assert.deepEqual([snapshot.sectionId, snapshot.page, snapshot.scrollTop], ['s1', 1, 100])
+      }
+    } finally { f.dispose() }
+  })
+}
+
 for (const takeover of ['scrollend', 'wheel', 'pointerdown', 'touchstart', 'keydown']) {
   await check('compare observer follows the reader after ' + takeover + ' and discards old paper callbacks', async () => {
     const f = await fixture()
@@ -607,10 +660,17 @@ for (const takeover of ['scrollend', 'wheel', 'pointerdown', 'touchstart', 'keyd
         isIntersecting: true, boundingClientRect: { top: 120 },
       }])
       const jump = id => f.document.querySelector('.outline-item[data-section="' + id + '"] .outline-jump').emit('click')
+      root.scrollHeight = 900
       await jump('s2')
       await jump('s1')
       enter('s2')
       assert.equal(f.api.state.sectionId, 's1', 'the latest jump owns the transition')
+      // The second jump is already at its destination. User input can take over without a scrollend.
+      await f.flushSave()
+      const landing = f.requests.findLast(request => request.url.endsWith('/ui.set')).args.state
+      for (const snapshot of [f.session(), landing]) {
+        assert.deepEqual([snapshot.sectionId, snapshot.page, snapshot.scrollTop], ['s1', 1, 0])
+      }
       await root.emit(takeover, { key: 'PageDown' })
       root.scrollTop = 540
       await root.emit('scroll')
