@@ -860,6 +860,25 @@ await check('library comparison keeps both selected papers without requiring one
 })
 
 const response = value => ({ ok: true, json: async () => ({ ok: true, value }) })
+
+await check('版面已开始发布时取消保留忙态，继续轮询至完成', async () => {
+  let state = 'running'
+  const f = await fixture(undefined, async url => {
+    if (url.endsWith('/layout.status')) return response({ job: { state, pages: 2, totalPages: 2 } })
+    if (url.endsWith('/layout.cancel')) return response({ ok: false, cancelled: false, publishing: true })
+  })
+  await f.open()
+  await f.document.getElementById('layout-run').emit('click')
+  await f.settle()
+  assert.equal(f.api.state.layoutBusy, true)
+  assert.match(f.toast.textContent, /正在保存版面/)
+  state = 'done'
+  const poll = [...f.timers.values()].find(timer => timer.ms === 2000)
+  await poll.fn()
+  assert.equal(f.api.state.layoutBusy, false)
+  assert.equal(f.api.state.layoutJob.state, 'done')
+})
+
 const third = { ...paper, id: 'paper-c', title: 'Paper C', topics: ['Other group'] }
 for (const { action, picked, expected } of [
   { action: 'remove last selection', picked: [paper], expected: [] },

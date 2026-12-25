@@ -171,10 +171,15 @@ PaddleOCR AI Studio 任务接口（与 OCR 同一个 Key、同一个 job 服务�
 - `runLayout({resume:true})` 读 `layout.partial.json`：只有「同一份 PDF（size+mtime）、同一个模型」
   才认这份断点（否则丢弃，避免两篇的结果拼在一起）；已完整覆盖的批次整批跳过，
   不再 `split`、不再 `submitJob`。
-- 每批成功后立刻原子写一次 `layout.partial.json`（含已解析的 pages、jobs、skipped）；
-  全部完成 → 写 `layout.json` → 删断点。
-- `layout.cancel` 触发 `AbortController`：当前这一批跑完就停（`state: cancelled`），
-  已落盘的批次保留，可续跑。
+- 每批成功后立刻原子写一次 `layout.partial.json`（含已解析的 pages、jobs、skipped）。
+  PP-StructureV3 返回带显式页号的短批次时，每张校验通过的 VL 补页也按全局页号写入 pages，
+  计入 `savedPages`。续跑时从原始响应引用恢复补页来源，保留主模型和补页各自的页码与文字。
+  若补页中断，按原批次和补页设置续跑只请求剩余缺页，已存补页计入全篇 `maxCloudPages` 限额。
+- 调用 `archive.publish` 前，`layout.cancel` 触发 `AbortController`，任务以 `cancelled` 结束。
+  末页文本回填、指纹计算或表格补全期间取消，都保留原版面、兼容投影和已落盘的批次。
+- 从调用 `archive.publish` 到任务收尾，取消请求返回 `{ok: false, cancelled: false, publishing: true}`。
+  此时继续轮询 `layout.status`。发布成功后切换 `current.json`、尝试同步 `layout.json` 并清断点，
+  最终按发布和文档重建结果报告 `done` 或 `failed`。
 - 续跑只保证「不重传已完成的页」；如果服务端的旧 `jobId` 已经过期，续跑会重跑**未完成**的那部分。
 
 KaTeX：公式块在渲染期用打包的 `assets/app/vendor/katex/`（js + css + woff2，无外网依赖）
