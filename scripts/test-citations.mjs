@@ -11,10 +11,13 @@
  *   - importBibEntries 与 importZoteroLibrary 的 dryRun、缺 PDF 处理与去重（DOI/arXiv/路径/SHA-1）
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { childEnvironment } from './loop/env.mjs'
 
 const tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'pb-citations-test-'))
 const dataRoot = path.join(tmpRoot, 'data')
@@ -211,6 +214,51 @@ async function buildSyntheticZoteroDb(dbFile, storageDir) {
   db.prepare('INSERT INTO itemTags VALUES (1, 2, 0)').run()
 
   return { db, pdf1, pdf2 }
+}
+
+// 只把 ID 交给新进程，导出必须从磁盘恢复书目信息。
+function coldCitations(ids) {
+  const script = `
+    import assert from 'node:assert/strict'
+    import { readFile } from 'node:fs/promises'
+    import { createApi } from './lib/index.js'
+    import { paperFile } from './lib/store.js'
+    import { CITATION_FORMATS } from './lib/citations.js'
+    const api = createApi()
+    const { items } = await api['library.list']()
+    const results = []
+    for (const id of process.argv.slice(1)) {
+      const meta = JSON.parse(await readFile(paperFile(id, 'meta.json'), 'utf8'))
+      assert.deepEqual(items.find(item => item.id === id), meta)
+      const formats = {}
+      for (const format of CITATION_FORMATS) {
+        const result = await api['citations.export']({ ids: [id], format })
+        assert.equal(result.count, 1)
+        formats[format] = result.text
+      }
+      results.push({ meta, formats })
+    }
+    console.log(JSON.stringify(results))
+  `
+  const env = { ...childEnvironment({}), DSH_PAPER_WORKBENCH_DATA: dataRoot, PYTHONUTF8: '1', PB_FORCE_SYNTH_SAMPLE: '1', PADDLE_OCR_TOKEN: '' }
+  return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script, ...ids], {
+    cwd: new URL('../', import.meta.url), env, encoding: 'utf8', windowsHide: true, timeout: 30000,
+  }))
+}
+
+function checkBibliography(item, cold, expected) {
+  assert.deepEqual(cold.meta, item.meta)
+  const bib = parseBibtex(cold.formats.bibtex)
+  const ris = parseRis(cold.formats.ris)
+  for (const parsed of [bib, ris]) {
+    assert.deepEqual(parsed.warnings, [])
+    assert.equal(parsed.entries.length, 1)
+  }
+  for (const [key, value] of Object.entries(expected)) {
+    assert.equal(item.meta[key], value, '入库 ' + key)
+    assert.equal(bib.entries[0][key], value, 'BibTeX ' + key)
+    assert.equal(ris.entries[0][key], value, 'RIS ' + key)
+  }
 }
 
 async function main() {
@@ -595,6 +643,11 @@ async function main() {
     assert.equal(metaOnly.imported, 1)
     assert.equal(metaOnly.duplicates, 2)
     assert.equal(metaOnly.skipped, 0)
+    const arxivDup = await importBibEntries(store, {
+      text: '@misc{again, title={Renamed preprint}, eprint={2301.00001}}', format: 'bibtex', allowMetadataOnly: true,
+    })
+    assert.equal(arxivDup.duplicates, 1)
+    assert.equal(arxivDup.imported, 0)
 
     const exportedAll = await exportCitations(store, { format: 'bibtex' })
     assert.equal(exportedAll.count, 2)
@@ -756,6 +809,107 @@ async function main() {
     } finally {
       await store.setConfig({ storage: prevCfg && prevCfg.storage ? prevCfg.storage : 'link' }).catch(() => {})
     }
+  })
+
+  await test('纯元数据导入经独立进程冷读，五种导出保留期刊卷期页和书籍出版社', async () => {
+    const api = createApi()
+    const bib = {
+      format: 'bibtex',
+      text: `@article{study, title={Synthetic Journal Study}, author={Smith, Alice}, year={2025},
+        journal={Journal of Synthetic Studies}, volume={42}, number={7}, pages={101--119}, doi={10.5555/open121.journal}}
+        @book{book, title={Synthetic Book Study}, author={Jones, Bob}, year={2025}, publisher={Synthetic Press}, doi={10.5555/open121.book}}`,
+    }
+    const ris = {
+      format: 'ris',
+      text: ['TY  - JOUR', 'TI  - Synthetic RIS Study', 'AU  - Doe, Jane', 'PY  - 2024', 'JF  - RIS Journal',
+        'VL  - 23', 'IS  - 4', 'SP  - 211', 'EP  - 229', 'DO  - 10.5555/open121.ris', 'ER  - '].join('\n'),
+    }
+    const before = await fsp.readFile(store.INDEX_FILE)
+    const dirs = await fsp.readdir(store.PAPERS_DIR)
+    for (const input of [bib, ris]) {
+      const rejected = await api['citations.importBib'](input)
+      assert.equal(rejected.imported, 0)
+      assert.equal(rejected.skipped, input === bib ? 2 : 1)
+      const dry = await api['citations.importBib']({ ...input, dryRun: true, allowMetadataOnly: true })
+      assert.equal(dry.imported, rejected.skipped)
+    }
+    assert.deepEqual(await fsp.readFile(store.INDEX_FILE), before)
+    assert.deepEqual(await fsp.readdir(store.PAPERS_DIR), dirs)
+    const added = await api['citations.importBib']({ ...bib, allowMetadataOnly: true })
+    const other = await api['citations.importBib']({ ...ris, allowMetadataOnly: true })
+    assert.equal(added.imported, 2)
+    assert.equal(other.imported, 1)
+    const retry = await api['citations.importBib']({ ...bib, text: bib.text.replace('42', '99'), allowMetadataOnly: true })
+    assert.equal(retry.imported, 0)
+    assert.equal(retry.duplicates, 2)
+    const [journal, book] = added.items
+    const [risJournal] = other.items
+    const [coldJournal, coldRis, coldBook] = coldCitations([journal.paperId, risJournal.paperId, book.paperId])
+    const journals = [
+      [journal, coldJournal, { journal: 'Journal of Synthetic Studies', volume: '42', number: '7', pages: '101-119' }],
+      [risJournal, coldRis, { journal: 'RIS Journal', volume: '23', number: '4', pages: '211-229' }],
+    ]
+    for (const [item, cold, fields] of journals) {
+      checkBibliography(item, cold, { entryType: 'article', ...fields })
+      const { journal, volume, number, pages } = fields
+      const { gbt7714, apa, ieee } = cold.formats
+      assert.ok(gbt7714.includes(`[J]. ${journal},`) && gbt7714.includes(`${volume}(${number}): ${pages}`))
+      assert.ok(apa.includes(`${journal}, ${volume}(${number}), ${pages}`))
+      assert.ok(ieee.includes(`${journal}, vol. ${volume}, no. ${number}, pp. ${pages}`))
+    }
+    checkBibliography(book, coldBook, { entryType: 'book', publisher: 'Synthetic Press' })
+    const formats = coldBook.formats
+    assert.doesNotMatch(formats.bibtex, /\b(journal|howpublished)\s*=/)
+    assert.doesNotMatch(formats.ris, /^(JO|JF|JA)  -/m)
+    assert.match(formats.gbt7714, /\[M\]\. Synthetic Press/)
+    assert.match(formats.apa, /Synthetic Press\./)
+    assert.match(formats.ieee, /Synthetic Press, 2025/)
+  })
+
+  await test('本地 PDF 导入保留会议书目，独立冷读与相邻页预取区分出版页码和 PDF 页数', async () => {
+    const pdf = await import('../lib/pdf.js')
+    const interpreter = await pdf.findPython()
+    assert.ok(interpreter?.python, '需要 Python 与 PyMuPDF 生成两页 PDF 并验证预取')
+    const src = path.join(tmpRoot, 'conference.pdf')
+    const generate = [
+      'import sys',
+      'try:\n import pymupdf as fitz\nexcept ImportError:\n import fitz',
+      'doc = fitz.open()',
+      'doc.new_page()',
+      'doc.new_page()',
+      'doc.save(sys.argv[1])',
+    ].join('\n')
+    execFileSync(interpreter.python, ['-c', generate, src], { windowsHide: true, env: { ...childEnvironment({}), PYTHONUTF8: '1' } })
+    const original = await fsp.readFile(src)
+    const api = createApi()
+    const added = await api['citations.importBib']({
+      format: 'bibtex',
+      text: `@inproceedings{local, title={Local Proceedings Paper}, year={2025}, booktitle={Sample Proceedings},
+        publisher={Proceedings Press}, volume={3}, number={2}, pages={301--314}, file={PDF:${src.replace(/\\/g, '\\\\').replace(':', '\\:')}:application/pdf}}`,
+    })
+    assert.equal(added.imported, 1)
+    const [item] = added.items
+    const id = item.paperId
+    assert.equal(item.reason, 'pdf')
+    assert.equal(item.meta.pageCount, 2)
+    assert.equal(store.pdfPageCount(item.meta), 2)
+    assert.equal(store.pdfPageCount({ entryType: 'article', pages: '101' }), 0)
+    assert.equal(store.pdfPageCount({ pages: 12 }), 12)
+    assert.equal(store.pdfPageCount({ pages: '12' }), 12)
+    const [cold] = coldCitations([id])
+    checkBibliography(item, cold, {
+      entryType: 'inproceedings', booktitle: 'Sample Proceedings', publisher: 'Proceedings Press', volume: '3', number: '2', pages: '301-314',
+    })
+    // 模拟首次扫描未能读出总页数，随后 PDF 已可正常渲染。
+    const unscanned = await store.updateMeta(id, { pageCount: 0 })
+    assert.equal(unscanned.pages, '301-314')
+    assert.equal(store.pdfPageCount(unscanned), 0)
+    await api.pageImage({ id, page: 1, scale: 1 })
+    const neighbor = path.join(store.PAGES_DIR, id, 'p2@1.png')
+    const deadline = Date.now() + 10000
+    while (Date.now() < deadline && !(await fsp.stat(neighbor).catch(() => null))?.size) await delay(50)
+    assert.ok((await fsp.stat(neighbor)).size > 0)
+    assert.deepEqual(await fsp.readFile(src), original)
   })
 
   console.log(`\nSUMMARY: ${passed} passed, ${skipped} skipped, ${failed} failed`)
