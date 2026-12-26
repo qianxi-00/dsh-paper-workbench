@@ -3129,3 +3129,12 @@
 - 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入。本轮追加至已开放的日更 PR #430。
 
 <!-- loop-v4-open:open-20261226T122034Z result:INCOMPLETE -->
+
+## Open311 · 2026-12-26T20:18:16Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@09e57492ffde7ff713f9ea9a26e6289f57f98f93，tree 3694f34988ba5e79b13591695fc4fbd6cdde8989，CI 51934778571 通过。已读取该提交和 agent/loop-memory@22166dc081366f7d6fb42e1a9cdba737e6597371 的 open-ledger.md 与 LESSONS.md。
+- Leader 入场为 5/10。open-a、open-b 派发前各尝试 5 次，在线守卫均无法确认活动状态。单独查询 worker-list 用时 21.374 秒，worktree ps 用时 14.436 秒，均超过守卫每项 10 秒的时限。两路均未派发，文库状态一致性与检索筛选体验待巡检。
+- 全分页核对 168 个 Issue（65 开放、103 关闭，其中 94 个带 fixed-in-dev，needs-human 0）、161 条 Issue 评论和 9 个开放 PR。复核 #78 七项、#87、#122 → #121、#414 → #413。候选 0，新增 Issue 0，无指纹登记。
+- 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入。本轮追加至已开放的日更 PR #430。
+
+<!-- loop-v4-open:open-20261226T201816Z result:INCOMPLETE -->
