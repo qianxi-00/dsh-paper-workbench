@@ -3111,3 +3111,12 @@
 - 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入 dev，下一次日更最早为 2026-12-26T10:27:00Z。
 
 <!-- loop-v4-open:open-20261226T064507Z result:INCOMPLETE -->
+
+## Open306 · 2026-12-26T10:19:20Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@1dd82136cda94b1efa6a85b8c319214c6da193ef，tree e6977dd30fabbe986acfe748b5b8754ba955e8a5，CI 51906903225 通过。已读取该提交与 agent/loop-memory@d6346190ff35feb61c04b69512d1908e42f80f67 的 open-ledger.md 和 LESSONS.md。
+- Leader 入场为 7/10。确认两个初始化终端空闲并关闭后，在线守卫恢复到 7/10。open-a 预留时为 8/10，open-b 申请时已达 10/10。释放 open-a 预留后复核仍为 10/10，两路均顺延，本轮未执行功能巡检。
+- 全分页核对 168 个 Issue（65 开放、103 关闭，含 94 个已关闭且带 fixed-in-dev，needs-human 0）、178 条评论及入场时的 9 个开放 PR。复核 #78 七项、#87、#122 → #121 和 #414 → #413。无候选指纹，新增 Issue 0。
+- 上次日更 #420 于 2026-12-25T10:27:00Z 合入。本次汇总 Open297、298、299、300、302、304、306 的顺延范围。期间 #429 已合入 dev，开放 PR 减至 8 个。
+
+<!-- loop-v4-open:open-20261226T101920Z result:INCOMPLETE -->
