@@ -102,6 +102,68 @@ if (!phase) {
   async function terminal(id, status = 'done') {
     return until(async () => { const job = (await api['translate.status']({ id })).job; return job?.status === status && job })
   }
+  async function checkSelection(mode, count) {
+    const id = 'selection-' + mode
+    const multi = mode === 'multi'
+    const paragraphs = Array.from({ length: count }, (_, order) => ({
+      id: 'p' + order, hash: digest(id + '-' + order).slice(0, 16), order, kind: 'body', page: 1,
+      section: multi && order >= 201 ? 's2' : 's1', text: 'Synthetic research paragraph number ' + order,
+    }))
+    const keys = paragraphs.map(p => p.hash)
+    const sectionIds = multi ? ['s1', 's2'] : ['s1']
+    const request = { id, concurrency: 3 }
+    if (mode === 'keys') request.keys = keys
+    else if (mode !== 'all') request.sectionIds = sectionIds
+    const partial = mode === 'tail-error'
+    const streams = entry.createStreams()
+    const frames = []
+    calls = []
+    if (phase === 'warm') {
+      await store.addPaper({ id, title: id })
+      const sections = sectionIds.map(id => ({ id, title: 'Section ' + id }))
+      await store.writeDoc(id, { version: 1, pdf: {}, sections, paragraphs })
+      if (partial) {
+        await store.mergeTrans(id, { entries: Object.fromEntries(paragraphs.slice(0, -1).map(p => [p.hash, { zh: '译文-' + p.id }])) })
+        boundary = async () => { throw new Error('Synthetic unavailable tail') }
+      }
+      try {
+        if (multi || partial) {
+          for await (const frame of streams.translate({ ...request, persistent: true })) frames.push(frame)
+        } else {
+          await api['translate.start'](request)
+          await terminal(id)
+        }
+      } finally { boundary = async () => {} }
+      const dispatched = partial ? [...new Set(calls.flat())] : calls.flat()
+      assert.deepEqual(dispatched, (partial ? paragraphs.slice(-1) : paragraphs).map(p => p.id), 'model coverage')
+    }
+    if (!frames.length) for await (const frame of streams.translateFollow({ id })) frames.push(frame)
+    const verify = async incomplete => {
+      const job = (await api['translate.status']({ id })).job
+      const disk = await store.readJson(store.paperFile(id, 'translate.job.json'))
+      const expected = incomplete ? paragraphs.slice(0, -1) : paragraphs
+      assert.equal(frames.at(-1).event, incomplete ? 'error' : 'done')
+      assert.equal(frames.at(-1).data.ok, !incomplete)
+      for (const state of [job, disk, frames.at(-1).data]) {
+        assert.equal(state.status, incomplete ? 'error' : 'done')
+        assert.equal(state.total, count)
+        assert.equal(state.completed, expected.length)
+        assert.equal(Boolean(state.partial), incomplete)
+        assert.deepEqual(state.remainingKeys || [], incomplete ? keys.slice(-1) : [])
+      }
+      const { entries } = await store.readTrans(id)
+      assert.equal(Object.keys(entries).length, expected.length)
+      for (const p of expected) assert.equal(entries[p.hash]?.zh, '译文-' + p.id)
+    }
+    await verify(partial)
+    if (phase === 'cold' && (partial || mode === 'section-401')) {
+      frames.length = 0
+      await api['translate.start'](request)
+      for await (const frame of streams.translateFollow({ id })) frames.push(frame)
+      assert.deepEqual(calls.flat(), partial ? ['p400'] : [], 'ordinary restart requests only the missing tail')
+      await verify(false)
+    }
+  }
   async function moved(c, removed, status) {
     assert.equal(await exists(store.paperDir(c.id)), false, 'successful move must leave no recreated directory')
     assert.deepEqual(await signature(removed.trashed), c.signature)
@@ -301,7 +363,11 @@ if (!phase) {
       passed++
     } else if (phase === 'recover') await check('cold running becomes paused, move/restore/resume preserves scope', async () => {
       const c = JSON.parse(await fs.readFile(manifest, 'utf8'))
-      assert.equal((await api['translate.status']({ id: c.id })).job.status, 'paused')
+      const interrupted = (await api['translate.status']({ id: c.id })).job
+      assert.equal(interrupted.status, 'paused')
+      assert.equal(interrupted.total, 1)
+      assert.equal(interrupted.partial, true)
+      assert.deepEqual(interrupted.remainingKeys, [c.keys[1]])
       await moved(c, await idleRemove(c.id), 'paused')
       await restored(c)
       await api['translate.resume']({ id: c.id })
@@ -310,6 +376,10 @@ if (!phase) {
       assert.deepEqual(Object.keys((await store.readTrans(c.id)).entries), [c.keys[1]])
       await moved(c, await idleRemove(c.id), 'done')
     })
+    if (phase === 'warm' || phase === 'cold') {
+      for (const count of [399, 400, 401]) await check('section-' + count, () => checkSelection('section-' + count, count))
+      for (const mode of ['all', 'keys', 'multi', 'tail-error']) await check('selection ' + mode, () => checkSelection(mode, 401))
+    }
   } finally { await store.closeDb() }
   console.log(JSON.stringify({ engine, phase, pid: process.pid, passed, failed }))
   process.exit(failed ? 1 : 0)

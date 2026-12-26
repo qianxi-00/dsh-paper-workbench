@@ -657,6 +657,14 @@ async function main() {
     eq(end.data.truncated, true)
     eq(end.data.done, 400)
     eq(llm.calls.length, Math.ceil(400 / 6))
+    eq(end.data.total, 401)
+    eq(end.data.partial, true)
+    eq(end.data.ok, false)
+    eq(end.data.remainingKeys, [paragraphs[400].hash])
+    const retry = await collect(ai.createAi({ store, ...fakeServices(llm) }).translate({ id: 'tr9', sectionIds: [section.id] }))
+    eq(retry.at(-1).data.ok, true)
+    eq(llm.calls.length, Math.ceil(400 / 6) + 1)
+    ok((await store.readTrans('tr9')).entries[paragraphs[400].hash]?.zh, '重试必须翻译未命中的尾段')
   })
 
   await check('finish{kind:aborted} → end{aborted:true}，不写译文', async () => {

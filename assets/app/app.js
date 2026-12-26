@@ -1659,7 +1659,7 @@ function translateHandlers(job) {
       state.translateError = String((data && data.message) || '翻译失败')
       if (data && data.fatal) {
         state.translateBusy = false
-        state.translateJob = { ...(state.translateJob || {}), status: 'error', error: state.translateError }
+        state.translateJob = { ...(state.translateJob || {}), ...data, status: 'error', error: state.translateError }
       }
       schedulePaintTranslateChrome()
     },
@@ -1937,7 +1937,7 @@ function progressText() {
   const cc = Number((tj && tj.concurrency) || (state.aiConfig && state.aiConfig.concurrency) || 1)
   const ccTag = cc > 1 ? ' · ' + cc + ' 并发' : ''
   if (tj && Number(tj.total) > 0) {
-    const doneCount = Math.min(Math.max(Number(tj.completed) || 0, job ? job.done.size : 0), Number(tj.total))
+    const doneCount = tj.partial ? tj.completed : Math.min(Math.max(Number(tj.completed) || 0, job ? job.done.size : 0), Number(tj.total))
     const suffix =
       tj.status === 'running'
         ? ccTag
@@ -11905,6 +11905,8 @@ async function switchConversation(id) {
     await rpc('conv.active', { id })
   } catch (error) {
     toast('切换对话失败：' + error.message)
+    render()
+    return
   }
   switchConversationStream(id)
   render()
@@ -12390,6 +12392,9 @@ function renderSessionChat(aside) {
 /** 能重试的失败段落：任务记录的失败项 + 停在 error 的段落（整篇失败时 job.failed 可能是空的）。 */
 function failedSegmentKeys() {
   const keys = new Set(state.job && state.job.failed ? state.job.failed : [])
+  if (state.translateJob?.status === 'error') {
+    for (const key of state.translateJob.remainingKeys || []) keys.add(key)
+  }
   for (const [key, item] of state.streams) {
     if (item && item.status === 'error' && !state.trans[key]) keys.add(key)
   }
