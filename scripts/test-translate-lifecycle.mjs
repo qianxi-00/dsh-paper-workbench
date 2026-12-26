@@ -102,6 +102,14 @@ if (!phase) {
   async function terminal(id, status = 'done') {
     return until(async () => { const job = (await api['translate.status']({ id })).job; return job?.status === status && job })
   }
+  async function verifyLog(id, status, completed, total, remainingKeys = []) {
+    const { events } = await api['logs.list']({ id })
+    const { extra } = events.at(-1)
+    assert.equal(extra.status, status)
+    assert.deepEqual([extra.done, extra.completed, extra.total], [completed, completed, total])
+    assert.deepEqual(extra.remainingKeys || [], remainingKeys)
+    assert.equal(Boolean(extra.partial), remainingKeys.length > 0)
+  }
   async function checkSelection(mode, count) {
     const id = 'selection-' + mode
     const multi = mode === 'multi'
@@ -122,6 +130,25 @@ if (!phase) {
       await store.addPaper({ id, title: id })
       const sections = sectionIds.map(id => ({ id, title: 'Section ' + id }))
       await store.writeDoc(id, { version: 1, pdf: {}, sections, paragraphs })
+    }
+    if (mode === 'ordinary') {
+      if (phase === 'cold') await verifyLog(id, 'partial', 400, count, keys.slice(400))
+      for await (const frame of streams.translate(request)) frames.push(frame)
+      const expected = phase === 'warm' ? 400 : count
+      const remaining = keys.slice(expected)
+      assert.deepEqual(calls.flat(), paragraphs.slice(phase === 'warm' ? 0 : 400, expected).map(p => p.id))
+      const end = frames.at(-1)
+      assert.equal(end.event, 'end')
+      assert.deepEqual([end.data.ok, end.data.done, end.data.completed, end.data.total], [!remaining.length, expected, expected, count])
+      assert.deepEqual(end.data.remainingKeys || [], remaining)
+      assert.equal(Boolean(end.data.truncated), remaining.length > 0)
+      assert.equal(frames.filter(frame => frame.event === 'done').length, 400, 'bounded replay')
+      assert.equal(frames.findLast(frame => frame.event === 'progress').data.completed, expected)
+      assert.equal(Object.keys((await store.readTrans(id)).entries).length, expected)
+      await verifyLog(id, remaining.length ? 'partial' : 'ok', expected, count, remaining)
+      return
+    }
+    if (phase === 'warm') {
       if (partial) {
         await store.mergeTrans(id, { entries: Object.fromEntries(paragraphs.slice(0, -1).map(p => [p.hash, { zh: '译文-' + p.id }])) })
         boundary = async () => { throw new Error('Synthetic unavailable tail') }
@@ -154,6 +181,7 @@ if (!phase) {
       const { entries } = await store.readTrans(id)
       assert.equal(Object.keys(entries).length, expected.length)
       for (const p of expected) assert.equal(entries[p.hash]?.zh, '译文-' + p.id)
+      await verifyLog(id, incomplete ? 'failed' : 'ok', expected.length, count, incomplete ? keys.slice(-1) : [])
     }
     await verify(partial)
     if (phase === 'cold' && (partial || mode === 'section-401')) {
@@ -260,6 +288,7 @@ if (!phase) {
         assert.equal((await api['translate.pause']({ jobId: c.jobId })).job.status, 'paused')
         assert.equal(aborts, 1)
         boundary = async () => {}
+        await verifyLog(c.id, 'cancelled', 0, 1, [c.keys[1]])
         await moved(c, await idleRemove(c.id), 'paused')
         await restored(c)
         calls = []
@@ -378,7 +407,7 @@ if (!phase) {
     })
     if (phase === 'warm' || phase === 'cold') {
       for (const count of [399, 400, 401]) await check('section-' + count, () => checkSelection('section-' + count, count))
-      for (const mode of ['all', 'keys', 'multi', 'tail-error']) await check('selection ' + mode, () => checkSelection(mode, 401))
+      for (const mode of ['all', 'keys', 'multi', 'tail-error', 'ordinary']) await check('selection ' + mode, () => checkSelection(mode, 401))
     }
   } finally { await store.closeDb() }
   console.log(JSON.stringify({ engine, phase, pid: process.pid, passed, failed }))

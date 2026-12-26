@@ -1545,16 +1545,20 @@ function translateHandlers(job) {
     schedulePaintTranslation(key)
     schedulePaintTranslateChrome()
   }
-  const applyTerminalEnd = (data) => {
+  const applyTerminalEnd = (data = {}) => {
     flushScheduledPaints()
     state.translateBusy = false
     const pid = state.current?.meta?.id || state.translateJob?.paperId || ''
     if (state.translateJob) {
-      const nextStatus = data && data.aborted ? 'paused' : data && data.ok === false ? 'error' : 'done'
+      const nextStatus = data.aborted ? 'paused' : data.partial || data.ok === false ? 'error' : 'done'
+      const total = data.total ?? state.translateJob.total
       state.translateJob = {
         ...state.translateJob,
+        ...data,
         status: nextStatus,
-        ...(nextStatus === 'done' && Number(state.translateJob.total) > 0 ? { completed: Number(state.translateJob.total) } : {}),
+        completed: data.completed ?? data.done ?? (nextStatus === 'done' ? total : state.translateJob.completed),
+        partial: Boolean(data.partial),
+        remainingKeys: data.remainingKeys || [],
       }
     }
     if (pid && state.health && Array.isArray(state.health.activeTranslations)) {
@@ -1570,7 +1574,10 @@ function translateHandlers(job) {
         6000,
       )
     }
-    if (data && data.ok === false) {
+    if (data.partial && !data.aborted) {
+      state.translateError = progressText() + '，可重试'
+      paintTranslateChrome()
+    } else if (data.ok === false && !data.aborted) {
       state.translateError =
         job.mode === 'titles'
           ? '目录翻译没有全部成功，失败的标题可以点「重试」'
@@ -1640,7 +1647,7 @@ function translateHandlers(job) {
         applyDoneKey(data)
         return
       }
-      applyTerminalEnd({ ...(data || {}), ok: true })
+      applyTerminalEnd(data || {})
     },
     skipped(data) {
       if (!live()) return
@@ -1665,7 +1672,7 @@ function translateHandlers(job) {
     },
     end(data) {
       if (!live()) return
-      applyTerminalEnd(data)
+      applyTerminalEnd(data || {})
     },
   }
 }
@@ -1938,14 +1945,11 @@ function progressText() {
   const ccTag = cc > 1 ? ' · ' + cc + ' 并发' : ''
   if (tj && Number(tj.total) > 0) {
     const doneCount = tj.partial ? tj.completed : Math.min(Math.max(Number(tj.completed) || 0, job ? job.done.size : 0), Number(tj.total))
-    const suffix =
-      tj.status === 'running'
-        ? ccTag
-        : tj.status === 'paused'
-          ? '（已暂停）'
-          : tj.status === 'error'
-            ? '（有失败）'
-            : '（已完成）'
+    let suffix = '（已完成）'
+    if (tj.status === 'running') suffix = ccTag
+    else if (tj.status === 'paused') suffix = '（已暂停）'
+    else if (tj.partial) suffix = '（部分完成）'
+    else if (tj.status === 'error') suffix = '（有失败）'
     return '翻译 ' + doneCount + '/' + tj.total + ' 段' + suffix
   }
   if (!job) return state.translateBusy ? '翻译中…' + ccTag : ''
@@ -11431,7 +11435,7 @@ async function loadLogs(silent = false) {
     const value = await rpc('logs.list', { id, after: 0, limit: 300 })
     if (seq !== state.openSeq || !state.current || state.current.meta.id !== id) return
     const events = Array.isArray(value.events) ? value.events : []
-    const changed = events.length !== state.logs.events.length
+    const changed = events.length !== state.logs.events.length || value.lastSeq !== state.logs.lastSeq
     state.logs.events = events
     state.logs.lastSeq = value.lastSeq || 0
     if (changed && !silent) render()
@@ -11456,6 +11460,14 @@ async function clearLogs() {
   await rpc('logs.clear', { id: state.current.meta.id }).catch((error) => toast(error.message))
   state.logs.events = []
   render()
+}
+
+function logMessage(event) {
+  const message = event.message || ''
+  const keys = event.extra?.remainingKeys
+  if (!Array.isArray(keys) || !keys.length) return message
+  if (keys.length <= 3) return message + ' · 未完成：' + keys.join('、')
+  return h('details', {}, h('summary', {}, message + ' · 未完成 ' + keys.length + ' 段'), keys.join('、'))
 }
 
 function renderLogDrawer() {
@@ -11483,7 +11495,7 @@ function renderLogDrawer() {
               { class: 'log-item ' + (event.level || 'info') },
               h('span', { class: 'log-time' }, String(event.at || '').replace('T', ' ').slice(11, 19)),
               h('span', { class: 'log-kind' }, event.kind || 'log'),
-              h('span', { class: 'log-msg' }, event.message || ''),
+              h('div', { class: 'log-msg' }, logMessage(event)),
             ),
           ),
     ),
