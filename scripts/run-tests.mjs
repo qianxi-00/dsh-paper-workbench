@@ -57,6 +57,7 @@ export const SUITES = {
     { id: 'scripts/test-settings-topics.mjs', runtime: 'node', args: ['scripts/test-settings-topics.mjs'] },
     { id: 'scripts/test-host-auth.mjs', runtime: 'node', args: ['scripts/test-host-auth.mjs'] },
     { id: 'scripts/test-ocr-cancel.mjs', runtime: 'node', args: ['scripts/test-ocr-cancel.mjs'] },
+    { id: 'scripts/test-layout-cancel.mjs', runtime: 'node', args: ['scripts/test-layout-cancel.mjs'] },
     { id: 'scripts/test-obsidian.mjs', runtime: 'node', args: ['scripts/test-obsidian.mjs'] },
     { id: 'scripts/test-store.mjs', runtime: 'node', args: ['scripts/test-store.mjs'] },
     { id: 'scripts/test-loop-release.mjs', runtime: 'node', args: ['scripts/test-loop-release.mjs'] },

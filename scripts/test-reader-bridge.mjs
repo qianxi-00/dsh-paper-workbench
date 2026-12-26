@@ -76,6 +76,7 @@ class Element {
   contains(node) { return node === this || this.children.some(child => child.contains(node)) }
   scrollIntoView() { this.scrolled = true }
   focus() {}
+  setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end }
   getBoundingClientRect() { return { left: 30, top: 80 } }
 }
 
@@ -524,6 +525,201 @@ await check('normal chapter and original-page bookmarks retain their navigation'
   assert.ok(p.document.querySelector('.page-wrap[data-page="6"]'))
 })
 
+for (const tab of ['compare', 'page']) {
+  for (const activation of ['click', 'Enter', ' ']) {
+    for (const [from, target] of [[doc.sections[0], doc.sections[1]], [doc.sections[1], doc.sections[0]]]) {
+      await check(tab + ' outline ' + from.id + ' to ' + target.id + ' via ' + JSON.stringify(activation) + ' keeps chapter context', async () => {
+        const f = await fixture()
+        try {
+          await f.open()
+          await f.receive({ type: 'native-state', available: true, open: true, conversationId: 'c-one' })
+          const paragraph = doc.paragraphs.find(item => item.section === from.id)
+          await f.receive({ type: 'reader-navigate', paperId: paper.id, page: from.page, sectionId: from.id, blockId: paragraph.blockId, revision: doc.revision })
+          if (tab === 'page') { await f.button('原文页').emit('click'); await f.settle() }
+          assert.equal(f.api.state.sectionId, from.id)
+          assert.equal(f.api.state.native.blockId, paragraph.blockId, 'start with a paragraph anchor in the previous chapter')
+          const item = id => f.document.querySelectorAll('.outline-item').find(node => node.getAttribute('data-section') === id)
+          const root = f.document.querySelector('.compare-scroll')
+          if (tab === 'compare') {
+            root.scrollTop = from.page * 100
+            root.scrollHeight = 600
+            const heading = f.document.getElementById('sec-' + target.id)
+            f.window.getComputedStyle = () => ({ scrollMarginTop: '14px' })
+            heading.getBoundingClientRect = () => ({ top: root.getBoundingClientRect().top + 14 + target.page * 100 - root.scrollTop })
+          }
+          await item(target.id).querySelector('.outline-jump').emit(activation === 'click' ? 'click' : 'keydown', { key: activation })
+          await f.settle()
+          if (tab === 'compare') {
+            const observer = f.observers.findLast(item => item.options?.root === root)
+            const heading = observer.nodes.find(node => node.getAttribute('data-section') === from.id)
+            assert.ok(heading)
+            const crossing = { target: heading, isIntersecting: true, boundingClientRect: { top: 120 } }
+            // A stale scrollend at the pre-jump position cannot settle the new jump.
+            await root.emit('scrollend')
+            observer.callback([crossing])
+            assert.equal(f.api.state.sectionId, target.id, 'a stale scrollend cannot reclaim the jump')
+            // The previous scroll can also finish after the first frame of this jump.
+            root.scrollTop = from.page * 100 + (target.page - from.page)
+            await root.emit('scroll')
+            await root.emit('scrollend')
+            // The departing heading crosses the reading band before the target settles above it.
+            root.scrollTop = 200
+            await root.emit('scroll')
+            observer.callback([crossing])
+            assert.equal(f.api.state.sectionId, target.id, 'a passing heading cannot reclaim the jump')
+            await f.flushSave() // the 400ms window can end mid-animation
+            root.scrollTop = target.page * 100
+            await root.emit('scroll')
+            await root.emit('scrollend')
+            observer.callback([crossing]) // queued delivery at the final position
+            assert.equal(f.session().scrollTop, root.scrollTop)
+            assert.equal(f.requests.findLast(request => request.url.endsWith('/ui.set')).args.state.scrollTop, root.scrollTop)
+          }
+          assert.equal(f.api.state.tab, tab)
+          assert.equal(f.api.state.page, target.page)
+          assert.equal(f.api.state.sectionId, target.id)
+          assert.equal(f.api.state.native.blockId, '', 'chapter navigation clears the previous paragraph anchor')
+          assert.deepEqual(f.document.querySelectorAll('.outline-item.active').map(node => node.getAttribute('data-section')), [target.id])
+          if (tab === 'page') {
+            assert.ok(f.document.querySelector('.page-wrap[data-page="' + target.page + '"]'))
+            assert.deepEqual(f.requests.filter(request => request.url.endsWith('/pdf.text')).at(-1).args.pages, [target.page])
+          } else assert.equal(f.document.getElementById('sec-' + target.id).scrolled, true)
+          const location = f.messages.findLast(message => message.data.type === 'reader-state').data.paper
+          assert.equal(location.page, target.page)
+          assert.equal(location.sectionId, target.id)
+          assert.equal(location.blockId, undefined)
+          await f.flushSave()
+          const saved = f.requests.findLast(request => request.url.endsWith('/ui.set')).args.state
+          for (const snapshot of [f.session(), saved]) {
+            assert.equal(snapshot.page, target.page)
+            assert.equal(snapshot.sectionId, target.id)
+            assert.equal(snapshot.tab, tab)
+            if (tab === 'compare') assert.equal(snapshot.scrollTop, target.page * 100)
+          }
+          await f.button('讲解本节').emit('click')
+          const question = f.messages.findLast(message => message.data.type === 'paper-ask').data
+          assert.equal(question.sectionId, target.id)
+          assert.equal(question.page, target.page)
+          assert.ok(question.text.includes('《' + target.title + '》'))
+          assert.equal(question.scope, 'section')
+          assert.equal(question.blockId, null)
+          // An inline question has its own explicit target and must not navigate.
+          await item(from.id).querySelector('button[title="让对话讲解本节"]').emit('click')
+          const inline = f.messages.findLast(message => message.data.type === 'paper-ask').data
+          assert.equal(inline.sectionId, from.id)
+          assert.equal(inline.page, from.page)
+          assert.ok(inline.text.includes('《' + from.title + '》'))
+          assert.equal(f.api.state.sectionId, target.id)
+          assert.equal(f.api.state.page, target.page)
+        } finally { f.dispose() }
+      })
+    }
+  }
+}
+
+await check('a chapter below the last possible alignment still settles at the scroll boundary', async () => {
+  const f = await fixture()
+  try {
+    await f.open()
+    const root = f.document.querySelector('.compare-scroll')
+    root.scrollHeight = 600
+    root.clientHeight = 200
+    const target = f.document.getElementById('sec-s2')
+    target.getBoundingClientRect = () => ({ top: root.getBoundingClientRect().top + 500 - root.scrollTop })
+    await f.document.querySelector('.outline-item[data-section="s2"] .outline-jump').emit('click')
+    root.scrollTop = 400
+    await root.emit('scroll')
+    await root.emit('scrollend')
+    assert.equal(f.session().scrollTop, 400)
+    assert.equal(f.session().sectionId, 's2')
+    root.scrollTop = 180
+    await root.emit('scroll')
+    const observer = f.observers.findLast(item => item.options?.root === root)
+    observer.callback([{ target: f.document.getElementById('sec-s1'), isIntersecting: true, boundingClientRect: { top: 120 } }])
+    assert.equal(f.api.state.sectionId, 's1')
+  } finally { f.dispose() }
+})
+
+for (const phase of ['frame', 'timer']) {
+  await check('a reverse outline jump supersedes the pending compare anchor ' + phase, async () => {
+    const f = await fixture()
+    try {
+      await f.open()
+      const frames = []
+      f.context.requestAnimationFrame = callback => frames.push(callback)
+      f.document.querySelector('.compare-scroll').scrollTop = 300
+      await f.receive({ type: 'reader-navigate', paperId: paper.id, page: 3, sectionId: 's2', blockId: 'b-two', revision: doc.revision })
+      const root = f.document.querySelector('.compare-scroll')
+      const anchor = root.querySelector('[data-key]')
+      anchor.getBoundingClientRect = () => ({ top: root.getBoundingClientRect().top + 300 - root.scrollTop })
+      assert.equal(root.scrollTop, 300)
+      assert.ok(frames.length)
+      if (phase === 'timer') {
+        frames.shift()()
+        frames.shift()()
+        assert.ok([...f.timers.values()].some(timer => timer.ms === 160))
+      }
+      await f.document.querySelector('.outline-item[data-section="s1"] .outline-jump').emit('keydown', { key: 'Enter' })
+      root.scrollTop = 100
+      await root.emit('scroll')
+      for (const callback of frames.splice(0)) callback()
+      for (const timer of f.timers.values()) if (timer.ms === 160) timer.fn()
+      await root.emit('scrollend')
+      await f.flushSave()
+      assert.equal(root.scrollTop, 100, 'the old paragraph must not pull the viewport back to Methods')
+      assert.equal(f.api.state.compareScrollTop, 100)
+      const saved = f.requests.findLast(request => request.url.endsWith('/ui.set')).args.state
+      for (const snapshot of [f.session(), saved]) {
+        assert.deepEqual([snapshot.sectionId, snapshot.page, snapshot.scrollTop], ['s1', 1, 100])
+      }
+    } finally { f.dispose() }
+  })
+}
+
+for (const takeover of ['scrollend', 'wheel', 'pointerdown', 'touchstart', 'keydown']) {
+  await check('compare observer follows the reader after ' + takeover + ' and discards old paper callbacks', async () => {
+    const f = await fixture()
+    try {
+      await f.open()
+      const root = f.document.querySelector('.compare-scroll')
+      const observer = f.observers.findLast(item => item.options?.root === root)
+      const enter = id => observer.callback([{
+        target: observer.nodes.find(node => node.getAttribute('data-section') === id),
+        isIntersecting: true, boundingClientRect: { top: 120 },
+      }])
+      const jump = id => f.document.querySelector('.outline-item[data-section="' + id + '"] .outline-jump').emit('click')
+      root.scrollHeight = 900
+      await jump('s2')
+      await jump('s1')
+      enter('s2')
+      assert.equal(f.api.state.sectionId, 's1', 'the latest jump owns the transition')
+      // The second jump is already at its destination. User input can take over without a scrollend.
+      await f.flushSave()
+      const landing = f.requests.findLast(request => request.url.endsWith('/ui.set')).args.state
+      for (const snapshot of [f.session(), landing]) {
+        assert.deepEqual([snapshot.sectionId, snapshot.page, snapshot.scrollTop], ['s1', 1, 0])
+      }
+      await root.emit(takeover, { key: 'PageDown' })
+      root.scrollTop = 540
+      await root.emit('scroll')
+      enter('s2')
+      await f.flushSave()
+      assert.equal(f.document.querySelector('.compare-scroll'), root)
+      assert.equal(f.document.querySelector('.outline-item.active').getAttribute('data-section'), 's2')
+      const reader = f.messages.findLast(message => message.data.type === 'reader-state').data.paper
+      const saved = f.requests.findLast(request => request.url.endsWith('/ui.set')).args.state
+      for (const snapshot of [f.api.state, reader, f.session(), saved]) {
+        assert.equal(snapshot.sectionId, 's2')
+        assert.equal(snapshot.page, 3)
+      }
+      await f.open(other.id)
+      const previous = f.api.state.sectionId
+      enter(previous === 's2' ? 's1' : 's2')
+      assert.equal(f.api.state.sectionId, previous, 'a disconnected observer cannot navigate the next paper')
+    } finally { f.dispose() }
+  })
+}
+
 await check('native boot emits reader state without mounting or loading legacy conversations', async () => {
   const f = await fixture()
   assert.equal(f.document.querySelector('.chat'), null)
@@ -665,6 +861,25 @@ await check('library comparison keeps both selected papers without requiring one
 })
 
 const response = value => ({ ok: true, json: async () => ({ ok: true, value }) })
+
+await check('版面已开始发布时取消保留忙态，继续轮询至完成', async () => {
+  let state = 'running'
+  const f = await fixture(undefined, async url => {
+    if (url.endsWith('/layout.status')) return response({ job: { state, pages: 2, totalPages: 2 } })
+    if (url.endsWith('/layout.cancel')) return response({ ok: false, cancelled: false, publishing: true })
+  })
+  await f.open()
+  await f.document.getElementById('layout-run').emit('click')
+  await f.settle()
+  assert.equal(f.api.state.layoutBusy, true)
+  assert.match(f.toast.textContent, /正在保存版面/)
+  state = 'done'
+  const poll = [...f.timers.values()].find(timer => timer.ms === 2000)
+  await poll.fn()
+  assert.equal(f.api.state.layoutBusy, false)
+  assert.equal(f.api.state.layoutJob.state, 'done')
+})
+
 const third = { ...paper, id: 'paper-c', title: 'Paper C', topics: ['Other group'] }
 for (const { action, picked, expected } of [
   { action: 'remove last selection', picked: [paper], expected: [] },
@@ -2847,6 +3062,8 @@ try {
   await checkExportDelivery(check, fixture)
   const { checkSettingsReadAndStudyDraft } = await import('./fixtures/settings-read-and-study-draft.mjs')
   await checkSettingsReadAndStudyDraft(check, fixture, store, annotationApi)
+  const { checkLibraryRefresh } = await import('./fixtures/library-refresh.mjs')
+  await checkLibraryRefresh(check, fixture, store, annotationApi, response)
 } finally {
   closeDb()
   const relative = path.relative(os.tmpdir(), dataRoot)

@@ -40,6 +40,7 @@ const COLLAPSE_THRESHOLD = 120
 const state = {
   papers: [],
   topics: [],
+  librarySeq: 0,
   filter: '',
   picked: new Set(),
   categoryEditor: null,
@@ -88,6 +89,7 @@ const state = {
   aiConfig: null,
   sectionId: null,
   sectionObserver: null,
+  sectionJump: null,
   streams: new Map(), // 翻译中的 key -> { status: pending|streaming|error, text, message }
   job: null, // { mode, keysBySection, totalParagraphs, totalSections, done:Set, failed:Set }
   translateAbort: null,
@@ -1125,12 +1127,15 @@ function pickSession(local, remote) {
 function saveSessionSoon(extra = {}) {
   sessionSavePreferences ||= hasSessionPreferences(extra)
   if (sessionSaveTimer) return
-  sessionSaveTimer = setTimeout(() => {
-    sessionSaveTimer = 0
-    const preferences = sessionSavePreferences
-    sessionSavePreferences = false
-    saveSession({}, { preferences })
-  }, 400)
+  sessionSaveTimer = setTimeout(flushSessionSave, 400)
+}
+
+function flushSessionSave() {
+  clearTimeout(sessionSaveTimer)
+  sessionSaveTimer = 0
+  const preferences = sessionSavePreferences
+  sessionSavePreferences = false
+  saveSession({}, { preferences })
 }
 
 function loadAiState() {
@@ -2369,9 +2374,21 @@ function aiReadyHint() {
 
 // ---------------------------------------------------------------- 数据加载
 
+// 保存与刷新是两次独立请求。先保留已提交的字段，刷新失败也不能撤回分类或阅读状态。
+async function updateLibraryPaper(id, patch) {
+  const result = await rpc('library.update', { id, patch })
+  if (result?.meta?.id !== id) return
+  const meta = result.meta
+  const changes = Object.fromEntries(Object.keys(patch).map(key => [key, meta[key]]))
+  state.papers = state.papers.map(paper => paper.id === id ? { ...paper, ...changes } : paper)
+  if (state.current?.meta.id === id) state.current.meta = { ...state.current.meta, ...changes }
+}
+
 async function loadLibrary() {
+  const seq = ++state.librarySeq
   try {
     const value = await rpc('library.list')
+    if (seq !== state.librarySeq) return
     state.papers = value.items || []
     state.topics = value.topics || []
     // 按完整文库校准选择，保留搜索和折叠分组隐藏的论文。
@@ -2386,6 +2403,13 @@ async function loadLibrary() {
       if (fresh) state.current.meta = fresh
     }
   } catch (error) {
+    if (seq !== state.librarySeq) return
+    // 仅刷新失败时从保留的文库重建分类建议，避免继续推荐已移空的分组。
+    const counts = new Map()
+    for (const paper of state.papers) {
+      for (const topic of paper.topics || []) counts.set(topic, (counts.get(topic) || 0) + 1)
+    }
+    state.topics = [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count)
     toast('读取文献库失败：' + error.message)
   }
 }
@@ -2528,7 +2552,7 @@ async function openPaper(id, options = {}) {
       })
       .catch(() => {})
     if (value.meta.status === 'unread') {
-      await rpc('library.update', { id, patch: { status: 'reading' } }).catch(() => {})
+      await updateLibraryPaper(id, { status: 'reading' }).catch(() => {})
       if (seq !== state.openSeq) return
       await loadLibrary()
       if (seq !== state.openSeq) return
@@ -2790,6 +2814,7 @@ async function runOcr() {
 let deferredRender = false
 let deferredSince = 0
 let deferredTimer = 0
+let cancelCompareRestore = null
 const RENDER_DEFER_MAX_MS = 1200
 // 选区一直不消失时最多拖这么久也要补绘一次：否则搜索框 / 弹层会被选区卡住永不出现
 const RENDER_DEFER_FALLBACK_MS = 600
@@ -2897,6 +2922,7 @@ function render(force = false) {
   // 重绘会换掉输入框节点：正在对话里打字时把焦点与光标还回去
   const focusChat = !!(document.activeElement && document.activeElement.id === 'chat-input')
   pendingScrollReset = false
+  cancelCompareRestore?.()
   app.replaceChildren(renderShell())
   if (focusChat) {
     const input = document.getElementById('chat-input')
@@ -2927,11 +2953,13 @@ function render(force = false) {
           let settleTimer = 0
           const cancelRestore = () => {
             restoringAnchor = false
+            if (cancelCompareRestore === cancelRestore) cancelCompareRestore = null
             if (settleTimer) {
               clearTimeout(settleTimer)
               settleTimer = 0
             }
           }
+          cancelCompareRestore = cancelRestore
           // 用户主动滚轮/拖拽/按键时立刻交还滚动控制权
           for (const evName of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
             scroller.addEventListener(evName, cancelRestore, { passive: true, once: true })
@@ -2952,7 +2980,7 @@ function render(force = false) {
                 if (restoringAnchor && state.openSeq === seqAtRestore && state.tab === 'compare' && scroller.isConnected !== false) {
                   alignCompareAnchor(scroller, previousAnchor)
                 }
-                restoringAnchor = false
+                cancelRestore()
               }, 160)
               return
             }
@@ -3264,7 +3292,7 @@ function renderCategoryEditor() {
     renderModals()
     let saved = false
     try {
-      await rpc('library.update', { id: editor.id, patch: { topics: category ? [category] : [] } })
+      await updateLibraryPaper(editor.id, { topics: category ? [category] : [] })
       if (category) state.expanded.add(category)
       else state.expanded.add('未分类')
       saveTree()
@@ -4041,6 +4069,10 @@ function jumpToSection(section) {
       }
       return
     }
+    // 目录在滚动区之外，显式跳转也要停止上次重绘的段落校准。
+    cancelCompareRestore?.()
+    // 平滑滚动会让沿途标题穿过观察带，而目标标题可能停在观察带上方。
+    state.sectionJump = { settledTop: null }
     target.scrollIntoView({ block: 'start', behavior: 'smooth' })
     state.sectionId = section.id
     state.page = section.page || state.page
@@ -4049,6 +4081,8 @@ function jumpToSection(section) {
     saveSessionSoon()
     paintOutlineActive()
   } else if (state.tab === 'page') {
+    state.sectionId = section.id
+    state.native.blockId = ''
     loadPage(section.page || 1).then(loaded => { if (loaded) render() })
   }
 }
@@ -4093,6 +4127,7 @@ function explainSection(sectionId) {
 }
 
 function setupSectionObserver() {
+  state.sectionJump = null
   if (state.sectionObserver) {
     state.sectionObserver.disconnect()
     state.sectionObserver = null
@@ -4102,8 +4137,16 @@ function setupSectionObserver() {
   if (!root) return
   const headings = [...root.querySelectorAll('.sec-title[data-section]')]
   if (headings.length === 0) return
-  state.sectionObserver = new IntersectionObserver(
+  const current = () => state.sectionObserver === observer && state.tab === 'compare'
+  const observer = new IntersectionObserver(
     (entries) => {
+      if (!current()) return
+      const jump = state.sectionJump
+      if (jump) {
+        // scrollend 后仍可能送达旧通知。离开落点后再按标题更新当前节。
+        if (jump.settledTop === null || root.scrollTop === jump.settledTop) return
+        state.sectionJump = null
+      }
       const visible = entries.filter((entry) => entry.isIntersecting)
       if (visible.length === 0) return
       const top = visible.reduce((best, entry) => (entry.boundingClientRect.top <= best.boundingClientRect.top ? entry : best))
@@ -4119,7 +4162,30 @@ function setupSectionObserver() {
     },
     { root, rootMargin: '-8% 0px -78% 0px', threshold: 0 },
   )
-  for (const heading of headings) state.sectionObserver.observe(heading)
+  state.sectionObserver = observer
+  for (const heading of headings) observer.observe(heading)
+  root.addEventListener('scrollend', () => {
+    const jump = state.sectionJump
+    if (!current() || jump?.settledTop !== null) return
+    // 旧 scrollend 可能在新跳转开始移动后才送达。标题对齐或已到该方向的边界才算落定。
+    const target = document.getElementById('sec-' + state.sectionId)
+    if (!target) return
+    const margin = parseFloat(window.getComputedStyle?.(target).scrollMarginTop) || 0
+    const delta = target.getBoundingClientRect().top - root.getBoundingClientRect().top - margin
+    const remaining = delta < 0 ? root.scrollTop : root.scrollHeight - root.clientHeight - root.scrollTop
+    if (Math.abs(delta) > 1 && remaining > 1) return
+    jump.settledTop = root.scrollTop
+    // 动画可能跨过保存窗口，落点立即替换途中快照。
+    flushSessionSave()
+  })
+  // 用户可中途接管，也覆盖原地跳转没有 scrollend 的情况。
+  for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
+    root.addEventListener(type, () => {
+      if (!current() || !state.sectionJump) return
+      observer.takeRecords?.()
+      state.sectionJump = null
+    }, { passive: true })
+  }
 }
 
 function paintOutlineActive() {
@@ -11252,7 +11318,9 @@ async function cancelLayoutParse() {
   try {
     const result = await rpc('layout.cancel', { id: meta.id })
     if (result && result.cancelled) {
-      toast('已请求取消：当前这一批跑完就停，已完成的页会留着')
+      toast('已请求取消，已保存的页可继续使用')
+    } else if (result?.publishing) {
+      toast('正在保存版面，已无法取消')
     } else {
       // 任务可能已经结束/被重启清掉了：把按钮复位，别让它一直显示「解析中…」
       state.layoutBusy = false

@@ -32,6 +32,7 @@ import {
   searchArxivLatest,
   searchOpenAlexLatest,
   fetchTopicFeed,
+  fetchTopicFeedPage,
 } from '../lib/arxiv.js'
 
 const stats = { pass: 0, fail: 0 }
@@ -302,6 +303,125 @@ await check('OpenAlex在线搜索与latest feed共用类型归一化，同时保
     assert.equal(result.items.length, 2)
     assert.deepEqual(openAlexMetadata(result.items.find((item) => item.id === 'W99')), emptyOpenAlexMetadata)
     assert.equal(result.items.find((item) => item.id === 'W100').title, '合法结果')
+  }
+})
+
+// #208：第二个订阅的 arXiv 记录把长题名的编号与短题名的 DOI 连起来。
+const longTitle = 'A Practical Study of Paper Retrieval'
+const shortTitle = 'Paper Retrieval'
+const retrievalDoi = '10.1234/retrieval'
+const retrievalAtom = (title) => `<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+  <id>https://arxiv.org/abs/2612.10001v1</id><title>${title}</title><summary>Synthetic retrieval abstract</summary>
+  <published>2026-12-09T08:00:00Z</published><author><name>Test Author</name></author><category term="cs.IR"/>
+</entry></feed>`
+const retrievalWork = (title, withDoi) => ({
+  id: 'https://openalex.org/W10001', title, publication_date: '2026-12-09',
+  ...(withDoi ? { doi: 'https://doi.org/' + retrievalDoi } : {}),
+  authorships: [{ author: { display_name: 'Test Author' } }],
+  primary_location: { landing_page_url: 'https://example.invalid/retrieval', source: { display_name: 'Synthetic Journal' } },
+})
+const retrievalRows = [
+  { ...parseArxivAtom(retrievalAtom(longTitle))[0], source: 'arxiv', topics: ['topic-a'] },
+  { ...parseOpenAlexWorks(retrievalWork(shortTitle, true))[0], source: 'openalex', topics: ['topic-a'] },
+  { ...parseArxivAtom(retrievalAtom(shortTitle))[0], source: 'arxiv', topics: ['topic-b'] },
+  { ...parseOpenAlexWorks(retrievalWork(shortTitle, false))[0], source: 'openalex', topics: ['topic-b'] },
+]
+
+function assertRetrieval(items, title = longTitle, doi = retrievalDoi) {
+  assert.equal(items.length, 1)
+  const [paper] = items
+  assert.equal(paper.title, title)
+  assert.equal(paper.arxivId, '2612.10001')
+  assert.equal(paper.id, 'W10001')
+  assert.equal(paper.doi, doi)
+  assert.deepEqual(paper.authors, ['Test Author'])
+  assert.deepEqual([...paper.sources].sort(), ['arxiv', 'openalex'])
+  assert.deepEqual([...paper.topics].sort(), ['topic-a', 'topic-b'])
+}
+
+for (const [order, title, doi] of [
+  ['1234', longTitle, retrievalDoi], ['4321', longTitle, retrievalDoi], ['1324', longTitle, retrievalDoi],
+  ['234', shortTitle, retrievalDoi], ['134', longTitle, null], ['123', longTitle, retrievalDoi],
+]) {
+  await check('mergeFeedItems：订阅记录 ' + order + ' 归为一篇', () => {
+    const input = [...order].map((n) => retrievalRows[Number(n) - 1])
+    const before = structuredClone(input)
+    assertRetrieval(mergeFeedItems(input), title, doi)
+    assert.deepEqual(input, before)
+  })
+}
+
+await check('mergeFeedItems：移除第 3 条后两组没有共同标识，保留两篇', () => {
+  const [first, second, , fourth] = retrievalRows
+  const papers = mergeFeedItems([first, second, fourth])
+  assert.deepEqual(papers.map(p => [p.title, p.doi, p.sources, p.topics]), [
+    [longTitle, null, ['arxiv'], ['topic-a']],
+    [shortTitle, retrievalDoi, ['openalex'], ['topic-a', 'topic-b']],
+  ])
+})
+
+await check('mergeFeedItems：再次命中旧题名、编号和 DOI 时逐条合并，并保留后续独立论文', () => {
+  const input = [
+    { title: longTitle, arxivId: '2612.10001', doi: retrievalDoi },
+    { title: shortTitle, arxivId: '2612.10002', doi: '10.1234/preprint' },
+    { title: shortTitle, arxivId: '2612.10003', doi: '10.1234/revision' },
+    { title: 'Earlier Title', arxivId: '2612.10001', doi: '10.1234/preprint' },
+    { title: 'PAPER: RETRIEVAL!', topics: ['short'] },
+    { title: 'Earlier Title', topics: ['earlier'] },
+    { arxivId: '2612.10002v2', topics: ['preprint-id'] },
+    { doi: 'doi:10.1234/PREPRINT', topics: ['preprint-doi'] },
+    { arxivId: '2612.10003', topics: ['revision-id'] },
+    { doi: '10.1234/revision', topics: ['revision-doi'] },
+    { title: 'Unrelated Study', topics: ['other'] },
+  ]
+  const before = structuredClone(input)
+  const papers = mergeFeedItems(input)
+  assert.deepEqual(papers.map(p => [p.title, p.doi, p.topics]), [
+    [longTitle, retrievalDoi, ['short', 'earlier', 'preprint-id', 'preprint-doi', 'revision-id', 'revision-doi']],
+    ['Unrelated Study', null, ['other']],
+  ])
+  assert.deepEqual(input, before)
+})
+
+await check('search.latest：双订阅同题名及跨标识归并，保留来源且不写入检索结果', async () => {
+  const { createApi } = await import('../lib/index.js')
+  const store = await import('../lib/store.js')
+  const topics = {
+    feedSource: 'both', customKeywords: [],
+    items: [
+      { id: 'topic-a', label: 'Retrieval A', keywords: ['alpha retrieval'], categories: [], enabled: true },
+      { id: 'topic-b', label: 'Retrieval B', keywords: ['beta retrieval'], categories: [], enabled: true },
+    ],
+  }
+  await store.addPaper({ id: 'paper-control', title: 'Storage control' })
+  await createApi()['settings.set']({ patch: { topics } })
+  const readFiles = () => Promise.all([fsp.readFile(store.CONFIG_FILE), fsp.readFile(store.INDEX_FILE)])
+  const before = await readFiles()
+  for (const sameTitle of [true, false]) {
+    const requests = []
+    const fetchImpl = async (raw) => {
+      const { hostname, searchParams } = new URL(raw)
+      const query = searchParams.get('search_query') || searchParams.get('search')
+      requests.push([hostname, query])
+      const isA = query.includes('alpha retrieval')
+      if (hostname === 'export.arxiv.org') return new Response(retrievalAtom(sameTitle || isA ? longTitle : shortTitle))
+      const work = retrievalWork(sameTitle ? longTitle : shortTitle, sameTitle || isA)
+      return Response.json({ meta: { count: 1 }, results: [work] })
+    }
+    const api = createApi({
+      fetchTopicFeed: options => fetchTopicFeedPage({ ...options, now: Date.UTC(2026, 11, 10), fetchImpl }),
+    })
+    const result = await api['search.latest']({ limit: 20 })
+    assert.deepEqual(requests.sort(), [
+      ['api.openalex.org', 'alpha retrieval'], ['api.openalex.org', 'beta retrieval'],
+      ['export.arxiv.org', 'all:"alpha retrieval"'], ['export.arxiv.org', 'all:"beta retrieval"'],
+    ])
+    assertRetrieval(result.items)
+    assert.deepEqual(result.partialErrors, [])
+    assert.equal(result.cached, false)
+    assert.deepEqual(await readFiles(), before)
+    assert.deepEqual((await api['library.list']()).items.map(p => [p.id, p.title]), [['paper-control', 'Storage control']])
+    await assert.rejects(fsp.stat(path.join(TMP_DATA_DIR, '.tmp', 'feed-cache.json')), { code: 'ENOENT' })
   }
 })
 
