@@ -3092,3 +3092,13 @@
 - 账本 PR #420 于 2026-12-25T10:27:00Z 合入 dev，下一次日更最早为 2026-12-26T10:27:00Z。
 
 <!-- loop-v4-open:open-20261225T221903Z result:INCOMPLETE -->
+
+## Open302 · 2026-12-26T02:19:21Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@e4fe5e39de33458b30cf429cf746dcf548db3cf8，tree 48f019c802b0db4dd70f2fcc6c7265948600b333，CI 51866094705 通过。已读取该提交与 agent/loop-memory@7adef92c72dadbdd7f867f54171f6a2e37dd9f9c 的 open-ledger.md 和 LESSONS.md。
+- Leader 在线守卫反复返回 Orca worker activity unknown 或 Orca session activity unknown。独立查询 worker-list 用时 15.259 秒和 29.915 秒，超过守卫每次 10 秒的查询时限。未能确认可用槽位，open-a、open-b 顺延，本轮未执行功能巡检。
+- 02:38 UTC 全分页核对 168 个 Issue（66 开放、102 关闭，其中 93 个已关闭并带 fixed-in-dev，needs-human 0）及 9 个开放 PR，含 #78 七项、#87、#122 → #121、#414 → #413。本轮候选 0，新增 Issue 0。
+- 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入 dev，下一次日更最早为 2026-12-26T10:27:00Z。
+- 已核实上一轮 open-20261226T001915Z 的 [#425](https://github.com/qianxi-00/dsh-paper-workbench/issues/425)（OPEN），fingerprint 为 citation-graph-cache-omits-local-title-after-bibliography-edit。更正论文题名后，引文图谱沿用旧题名的引用关系并显示「未入库」。
+
+<!-- loop-v4-open:open-20261226T021921Z result:INCOMPLETE -->
