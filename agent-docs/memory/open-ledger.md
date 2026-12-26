@@ -3102,3 +3102,12 @@
 - 已核实上一轮 open-20261226T001915Z 的 [#425](https://github.com/qianxi-00/dsh-paper-workbench/issues/425)（OPEN），fingerprint 为 citation-graph-cache-omits-local-title-after-bibliography-edit。更正论文题名后，引文图谱沿用旧题名的引用关系并显示「未入库」。
 
 <!-- loop-v4-open:open-20261226T021921Z result:INCOMPLETE -->
+
+## Open304 · 2026-12-26T06:45:07Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@1dd82136cda94b1efa6a85b8c319214c6da193ef，tree e6977dd30fabbe986acfe748b5b8754ba955e8a5，CI 51906903225 通过。已读取该提交与 agent/loop-memory@e3f8a0d95f8c9ac1581b3941d4b25428eb46e7cc 的 open-ledger.md 和 LESSONS.md。
+- Leader 在线守卫登记时为 9/10，派发前两次复核分别为 11/10 和 10/10。open-a、open-b 顺延，本轮未执行功能巡检。
+- 全分页核对 168 个 Issue（65 开放、103 关闭，其中 94 个已关闭且带 fixed-in-dev，needs-human 0）及 9 个开放 PR，覆盖 #78 七项、#87、#122 → #121 和 #414 → #413。无候选指纹，新增 Issue 0。
+- 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入 dev，下一次日更最早为 2026-12-26T10:27:00Z。
+
+<!-- loop-v4-open:open-20261226T064507Z result:INCOMPLETE -->
