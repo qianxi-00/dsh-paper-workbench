@@ -3138,3 +3138,12 @@
 - 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入。本轮追加至已开放的日更 PR #430。
 
 <!-- loop-v4-open:open-20261226T201816Z result:INCOMPLETE -->
+
+## Open312 · 2026-12-26T22:18:31Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@bb1a3d4d4063ea6957355ee2ce7f15c9b8f15b2f，tree cef05e502c1f8dc59bb63378eee5a699ee5cdf34，CI 52013573875 六项通过。已读取该提交和 agent/loop-memory@5a3b4b063ce0902375cf7148f9316de1c91b636e 的 open-ledger.md 与 LESSONS.md。
+- Leader 在线守卫多次无法取得 worker 或原生会话状态。独立查询 worker-list 耗时 14.1 秒，超过单项 10 秒时限。随后守卫报告 Orca terminal identity unknown，发布工作区当时有 1 个活动终端，agents 为空。open-a、open-b 均未派发，文库状态一致性与检索筛选流程待巡检。
+- 全分页核对 168 个 Issue（64 开放、104 关闭，其中 95 个带 fixed-in-dev，needs-human 0）、164 条 Issue 评论和 8 个开放 PR。已核对 #78 七项、#87、#122 → #121 和 #414 → #413。候选 0，新增 Issue 0，未登记指纹。
+- 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入。本轮沿用日更 PR #430。
+
+<!-- loop-v4-open:open-20261226T221831Z result:INCOMPLETE -->
