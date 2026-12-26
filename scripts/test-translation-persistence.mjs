@@ -89,6 +89,12 @@ if (!mode) {
     assert.equal(terminal.status, pause ? 'paused' : 'error', 'internal sibling abort cannot masquerade as a user pause')
     assert.equal(saved.retranslate, true, 'failed writes must not erase the persisted task intent')
     assert.notEqual(saved.status, 'done', 'an uncommitted failed run cannot be durably complete')
+    assert.equal(terminal.completed, pause ? 6 : 0, 'only committed translations count toward completion')
+    assert.equal(terminal.partial, true)
+    assert.deepEqual(terminal.remainingKeys, paragraphs.slice(pause ? 6 : 0).map(p => p.hash))
+    assert.deepEqual(saved.remainingKeys, terminal.remainingKeys)
+    assert.equal(saved.status, terminal.status)
+    if (mode.startsWith('record-')) assert.deepEqual(saved.retranslatedEntries, {})
     if (pause) {
       assert.ok(!terminal.error)
       assert.equal(failures, 0)
