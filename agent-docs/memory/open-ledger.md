@@ -3120,3 +3120,12 @@
 - 上次日更 #420 于 2026-12-25T10:27:00Z 合入。本次汇总 Open297、298、299、300、302、304、306 的顺延范围。期间 #429 已合入 dev，开放 PR 减至 8 个。
 
 <!-- loop-v4-open:open-20261226T101920Z result:INCOMPLETE -->
+
+## Open307 · 2026-12-26T12:20:34Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@09e57492ffde7ff713f9ea9a26e6289f57f98f93，tree 3694f34988ba5e79b13591695fc4fbd6cdde8989，CI 51934778571 通过。已读取该提交和 agent/loop-memory@dd682c46b5a17ec5384b6e17ecc1625a4b1c0f06 的 open-ledger.md 与 LESSONS.md。
+- Leader 入场时占用 9/10，派发前在线守卫达到 10/10，复核报 12/10 并保留原守卫。open-a 与 open-b 顺延，测试与可靠性、使用流程与文档两路均待巡检。
+- 全分页核对 168 个 Issue（65 开放、103 关闭，其中 94 个带 fixed-in-dev，needs-human 0）、161 条 Issue 评论和 9 个开放 PR。已核对 #78 七项、#87 及重复项 #122 → #121、#414 → #413。无候选指纹，新增 Issue 0。
+- 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入。本轮追加至已开放的日更 PR #430。
+
+<!-- loop-v4-open:open-20261226T122034Z result:INCOMPLETE -->
