@@ -142,8 +142,8 @@ export function createJobLogger({append, list, clear}) → {
   start(paperId, kind, meta) → jobId,     // kind: 'translate'|'ocr'|'doc'|'review'|'figures'
   log(jobId, level, message, extra),      // level: 'info'|'warn'|'error'
   progress(jobId, {done, total}),
-  finish(jobId, status, extra),           // status: 'ok'|'failed'|'cancelled'
-  fail(jobId, error),
+  finish(jobId, status, extra),           // status: 'ok'|'partial'|'failed'|'cancelled'
+  fail(jobId, error, extra?),
   list(paperId, opts),
   clear(paperId),
   active(),                               // 正在跑的 job 摘要数组

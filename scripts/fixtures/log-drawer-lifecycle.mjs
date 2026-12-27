@@ -85,7 +85,7 @@ export async function checkLogDrawerLifecycle(check, fixture) {
 async function realApi(engine) {
   const store = await import('../../lib/store.js')
   const db = await import('../../lib/db.js')
-  const { createApi } = await import('../../lib/index.js')
+  const { createApi, createStreams, setAiRuntime } = await import('../../lib/index.js')
   const api = createApi(), calls = [], intervals = new Set(), pendingLogs = new Set()
   let checks = 0, f
   const equal = (actual, expected) => { assert.deepEqual(actual, expected); checks++ }
@@ -171,6 +171,68 @@ async function realApi(engine) {
     equal((await api['logs.list']({ id: 'paper-b' })).events.map(event => event.message), ['Existing B', 'New B'])
     await clickLogs()
     equal(intervals.size, 0)
+
+    // Same-sized log windows must refresh when the terminal event changes.
+    const id = 'paper-window', requested = []
+    await clickPaper('paper-a')
+    await clickPaper(id)
+    const paragraphs = Array.from({ length: 401 }, (_, order) => ({
+      id: 'p' + order, hash: order.toString(16).padStart(16, '0'), kind: 'body', section: 's1',
+      page: 1, order, text: 'Synthetic research paragraph number ' + order,
+    }))
+    await store.writeDoc(id, { version: 1, pdf: {}, sections: [{ id: 's1', title: 'Section' }], paragraphs })
+    setAiRuntime({
+      agentDefaultModel: { currentSelection: () => ({ provider: 'synthetic', model: 'normal' }) },
+      llm: { async *stream(options) {
+        const text = options.messages[0].content[0].text
+        const ids = [...text.matchAll(/[{]"id":"([^"]+)","text":/g)].map(match => match[1])
+        requested.push(...ids)
+        yield { type: 'text-delta', text: JSON.stringify(ids.map(id => ({ id, zh: '译文-' + id }))) }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      } },
+    })
+    const streams = createStreams()
+    async function translateSection() {
+      requested.length = 0
+      const state = f.api.state
+      const job = f.context.buildJob(['s1'], 'section')
+      job.token = state.translateTask
+      state.translateJob = { status: 'running', completed: 0, total: 401 }
+      state.translateError = ''
+      const handlers = f.context.translateHandlers(job)
+      let end
+      for await (const frame of streams.translate({ id, sectionIds: ['s1'] })) {
+        if (frame.event === 'end') end = frame.data
+      }
+      handlers.end(end)
+      await clickLogs()
+      const log = (await api['logs.list']({ id })).events.at(-1)
+      return { end, log, visible: messages(f).at(-1) }
+    }
+    const first = await translateSection()
+    const tail = paragraphs.at(-1).hash
+    equal(requested, paragraphs.slice(0, 400).map(p => p.id))
+    equal(Object.keys((await store.readTrans(id)).entries).length, 400)
+    equal(first.end.remainingKeys, [tail])
+    equal(first.end.partial, true)
+    equal([first.end.completed, first.end.total], [400, 401])
+    equal(f.api.state.translateJob.remainingKeys, [tail])
+    equal(f.document.getElementById('translate-status').textContent, '翻译 400/401 段（部分完成），可重试')
+    equal([first.log.extra.status, first.log.level, first.visible], ['partial', 'warn', '翻译部分完成（400/401 段） · 未完成：' + tail])
+    equal(first.log.extra.remainingKeys, [tail])
+    equal(first.log.extra.partial, true)
+    equal([first.log.extra.done, first.log.extra.completed, first.log.extra.total], [400, 400, 401])
+    await clickLogs()
+    const retry = await translateSection()
+    equal(requested, ['p400'])
+    equal(Object.keys((await store.readTrans(id)).entries).length, 401)
+    equal([retry.end.ok, retry.end.done, retry.end.completed, retry.end.total], [true, 401, 401, 401])
+    equal(f.api.state.translateJob.status, 'done')
+    equal(f.document.getElementById('translate-status').textContent, '翻译 401/401 段（已完成）')
+    equal([retry.log.extra.status, retry.log.extra.done, retry.log.extra.total], ['ok', 401, 401])
+    equal(retry.visible, '翻译完成（401/401 段）')
+    equal(messages(f).at(-3), first.visible)
+    await clickLogs()
     console.log(`log drawer ${engine}: ${checks} assertions passed; real 2800ms waits x2`)
   } finally {
     for (const id of intervals) clearInterval(id)

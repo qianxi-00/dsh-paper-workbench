@@ -1503,9 +1503,11 @@ const ids = items => Array.from(items, item => item.id).sort()
 
 // Run the real standalone conversation controls and registry. The transport can
 // deliver a read already queued when abort fired, just as a buffered SSE chunk can.
-async function conversationFixture(count = 1, { failRemove = false, afterRemoveList } = {}) {
-  for (const conv of (await annotationApi['conv.list']()).items) await annotationApi['conv.remove']({ id: conv.id })
-  for (let i = 0; i < count; i++) await annotationApi['conv.create']({ title: 'Synthetic conversation ' + i, paperIds: [] })
+async function conversationFixture(count = 1, { failRemove = false, afterRemoveList, rejectActive = false } = {}) {
+  if (count !== null) {
+    for (const conv of (await annotationApi['conv.list']()).items) await annotationApi['conv.remove']({ id: conv.id })
+    for (let i = 0; i < count; i++) await annotationApi['conv.create']({ title: 'Synthetic conversation ' + i, paperIds: [] })
+  }
   const streams = [], calls = [], pending = new Set()
   let removed = false
   const f = await fixture('', async (url, init = {}) => {
@@ -1528,6 +1530,10 @@ async function conversationFixture(count = 1, { failRemove = false, afterRemoveL
     if (method?.startsWith('conv.') || method === 'session.cancel') {
       calls.push({ method, args })
       if (failRemove && method === 'conv.remove') return { ok: true, json: async () => ({ ok: false, error: 'SYNTHETIC_REMOVE_FAILURE' }) }
+      if (rejectActive && method === 'conv.active') {
+        rejectActive = false
+        return { ok: true, json: async () => ({ ok: false, error: 'SYNTHETIC_ACTIVE_REJECTED' }) }
+      }
       const request = annotationApi[method](args)
       pending.add(request)
       try {
@@ -1535,6 +1541,9 @@ async function conversationFixture(count = 1, { failRemove = false, afterRemoveL
         if (method === 'conv.remove') removed = true
         if (removed && method === 'conv.list' && afterRemoveList) return await afterRemoveList(value)
         return response(value)
+      } catch (error) {
+        if (method !== 'conv.active') throw error
+        return { ok: true, json: async () => ({ ok: false, error: error.message }) }
       } finally { pending.delete(request) }
     }
   })
@@ -2004,6 +2013,61 @@ try {
       } finally { await f.dispose() }
     })
   }
+  for (const failure of ['rpc', 'rename']) await check('rejected switch retains draft, history and follow until retry: ' + failure, async () => {
+    const beta = await annotationApi['conv.create']({ title: 'Beta', paperIds: [other.id] })
+    const alpha = await annotationApi['conv.create']({ title: 'Alpha', paperIds: [paper.id] })
+    const f = await conversationFixture(null, { rejectActive: failure === 'rpc' })
+    const select = async title => {
+      await f.menu()
+      await f.document.querySelectorAll('.conv-item').find(node => node.textContent.startsWith(title)).emit('click')
+      await f.settle()
+    }
+    const assertActive = async (page, conv) => {
+      assert.equal(page.api.state.chats.activeId, conv.id)
+      assert.equal(page.document.querySelector('.conv-name-text').textContent, conv.title)
+      assert.deepEqual(page.document.querySelectorAll('.conv-chip').map(chip => chip.getAttribute('title')), conv.paperIds)
+      assert.equal(page.streams.at(-1).id, conv.id)
+      assert.equal((await annotationApi['conv.list']()).activeId, conv.id)
+    }
+    try {
+      const old = f.streams.at(-1)
+      old.frame({ kind: 'message', role: 'assistant', text: 'Alpha history' })
+      await f.settle()
+      const draft = 'Unsent Alpha question'
+      const input = f.document.getElementById('chat-input')
+      input.value = draft
+      await input.emit('input')
+      await assertActive(f, alpha)
+      const before = await fsp.readFile(store.CHATS_FILE)
+      const rename = fsp.rename
+      if (failure === 'rename') fsp.rename = async (from, to) => {
+        if (to === store.CHATS_FILE) throw Object.assign(new Error('SYNTHETIC_CHATS_EIO'), { code: 'EIO' })
+        return rename(from, to)
+      }
+      try { await select(beta.title) } finally { fsp.rename = rename }
+      assert.equal(f.toast.textContent, '切换对话失败：' + (failure === 'rpc' ? 'SYNTHETIC_ACTIVE_REJECTED' : 'SYNTHETIC_CHATS_EIO'))
+      assert.deepEqual(await fsp.readFile(store.CHATS_FILE), before)
+      await assertActive(f, alpha)
+      assert.equal(old.signal.aborted, false)
+      assert.equal(f.streams.at(-1), old)
+      assert.ok(!f.streams.some(stream => stream.id === beta.id))
+      old.frame({ kind: 'message', role: 'assistant', text: 'Still connected' })
+      await f.settle()
+      assert.match(f.document.querySelector('.chat-messages').textContent, /Alpha history.*Still connected/s)
+      assert.equal(f.api.state.chat.draft, draft)
+      assert.equal(f.document.getElementById('chat-input').value, draft)
+      const fresh = await conversationFixture(null)
+      try { await assertActive(fresh, alpha) } finally { await fresh.dispose() }
+      await select(beta.title)
+      await assertActive(f, beta)
+      assert.equal(old.signal.aborted, true)
+      assert.equal(f.document.getElementById('chat-input').value, '')
+      assert.doesNotMatch(f.document.querySelector('.chat-messages').textContent, /Alpha history/)
+      await select(alpha.title)
+      await assertActive(f, alpha)
+      assert.ok(!f.requests.some(r => r.url.endsWith('/session.ask')))
+    } finally { await f.dispose() }
+  })
   await check('delete one of two, reconnect, rename and switch retain only the selected subscription', async () => {
     const f = await conversationFixture(2), old = f.streams.at(-1)
     try {
