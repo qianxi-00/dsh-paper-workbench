@@ -3157,3 +3157,13 @@
 
 <!-- loop-v4-open:open-20261227T001825Z fingerprint:library-open-auto-reading-overwrites-explicit-read issue:432 -->
 <!-- loop-v4-open:open-20261227T001825Z fingerprint:library-literal-unclassified-topic-excluded-from-unclassified-scope issue:432 -->
+
+## Open315 · 2026-12-27T04:18:54Z · P2 · [#434](https://github.com/qianxi-00/dsh-paper-workbench/issues/434)
+
+- 固定 dev@db2c47206e07f88a307d7488f639df6a5d182c19，tree 13cfe4707e2ff2673929914a85edf64c6ed4fc9b，CI 52055948940 通过。已读基线与 agent/loop-memory@a67e66f03c35bbad32c5d1c9d83c289b99f9829b 的 open-ledger.md 和 LESSONS.md。建单前滚动分支同步至 dbb77d00，账本内容相同。
+- open-a · NEW_FINDING。先翻完 A 章 2 段，再翻 B 章 13 段，首批 6 段后暂停并继续。lib/translate-jobs.js:385–408、653–660、689–700 将重放的 A 章译文计入进度。B 章可见和已存均为 12/13，状态为 running 14/13，阅读器显示 13/13。再次暂停恢复 12/13，补齐时只请求末段。区别于 #182 的 401 段截断。Node v24.22.3、原版函数和离线模型，SQLite 与 JSON 直接及重开继续均复现，4 组对照正常。仓外 node probe.mjs 共 488 通过、28 个回归断言失败，未测真实模型、宿主 HTTP 和浏览器绘制。
+- open-b · NEW_FINDING。6 页文档放大至 160% 后点目录第 3 页，离开前已正确落盘。assets/app/app.js:2581–2585 在重开时沿用 4535 px，倍率恢复 100% 后视口全为第 4 页，第二次刷新将 4 写入 lastReadPage。同宽 100% 对照回到第 3 页。区别于 #167 和 #387 的当次缩放、#156 的保存时序及 #378 的切篇。合成文档与真实 Chromium 161、139，仓外 node probe.mjs --direct 各 195 通过、41 失败，161 页签往返组 197 通过、31 失败。原版 test-reader-bridge 392/392、test-reader-zoom 35 项通过。未测实际 DSH 和真实 PDF。
+- 建单前全分页核对 169 个 Issue（64 开放、105 关闭，其中 96 个带 fixed-in-dev，needs-human 0）、167 条 Issue 评论及 8 个开放 PR，含 #78 七项、#87、#122 → #121 和 #414 → #413。两枚指纹首次登记，合并创建 1 单。按编号回读 #434，正文、bug 标签、开放状态和 6 项验收条件均符合。
+
+<!-- loop-v4-open:open-20261227T041854Z fingerprint:translate-section-resume-counts-other-sections-cache issue:434 -->
+<!-- loop-v4-open:open-20261227T041854Z fingerprint:reader-page-restore-replays-absolute-scroll-after-zoom issue:434 -->
