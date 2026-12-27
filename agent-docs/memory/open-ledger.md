@@ -3056,3 +3056,114 @@
 - 上次日更 #400 于 2026-12-22T10:56:52Z 合入，本轮记录并入已开放的账本 PR #420。
 
 <!-- loop-v4-open:open-20261225T082028Z result:INCOMPLETE -->
+
+## Open297 · 2026-12-25T16:21:29Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@d9d9982d28e49977a78fee976e3a23cb4c142315，tree 57f1a2c44df360f867458f7091d1bd4013a4e3da。读取时 agent/loop-memory 与 dev 同指该提交，两分支的 open-ledger.md 和 LESSONS.md 均一致。
+- 入口在线守卫为 10/10，派发前复核为 11/10。7 条超时登记按精确 ID 查询均缺少 result.state，v4 status 可回收数为 0。open-a、open-b 均顺延，本轮未执行功能巡检。
+- 全分页核对 167 个 Issue（68 开放、99 关闭，其中 90 个已关闭并带 fixed-in-dev，needs-human 0）及 7 个开放 PR，复核 #78 七项、#87、#122 → #121 和 #414 → #413。本轮无候选指纹，新增 Issue 0。
+- 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入 dev，距本轮不足 24 小时。
+
+<!-- loop-v4-open:open-20261225T162129Z result:INCOMPLETE -->
+
+## Open298 · 2026-12-25T18:19:21Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@d9d9982d28e49977a78fee976e3a23cb4c142315，tree 57f1a2c44df360f867458f7091d1bd4013a4e3da。已读取该提交和 agent/loop-memory@c703395165cbefc671865e7dcd149ad52f89f8aa 的 open-ledger.md、LESSONS.md。
+- 入口守卫报 11/10，复核时 Leader 登记成功，计数 10/10。7 条超时登记按精确 ID 查询均缺少 result.state，agent show 的 places 均为空，v4 确认可回收 0 条。open-a、open-b 顺延，本轮未执行功能巡检。
+- 核对 167 个 Issue（68 开放、99 关闭，其中 90 个关闭且带 fixed-in-dev，needs-human 0）和 7 个开放 PR，含 #78 七项、#87、#122 → #121 及 #414 → #413。本轮无候选指纹，新增 Issue 0。
+- 账本 PR #420 于 2026-12-25T10:27:00Z 合入 dev，下一次日更最早为 2026-12-26T10:27:00Z。
+
+<!-- loop-v4-open:open-20261225T181921Z result:INCOMPLETE -->
+
+## Open299 · 2026-12-25T20:19:20Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@f2dbe5cdcbacf5db9e4b116d21ba757c89dccca0，tree 53217013769afd4bb9bb438f57c39132ade9bb5b。已读取该提交与 agent/loop-memory@4995539e17ee03416dccc8f7e5e6881b586109a9 的 open-ledger.md 和 LESSONS.md。
+- 入口守卫报 11/10，复核时 Leader 登记成功，计数 10/10。8 条超时登记按精确 chat ID 查询，agent read 均缺少 result.state，agent show 均返回空 places，守卫确认可回收 0 条。open-a、open-b 顺延，本轮未执行功能巡检。
+- 全分页核对 167 个 Issue（67 开放、100 关闭，其中 91 个关闭且带 fixed-in-dev，needs-human 0）及 7 个开放 PR，含 #78 七项、#87、#122 → #121 和 #414 → #413。本轮无候选指纹，新增 Issue 0。
+- 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入 dev，下一次日更最早为 2026-12-26T10:27:00Z。
+
+<!-- loop-v4-open:open-20261225T201920Z result:INCOMPLETE -->
+
+## Open300 · 2026-12-25T22:19:03Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@436c8ba3f39cfdde18628aff705ddb77758e7c3f，tree bc8a2a85652144268133f9574c0195b666dba1a5，CI 51855517776 通过。已读取该提交与 agent/loop-memory@9be7aaef0be0ca12fa705689e60db90684c28392 的 open-ledger.md 和 LESSONS.md。
+- Leader 登记及派发前复核均为 10/10。8 条超时登记按精确 chat ID 查询，agent read 均缺少 result.state，agent show 均返回空 places，守卫确认可回收 0 条。open-a、open-b 顺延，本轮未执行功能巡检。
+- 全分页核对 167 个 Issue（66 开放、101 关闭，其中 92 个关闭且带 fixed-in-dev，needs-human 0）及 6 个开放 PR，含 #78 七项、#87、#122 → #121 和 #414 → #413。本轮无候选指纹，新增 Issue 0。
+- 账本 PR #420 于 2026-12-25T10:27:00Z 合入 dev，下一次日更最早为 2026-12-26T10:27:00Z。
+
+<!-- loop-v4-open:open-20261225T221903Z result:INCOMPLETE -->
+
+## Open302 · 2026-12-26T02:19:21Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@e4fe5e39de33458b30cf429cf746dcf548db3cf8，tree 48f019c802b0db4dd70f2fcc6c7265948600b333，CI 51866094705 通过。已读取该提交与 agent/loop-memory@7adef92c72dadbdd7f867f54171f6a2e37dd9f9c 的 open-ledger.md 和 LESSONS.md。
+- Leader 在线守卫反复返回 Orca worker activity unknown 或 Orca session activity unknown。独立查询 worker-list 用时 15.259 秒和 29.915 秒，超过守卫每次 10 秒的查询时限。未能确认可用槽位，open-a、open-b 顺延，本轮未执行功能巡检。
+- 02:38 UTC 全分页核对 168 个 Issue（66 开放、102 关闭，其中 93 个已关闭并带 fixed-in-dev，needs-human 0）及 9 个开放 PR，含 #78 七项、#87、#122 → #121、#414 → #413。本轮候选 0，新增 Issue 0。
+- 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入 dev，下一次日更最早为 2026-12-26T10:27:00Z。
+- 已核实上一轮 open-20261226T001915Z 的 [#425](https://github.com/qianxi-00/dsh-paper-workbench/issues/425)（OPEN），fingerprint 为 citation-graph-cache-omits-local-title-after-bibliography-edit。更正论文题名后，引文图谱沿用旧题名的引用关系并显示「未入库」。
+
+<!-- loop-v4-open:open-20261226T021921Z result:INCOMPLETE -->
+
+## Open304 · 2026-12-26T06:45:07Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@1dd82136cda94b1efa6a85b8c319214c6da193ef，tree e6977dd30fabbe986acfe748b5b8754ba955e8a5，CI 51906903225 通过。已读取该提交与 agent/loop-memory@e3f8a0d95f8c9ac1581b3941d4b25428eb46e7cc 的 open-ledger.md 和 LESSONS.md。
+- Leader 在线守卫登记时为 9/10，派发前两次复核分别为 11/10 和 10/10。open-a、open-b 顺延，本轮未执行功能巡检。
+- 全分页核对 168 个 Issue（65 开放、103 关闭，其中 94 个已关闭且带 fixed-in-dev，needs-human 0）及 9 个开放 PR，覆盖 #78 七项、#87、#122 → #121 和 #414 → #413。无候选指纹，新增 Issue 0。
+- 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入 dev，下一次日更最早为 2026-12-26T10:27:00Z。
+
+<!-- loop-v4-open:open-20261226T064507Z result:INCOMPLETE -->
+
+## Open306 · 2026-12-26T10:19:20Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@1dd82136cda94b1efa6a85b8c319214c6da193ef，tree e6977dd30fabbe986acfe748b5b8754ba955e8a5，CI 51906903225 通过。已读取该提交与 agent/loop-memory@d6346190ff35feb61c04b69512d1908e42f80f67 的 open-ledger.md 和 LESSONS.md。
+- Leader 入场为 7/10。确认两个初始化终端空闲并关闭后，在线守卫恢复到 7/10。open-a 预留时为 8/10，open-b 申请时已达 10/10。释放 open-a 预留后复核仍为 10/10，两路均顺延，本轮未执行功能巡检。
+- 全分页核对 168 个 Issue（65 开放、103 关闭，含 94 个已关闭且带 fixed-in-dev，needs-human 0）、178 条评论及入场时的 9 个开放 PR。复核 #78 七项、#87、#122 → #121 和 #414 → #413。无候选指纹，新增 Issue 0。
+- 上次日更 #420 于 2026-12-25T10:27:00Z 合入。本次汇总 Open297、298、299、300、302、304、306 的顺延范围。期间 #429 已合入 dev，开放 PR 减至 8 个。
+
+<!-- loop-v4-open:open-20261226T101920Z result:INCOMPLETE -->
+
+## Open307 · 2026-12-26T12:20:34Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@09e57492ffde7ff713f9ea9a26e6289f57f98f93，tree 3694f34988ba5e79b13591695fc4fbd6cdde8989，CI 51934778571 通过。已读取该提交和 agent/loop-memory@dd682c46b5a17ec5384b6e17ecc1625a4b1c0f06 的 open-ledger.md 与 LESSONS.md。
+- Leader 入场时占用 9/10，派发前在线守卫达到 10/10，复核报 12/10 并保留原守卫。open-a 与 open-b 顺延，测试与可靠性、使用流程与文档两路均待巡检。
+- 全分页核对 168 个 Issue（65 开放、103 关闭，其中 94 个带 fixed-in-dev，needs-human 0）、161 条 Issue 评论和 9 个开放 PR。已核对 #78 七项、#87 及重复项 #122 → #121、#414 → #413。无候选指纹，新增 Issue 0。
+- 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入。本轮追加至已开放的日更 PR #430。
+
+<!-- loop-v4-open:open-20261226T122034Z result:INCOMPLETE -->
+
+## Open311 · 2026-12-26T20:18:16Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@09e57492ffde7ff713f9ea9a26e6289f57f98f93，tree 3694f34988ba5e79b13591695fc4fbd6cdde8989，CI 51934778571 通过。已读取该提交和 agent/loop-memory@22166dc081366f7d6fb42e1a9cdba737e6597371 的 open-ledger.md 与 LESSONS.md。
+- Leader 入场为 5/10。open-a、open-b 派发前各尝试 5 次，在线守卫均无法确认活动状态。单独查询 worker-list 用时 21.374 秒，worktree ps 用时 14.436 秒，均超过守卫每项 10 秒的时限。两路均未派发，文库状态一致性与检索筛选体验待巡检。
+- 全分页核对 168 个 Issue（65 开放、103 关闭，其中 94 个带 fixed-in-dev，needs-human 0）、161 条 Issue 评论和 9 个开放 PR。复核 #78 七项、#87、#122 → #121、#414 → #413。候选 0，新增 Issue 0，无指纹登记。
+- 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入。本轮追加至已开放的日更 PR #430。
+
+<!-- loop-v4-open:open-20261226T201816Z result:INCOMPLETE -->
+
+## Open312 · 2026-12-26T22:18:31Z · INCOMPLETE / DISPATCH_DEFERRED
+
+- 固定 dev@bb1a3d4d4063ea6957355ee2ce7f15c9b8f15b2f，tree cef05e502c1f8dc59bb63378eee5a699ee5cdf34，CI 52013573875 六项通过。已读取该提交和 agent/loop-memory@5a3b4b063ce0902375cf7148f9316de1c91b636e 的 open-ledger.md 与 LESSONS.md。
+- Leader 在线守卫多次无法取得 worker 或原生会话状态。独立查询 worker-list 耗时 14.1 秒，超过单项 10 秒时限。随后守卫报告 Orca terminal identity unknown，发布工作区当时有 1 个活动终端，agents 为空。open-a、open-b 均未派发，文库状态一致性与检索筛选流程待巡检。
+- 全分页核对 168 个 Issue（64 开放、104 关闭，其中 95 个带 fixed-in-dev，needs-human 0）、164 条 Issue 评论和 8 个开放 PR。已核对 #78 七项、#87、#122 → #121 和 #414 → #413。候选 0，新增 Issue 0，未登记指纹。
+- 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入。本轮沿用日更 PR #430。
+
+<!-- loop-v4-open:open-20261226T221831Z result:INCOMPLETE -->
+
+## Open313 · 2026-12-27T00:18:25Z · P2 · [#432](https://github.com/qianxi-00/dsh-paper-workbench/issues/432)
+
+- 固定 dev@bb1a3d4d4063ea6957355ee2ce7f15c9b8f15b2f，tree cef05e502c1f8dc59bb63378eee5a699ee5cdf34。已读该提交与 agent/loop-memory@5135aafcd439d791e59039899069788608cbf868 的 open-ledger.md 和 LESSONS.md。两路并行巡检时在线守卫为 8/10。建单前 dev 前进到 869a4daf，只改动 CHANGELOG.md。
+- open-a · NEW_FINDING。打开未读论文，待 library.get 返回、pdf.text 加载中通过 paper_library 标为已读。assets/app/app.js:2554–2557 依据加载前的状态再次写入 reading。临时 Node 探针在 SQLite 与 JSON 暖、冷进程 4/4 个观察点均复现，另三篇对照和第 3 页位置符合预期。区别于 #179 的旧列表显示、#103 的保存失败和 #156、#378 的页码变化。
+- open-b · NEW_FINDING。侧栏手填「未分类」后，按首项分组计入该组，智能分类按原 topics 长度排除同名记录。侧栏两篇时仅未分类目标从一篇降至零，重开默认分析全库三篇。移至未分类或留空恢复两篇。临时 node probe.mjs 在 SQLite 与 JSON 共 10 次范围检查，4 次对照符合、6 次不符。首次打开即复现，区别于 #422 切换预览和 #376 应用标签。
+- 两组使用 Node v24.22.3、隔离合成文库及宿主夹具，未测真实 DSH、浏览器绘制或外部模型。建单前全分页核对 168 个 Issue（64 开放、104 关闭，其中 95 个带 fixed-in-dev，needs-human 0）、165 条 Issue 评论和 8 个开放 PR，含 #78 七项、#87、#122 → #121、#414 → #413。两枚 v4 指纹首次登记，合并为 1 个 Issue，已回读 #432 的标题、正文、bug 标签及开放状态。
+
+<!-- loop-v4-open:open-20261227T001825Z fingerprint:library-open-auto-reading-overwrites-explicit-read issue:432 -->
+<!-- loop-v4-open:open-20261227T001825Z fingerprint:library-literal-unclassified-topic-excluded-from-unclassified-scope issue:432 -->
+
+## Open315 · 2026-12-27T04:18:54Z · P2 · [#434](https://github.com/qianxi-00/dsh-paper-workbench/issues/434)
+
+- 固定 dev@db2c47206e07f88a307d7488f639df6a5d182c19，tree 13cfe4707e2ff2673929914a85edf64c6ed4fc9b，CI 52055948940 通过。已读基线与 agent/loop-memory@a67e66f03c35bbad32c5d1c9d83c289b99f9829b 的 open-ledger.md 和 LESSONS.md。建单前滚动分支同步至 dbb77d00，账本内容相同。
+- open-a · NEW_FINDING。先翻完 A 章 2 段，再翻 B 章 13 段，首批 6 段后暂停并继续。lib/translate-jobs.js:385–408、653–660、689–700 将重放的 A 章译文计入进度。B 章可见和已存均为 12/13，状态为 running 14/13，阅读器显示 13/13。再次暂停恢复 12/13，补齐时只请求末段。区别于 #182 的 401 段截断。Node v24.22.3、原版函数和离线模型，SQLite 与 JSON 直接及重开继续均复现，4 组对照正常。仓外 node probe.mjs 共 488 通过、28 个回归断言失败，未测真实模型、宿主 HTTP 和浏览器绘制。
+- open-b · NEW_FINDING。6 页文档放大至 160% 后点目录第 3 页，离开前已正确落盘。assets/app/app.js:2581–2585 在重开时沿用 4535 px，倍率恢复 100% 后视口全为第 4 页，第二次刷新将 4 写入 lastReadPage。同宽 100% 对照回到第 3 页。区别于 #167 和 #387 的当次缩放、#156 的保存时序及 #378 的切篇。合成文档与真实 Chromium 161、139，仓外 node probe.mjs --direct 各 195 通过、41 失败，161 页签往返组 197 通过、31 失败。原版 test-reader-bridge 392/392、test-reader-zoom 35 项通过。未测实际 DSH 和真实 PDF。
+- 建单前全分页核对 169 个 Issue（64 开放、105 关闭，其中 96 个带 fixed-in-dev，needs-human 0）、167 条 Issue 评论及 8 个开放 PR，含 #78 七项、#87、#122 → #121 和 #414 → #413。两枚指纹首次登记，合并创建 1 单。按编号回读 #434，正文、bug 标签、开放状态和 6 项验收条件均符合。
+
+<!-- loop-v4-open:open-20261227T041854Z fingerprint:translate-section-resume-counts-other-sections-cache issue:434 -->
+<!-- loop-v4-open:open-20261227T041854Z fingerprint:reader-page-restore-replays-absolute-scroll-after-zoom issue:434 -->
