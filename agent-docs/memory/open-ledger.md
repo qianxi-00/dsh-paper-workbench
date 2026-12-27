@@ -3147,3 +3147,13 @@
 - 上次账本 PR #420 于 2026-12-25T10:27:00Z 合入。本轮沿用日更 PR #430。
 
 <!-- loop-v4-open:open-20261226T221831Z result:INCOMPLETE -->
+
+## Open313 · 2026-12-27T00:18:25Z · P2 · [#432](https://github.com/qianxi-00/dsh-paper-workbench/issues/432)
+
+- 固定 dev@bb1a3d4d4063ea6957355ee2ce7f15c9b8f15b2f，tree cef05e502c1f8dc59bb63378eee5a699ee5cdf34。已读该提交与 agent/loop-memory@5135aafcd439d791e59039899069788608cbf868 的 open-ledger.md 和 LESSONS.md。两路并行巡检时在线守卫为 8/10。建单前 dev 前进到 869a4daf，只改动 CHANGELOG.md。
+- open-a · NEW_FINDING。打开未读论文，待 library.get 返回、pdf.text 加载中通过 paper_library 标为已读。assets/app/app.js:2554–2557 依据加载前的状态再次写入 reading。临时 Node 探针在 SQLite 与 JSON 暖、冷进程 4/4 个观察点均复现，另三篇对照和第 3 页位置符合预期。区别于 #179 的旧列表显示、#103 的保存失败和 #156、#378 的页码变化。
+- open-b · NEW_FINDING。侧栏手填「未分类」后，按首项分组计入该组，智能分类按原 topics 长度排除同名记录。侧栏两篇时仅未分类目标从一篇降至零，重开默认分析全库三篇。移至未分类或留空恢复两篇。临时 node probe.mjs 在 SQLite 与 JSON 共 10 次范围检查，4 次对照符合、6 次不符。首次打开即复现，区别于 #422 切换预览和 #376 应用标签。
+- 两组使用 Node v24.22.3、隔离合成文库及宿主夹具，未测真实 DSH、浏览器绘制或外部模型。建单前全分页核对 168 个 Issue（64 开放、104 关闭，其中 95 个带 fixed-in-dev，needs-human 0）、165 条 Issue 评论和 8 个开放 PR，含 #78 七项、#87、#122 → #121、#414 → #413。两枚 v4 指纹首次登记，合并为 1 个 Issue，已回读 #432 的标题、正文、bug 标签及开放状态。
+
+<!-- loop-v4-open:open-20261227T001825Z fingerprint:library-open-auto-reading-overwrites-explicit-read issue:432 -->
+<!-- loop-v4-open:open-20261227T001825Z fingerprint:library-literal-unclassified-topic-excluded-from-unclassified-scope issue:432 -->
